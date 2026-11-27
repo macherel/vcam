@@ -1,0 +1,349 @@
+//! Virtual camera output: streams YUYV frames to a v4l2loopback device using V4L2 mmap streaming.
+//!
+//! Streaming I/O (REQBUFS/QBUF/STREAMON) is used rather than plain `write()`: with
+//! `exclusive_caps=1`, v4l2loopback only treats an opener as the writer through the streaming path,
+//! and after a `write()`-based producer exits the device can end up advertising neither capture nor
+//! output until the module is reloaded. Frames are rendered straight into the driver's buffers.
+
+use std::ffi::CString;
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::{mem, ptr, slice};
+
+use anyhow::{Context, Result, bail};
+
+pub struct VirtualCam {
+    fd: OwnedFd,
+    buffers: Vec<MappedBuffer>,
+    /// Buffers not currently owned by the driver.
+    free: Vec<u32>,
+    current: Option<u32>,
+    frame_size: usize,
+}
+
+struct MappedBuffer {
+    ptr: *mut u8,
+    len: usize,
+}
+
+const NUM_BUFFERS: u32 = 3;
+
+impl VirtualCam {
+    pub fn open(path: &Path, width: u32, height: u32, fps: u32) -> Result<Self> {
+        let cpath = CString::new(path.as_os_str().as_bytes())?;
+        let raw = unsafe { libc::open(cpath.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
+        if raw < 0 {
+            return Err(io::Error::last_os_error()).with_context(|| {
+                format!(
+                    "opening virtual camera {} (is v4l2loopback loaded? see README)",
+                    path.display()
+                )
+            });
+        }
+        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+
+        let mut cap: sys::Capability = unsafe { mem::zeroed() };
+        sys::ioctl(&fd, sys::VIDIOC_QUERYCAP, &mut cap).context("VIDIOC_QUERYCAP")?;
+        let driver = sys::cstr(&cap.driver);
+        let card = sys::cstr(&cap.card);
+        if !driver.contains("loopback") {
+            bail!(
+                "{} is \"{card}\" ({driver}), not a v4l2loopback device",
+                path.display()
+            );
+        }
+
+        let mut fmt: sys::Format = unsafe { mem::zeroed() };
+        fmt.type_ = sys::BUF_TYPE_VIDEO_OUTPUT;
+        fmt.pix = sys::PixFormat {
+            width,
+            height,
+            pixelformat: u32::from_le_bytes(*b"YUYV"),
+            field: sys::FIELD_NONE,
+            bytesperline: width * 2,
+            sizeimage: width * height * 2,
+            colorspace: sys::COLORSPACE_SRGB,
+            ..unsafe { mem::zeroed() }
+        };
+        sys::ioctl(&fd, sys::VIDIOC_S_FMT, &mut fmt).with_context(|| {
+            format!(
+                "setting {width}x{height} YUYV on {}. If another program is writing to it, stop that \
+                 program first",
+                path.display()
+            )
+        })?;
+        if fmt.pix.width != width
+            || fmt.pix.height != height
+            || &fmt.pix.pixelformat.to_le_bytes() != b"YUYV"
+        {
+            bail!(
+                "virtual camera refused {width}x{height} YUYV (got {}x{}). Close any app that is \
+                 using {} and try again",
+                fmt.pix.width,
+                fmt.pix.height,
+                path.display()
+            );
+        }
+        let frame_size = fmt.pix.sizeimage as usize;
+
+        // Tell consumers the nominal frame rate (best effort).
+        let mut parm: sys::StreamParm = unsafe { mem::zeroed() };
+        parm.type_ = sys::BUF_TYPE_VIDEO_OUTPUT;
+        parm.timeperframe = [1, fps.max(1)];
+        if let Err(e) = sys::ioctl(&fd, sys::VIDIOC_S_PARM, &mut parm) {
+            log::debug!("VIDIOC_S_PARM failed: {e}");
+        }
+
+        let mut req = sys::RequestBuffers {
+            count: NUM_BUFFERS,
+            type_: sys::BUF_TYPE_VIDEO_OUTPUT,
+            memory: sys::MEMORY_MMAP,
+            ..unsafe { mem::zeroed() }
+        };
+        sys::ioctl(&fd, sys::VIDIOC_REQBUFS, &mut req).context("VIDIOC_REQBUFS")?;
+        if req.count == 0 {
+            bail!("driver allocated no output buffers");
+        }
+
+        let mut cam = Self {
+            fd,
+            buffers: Vec::new(),
+            free: Vec::new(),
+            current: None,
+            frame_size,
+        };
+        for index in 0..req.count {
+            let mut buf = sys::Buffer::new(index);
+            sys::ioctl(&cam.fd, sys::VIDIOC_QUERYBUF, &mut buf).context("VIDIOC_QUERYBUF")?;
+            let len = buf.length as usize;
+            let p = unsafe {
+                libc::mmap(
+                    ptr::null_mut(),
+                    len,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_SHARED,
+                    cam.fd.as_raw_fd(),
+                    buf.m as libc::off_t,
+                )
+            };
+            if p == libc::MAP_FAILED {
+                return Err(io::Error::last_os_error()).context("mmap of output buffer");
+            }
+            if len < frame_size {
+                bail!("driver buffer ({len} B) smaller than a frame ({frame_size} B)");
+            }
+            cam.buffers.push(MappedBuffer { ptr: p.cast(), len });
+            cam.free.push(index);
+        }
+
+        let mut ty = sys::BUF_TYPE_VIDEO_OUTPUT as libc::c_int;
+        sys::ioctl(&cam.fd, sys::VIDIOC_STREAMON, &mut ty).context("VIDIOC_STREAMON")?;
+
+        log::info!(
+            "virtual camera: {} ({card}) {width}x{height} YUYV, {} buffers",
+            path.display(),
+            req.count
+        );
+        Ok(cam)
+    }
+
+    /// Returns the next frame buffer to render into (`frame_size` bytes of YUYV). Blocks only if
+    /// every buffer is still held by the driver.
+    pub fn next_frame(&mut self) -> Result<&mut [u8]> {
+        let index = match self.current {
+            Some(i) => i,
+            None => {
+                let i = match self.free.pop() {
+                    Some(i) => i,
+                    None => {
+                        let mut buf = sys::Buffer::new(0);
+                        sys::ioctl(&self.fd, sys::VIDIOC_DQBUF, &mut buf)
+                            .context("VIDIOC_DQBUF")?;
+                        buf.index
+                    }
+                };
+                self.current = Some(i);
+                i
+            }
+        };
+        let b = &self.buffers[index as usize];
+        Ok(unsafe { slice::from_raw_parts_mut(b.ptr, self.frame_size) })
+    }
+
+    /// Hands the buffer returned by [`Self::next_frame`] to the driver.
+    pub fn submit(&mut self) -> Result<()> {
+        let Some(index) = self.current.take() else {
+            return Ok(());
+        };
+        let mut buf = sys::Buffer::new(index);
+        buf.bytesused = self.frame_size as u32;
+        buf.field = sys::FIELD_NONE;
+        let mut ts: libc::timespec = unsafe { mem::zeroed() };
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+        buf.timestamp = libc::timeval {
+            tv_sec: ts.tv_sec,
+            tv_usec: ts.tv_nsec / 1000,
+        };
+        if let Err(e) = sys::ioctl(&self.fd, sys::VIDIOC_QBUF, &mut buf) {
+            self.free.push(index);
+            return Err(e).context("VIDIOC_QBUF");
+        }
+        Ok(())
+    }
+}
+
+impl Drop for VirtualCam {
+    fn drop(&mut self) {
+        let mut ty = sys::BUF_TYPE_VIDEO_OUTPUT as libc::c_int;
+        let _ = sys::ioctl(&self.fd, sys::VIDIOC_STREAMOFF, &mut ty);
+        for b in &self.buffers {
+            unsafe { libc::munmap(b.ptr.cast(), b.len) };
+        }
+    }
+}
+
+/// Minimal V4L2 UAPI definitions (x86_64 / aarch64 layout, see linux/videodev2.h).
+mod sys {
+    use std::io;
+    use std::os::fd::{AsRawFd, OwnedFd};
+
+    pub const BUF_TYPE_VIDEO_OUTPUT: u32 = 2;
+    pub const MEMORY_MMAP: u32 = 1;
+    pub const FIELD_NONE: u32 = 1;
+    pub const COLORSPACE_SRGB: u32 = 8;
+
+    const fn iowr(nr: u64, size: usize) -> u64 {
+        (3 << 30) | ((size as u64) << 16) | ((b'V' as u64) << 8) | nr
+    }
+    const fn ior(nr: u64, size: usize) -> u64 {
+        (2 << 30) | ((size as u64) << 16) | ((b'V' as u64) << 8) | nr
+    }
+    const fn iow(nr: u64, size: usize) -> u64 {
+        (1 << 30) | ((size as u64) << 16) | ((b'V' as u64) << 8) | nr
+    }
+
+    pub const VIDIOC_QUERYCAP: u64 = ior(0, size_of::<Capability>());
+    pub const VIDIOC_S_FMT: u64 = iowr(5, size_of::<Format>());
+    pub const VIDIOC_REQBUFS: u64 = iowr(8, size_of::<RequestBuffers>());
+    pub const VIDIOC_QUERYBUF: u64 = iowr(9, size_of::<Buffer>());
+    pub const VIDIOC_QBUF: u64 = iowr(15, size_of::<Buffer>());
+    pub const VIDIOC_DQBUF: u64 = iowr(17, size_of::<Buffer>());
+    pub const VIDIOC_STREAMON: u64 = iow(18, size_of::<libc::c_int>());
+    pub const VIDIOC_STREAMOFF: u64 = iow(19, size_of::<libc::c_int>());
+    pub const VIDIOC_S_PARM: u64 = iowr(22, size_of::<StreamParm>());
+
+    #[repr(C)]
+    pub struct Capability {
+        pub driver: [u8; 16],
+        pub card: [u8; 32],
+        pub bus_info: [u8; 32],
+        pub version: u32,
+        pub capabilities: u32,
+        pub device_caps: u32,
+        pub reserved: [u32; 3],
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct PixFormat {
+        pub width: u32,
+        pub height: u32,
+        pub pixelformat: u32,
+        pub field: u32,
+        pub bytesperline: u32,
+        pub sizeimage: u32,
+        pub colorspace: u32,
+        pub priv_: u32,
+        pub flags: u32,
+        pub ycbcr_enc: u32,
+        pub quantization: u32,
+        pub xfer_func: u32,
+    }
+
+    /// `struct v4l2_format`: the 200-byte union is 8-byte aligned because it contains pointers.
+    #[repr(C)]
+    pub struct Format {
+        pub type_: u32,
+        _pad: u32,
+        pub pix: PixFormat,
+        _rest: [u8; 200 - size_of::<PixFormat>()],
+    }
+
+    /// `struct v4l2_streamparm` with the `v4l2_outputparm` member of the union.
+    #[repr(C)]
+    pub struct StreamParm {
+        pub type_: u32,
+        pub capability: u32,
+        pub outputmode: u32,
+        pub timeperframe: [u32; 2],
+        pub extendedmode: u32,
+        pub writebuffers: u32,
+        _reserved: [u32; 4],
+        _rest: [u8; 200 - 40],
+    }
+
+    #[repr(C)]
+    pub struct RequestBuffers {
+        pub count: u32,
+        pub type_: u32,
+        pub memory: u32,
+        pub capabilities: u32,
+        pub flags: u8,
+        pub reserved: [u8; 3],
+    }
+
+    #[repr(C)]
+    pub struct Buffer {
+        pub index: u32,
+        pub type_: u32,
+        pub bytesused: u32,
+        pub flags: u32,
+        pub field: u32,
+        pub timestamp: libc::timeval,
+        pub timecode: [u32; 4],
+        pub sequence: u32,
+        pub memory: u32,
+        /// `m` union: `offset` for MMAP buffers.
+        pub m: u64,
+        pub length: u32,
+        pub reserved2: u32,
+        pub request_fd: i32,
+    }
+
+    impl Buffer {
+        pub fn new(index: u32) -> Self {
+            let mut b: Self = unsafe { std::mem::zeroed() };
+            b.index = index;
+            b.type_ = BUF_TYPE_VIDEO_OUTPUT;
+            b.memory = MEMORY_MMAP;
+            b
+        }
+    }
+
+    // Guard the hand-written layouts against the kernel's sizes.
+    const _: () = assert!(size_of::<Capability>() == 104);
+    const _: () = assert!(size_of::<Format>() == 208);
+    const _: () = assert!(size_of::<StreamParm>() == 204);
+    const _: () = assert!(size_of::<RequestBuffers>() == 20);
+    const _: () = assert!(size_of::<Buffer>() == 88);
+
+    pub fn ioctl<T>(fd: &OwnedFd, req: u64, arg: &mut T) -> io::Result<()> {
+        loop {
+            let r = unsafe { libc::ioctl(fd.as_raw_fd(), req as libc::c_ulong, arg as *mut T) };
+            if r >= 0 {
+                return Ok(());
+            }
+            let e = io::Error::last_os_error();
+            if e.kind() != io::ErrorKind::Interrupted {
+                return Err(e);
+            }
+        }
+    }
+
+    pub fn cstr(b: &[u8]) -> String {
+        let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+        String::from_utf8_lossy(&b[..end]).into_owned()
+    }
+}

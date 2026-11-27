@@ -1,0 +1,3 @@
+# Built and run on this machine only, so let the compiler use every SIMD extension the CPU has.
+[build]
+rustflags = ["-C", "target-cpu=native"]
