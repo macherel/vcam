@@ -26,9 +26,12 @@ use serde::Serialize;
 use utoipa::{OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
 
+use crate::capture::{
+    CameraDevice, CameraFormat, CameraSize, DeviceList, InputFormat, OutputDevice,
+};
 use crate::control::{
-    BackgroundImage, CameraStatus, Mode, ModelChoice, ModelStatus, OutputStatus, PatchError,
-    Settings, SettingsPatch, Shared, Status,
+    BackgroundImage, CameraPatch, CameraSettings, CameraStatus, Mode, ModelChoice, ModelStatus,
+    OutputPatch, OutputSettings, OutputStatus, PatchError, Settings, SettingsPatch, Shared, Status,
 };
 
 /// Largest accepted background image upload.
@@ -40,9 +43,9 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
     info(
         title = "vcam API",
         description = "Configure the vcam virtual webcam at runtime: background mode, blur \
-                       strength, background image and segmentation model. Changes apply to the \
-                       next frame; camera, resolution and output device are fixed at startup and \
-                       reported by `GET /api/status`.",
+                       strength, background image, segmentation model, camera and virtual camera \
+                       output. Changes apply to the next frame and are saved for the next start. \
+                       `GET /api/devices` lists the available cameras and outputs.",
         license(name = "GPL-3.0-or-later", identifier = "GPL-3.0-or-later"),
     ),
     paths(
@@ -52,7 +55,8 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         put_background,
         get_background,
         delete_background,
-        get_preview
+        get_preview,
+        get_devices
     ),
     components(schemas(
         Settings,
@@ -63,6 +67,16 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         ModelStatus,
         Mode,
         ModelChoice,
+        CameraSettings,
+        OutputSettings,
+        CameraPatch,
+        OutputPatch,
+        InputFormat,
+        DeviceList,
+        CameraDevice,
+        CameraFormat,
+        CameraSize,
+        OutputDevice,
         ApiError
     )),
     tags(
@@ -96,7 +110,8 @@ pub fn router(shared: Arc<Shared>) -> Router {
                 .delete(delete_background)
                 .layer(DefaultBodyLimit::max(MAX_UPLOAD)),
         )
-        .route("/preview", get(get_preview));
+        .route("/preview", get(get_preview))
+        .route("/devices", get(get_devices));
     Router::new()
         .route("/", get(|| async { Html(INDEX_HTML) }))
         .nest("/api", api)
@@ -160,6 +175,11 @@ async fn get_config(State(shared): State<Arc<Shared>>) -> Json<Settings> {
 /// Changes the configuration. Only the fields present are updated; changes apply to the next
 /// frame. Switching the model loads it in the background (see `loading_model` in the status);
 /// the previous model keeps running until the new one is ready.
+///
+/// `camera` and `output` changes reopen the devices before the response is sent. Camera changes
+/// are safe during a call (frames are scaled to the unchanged output size). Changing the output
+/// size or device may be refused by v4l2loopback while an app is reading the virtual camera; on
+/// any failure the previous devices are restored and the response is a 409.
 #[utoipa::path(
     patch,
     path = "/api/config",
@@ -172,7 +192,8 @@ async fn get_config(State(shared): State<Arc<Shared>>) -> Json<Settings> {
         (status = 200, description = "Updated configuration", body = Settings),
         (status = 400, description = "Invalid value or unknown field", body = ApiError),
         (status = 409, description = "Valid value that can't be used now (e.g. image mode \
-                                      without a background image, unavailable model)",
+                                      without a background image, unavailable model, a camera \
+                                      or output that failed to open)",
          body = ApiError)
     )
 )]
@@ -184,10 +205,48 @@ async fn patch_config(
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e.body_text()),
     };
+    // Device changes are applied by the video loop first (with rollback on failure); the rest of
+    // the patch is committed only if that worked.
+    let _guard = shared.device_lock.lock().await;
+    let current = shared.settings();
+    let wanted = match current.patched(&patch, &shared.available_models) {
+        Ok(s) => s,
+        Err(e) => return patch_error(e),
+    };
+    if current.devices_differ(&wanted) {
+        let sh = shared.clone();
+        let (camera, output) = (wanted.camera.clone(), wanted.output.clone());
+        match tokio::task::spawn_blocking(move || sh.request_devices(camera, output)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(m)) => return error(StatusCode::CONFLICT, m),
+            Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        }
+    }
     match shared.update_settings(&patch) {
         Ok(s) => Json(s).into_response(),
-        Err(PatchError::Invalid(m)) => error(StatusCode::BAD_REQUEST, m),
-        Err(PatchError::Conflict(m)) => error(StatusCode::CONFLICT, m),
+        Err(e) => patch_error(e),
+    }
+}
+
+fn patch_error(e: PatchError) -> Response {
+    match e {
+        PatchError::Invalid(m) => error(StatusCode::BAD_REQUEST, m),
+        PatchError::Conflict(m) => error(StatusCode::CONFLICT, m),
+    }
+}
+
+/// Cameras (with their formats, sizes and frame rates) and virtual camera outputs found on the
+/// system, to choose `camera` and `output` values for `PATCH /api/config`.
+#[utoipa::path(
+    get,
+    path = "/api/devices",
+    tag = "status",
+    responses((status = 200, description = "Video devices", body = DeviceList))
+)]
+async fn get_devices() -> Response {
+    match tokio::task::spawn_blocking(crate::capture::list_devices).await {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -220,7 +279,8 @@ async fn put_background(State(shared): State<Arc<Shared>>, body: Bytes) -> Respo
     }
     // Decoding, resizing and saving the file are blocking work.
     let result = tokio::task::spawn_blocking(move || -> Result<Settings, String> {
-        let bg = decode_background(&body, shared.width, shared.height)?;
+        let (w, h) = shared.frame_size();
+        let bg = decode_background(&body, w, h)?;
         Ok(shared.set_background(Some((bg, &body))))
     })
     .await;
@@ -238,6 +298,7 @@ pub(crate) fn decode_background(bytes: &[u8], w: u32, h: u32) -> Result<Backgrou
     Ok(BackgroundImage {
         rgb: crate::effects::fit_background(&img, w, h),
         thumbnail_jpeg: encode_jpeg(&img.thumbnail(320, 320).to_rgb8())?,
+        original: Arc::new(bytes.to_vec()),
     })
 }
 
@@ -296,13 +357,13 @@ async fn get_preview(State(shared): State<Arc<Shared>>) -> Response {
         tokio::time::sleep(Duration::from_millis(50)).await;
         frame = shared.preview();
     }
-    let Some(yuyv) = frame else {
+    let Some(p) = frame else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "no frame yet, retry");
     };
-    let (w, h) = (shared.width, shared.height);
     let jpeg = tokio::task::spawn_blocking(move || {
+        let (w, h) = (p.width, p.height);
         let mut rgb = vec![0u8; (w * h * 3) as usize];
-        crate::capture::yuyv_to_rgb(&yuyv, w as usize * 2, w as usize, h as usize, &mut rgb);
+        crate::capture::yuyv_to_rgb(&p.yuyv, w as usize * 2, w as usize, h as usize, &mut rgb);
         let img = image::RgbImage::from_raw(w, h, rgb).expect("frame size");
         encode_jpeg(&img)
     })
@@ -345,23 +406,32 @@ mod tests {
     }
 
     fn shared_with_store(store: Option<crate::persist::Store>) -> Arc<Shared> {
-        Shared::new(
-            Settings {
-                mode: Mode::Blur,
-                blur_radius: 6,
-                smoothing: 0.5,
-                model: Some(ModelChoice::Mediapipe),
-                has_background_image: false,
-            },
+        let mut settings = Settings {
+            model: Some(ModelChoice::Mediapipe),
+            ..crate::control::tests::base()
+        };
+        (settings.output.width, settings.output.height) = (8, 4);
+        let (shared, device_rx) = Shared::new(
+            settings,
             None,
             Status {
                 available_models: vec![ModelChoice::Mediapipe],
                 ..Default::default()
             },
-            8,
-            4,
             store,
-        )
+        );
+        // Stand-in for the video loop: accepts device changes, except opening /dev/zero.
+        std::thread::spawn(move || {
+            for req in device_rx {
+                let res = if req.camera.device == "/dev/zero" {
+                    Err("cannot open /dev/zero as a camera".to_string())
+                } else {
+                    Ok(())
+                };
+                let _ = req.reply.send(res);
+            }
+        });
+        shared
     }
 
     async fn call(app: &Router, req: Request<Body>) -> (StatusCode, Vec<u8>) {
@@ -464,6 +534,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn device_changes_apply_or_roll_back() {
+        let app = router(shared());
+        let (st, body) = call(
+            &app,
+            patch(r#"{"output": {"width": 1920, "height": 1080}}"#),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let cfg: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(cfg["output"]["width"], 1920);
+
+        // The (fake) video loop fails to open it: 409, nothing changed, not even other fields.
+        let (st, body) = call(
+            &app,
+            patch(r#"{"camera": {"device": "/dev/zero"}, "blur_radius": 9}"#),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert!(String::from_utf8(body).unwrap().contains("cannot open"));
+        let (_, body) = call(
+            &app,
+            Request::get("/api/config").body(Body::empty()).unwrap(),
+        )
+        .await;
+        let cfg: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(cfg["camera"]["device"], "/dev/null");
+        assert_eq!(cfg["blur_radius"], 6);
+
+        assert_eq!(
+            call(&app, patch(r#"{"camera": {"width": 641}}"#)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        let (st, body) = call(
+            &app,
+            Request::get("/api/devices").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let devices: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(devices["cameras"].is_array() && devices["outputs"].is_array());
+    }
+
+    #[tokio::test]
     async fn changes_are_saved() {
         let dir = crate::persist::testutil::TempDir::new("api");
         let store = || crate::persist::Store::new(dir.0.clone());
@@ -533,6 +646,7 @@ mod tests {
             "/api/status",
             "/api/background",
             "/api/preview",
+            "/api/devices",
         ] {
             assert!(
                 doc["paths"][p].is_object(),
@@ -550,7 +664,7 @@ mod tests {
         );
 
         let sh = shared();
-        sh.publish_preview(&[128u8; 8 * 4 * 2]);
+        sh.publish_preview(8, 4, &[128u8; 8 * 4 * 2]);
         let (st, jpeg) = call(
             &router(sh),
             Request::get("/api/preview").body(Body::empty()).unwrap(),

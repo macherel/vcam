@@ -104,9 +104,12 @@ impl Segmenter {
                 (dims[3] as u32, dims[2] as u32)
             }
         };
-        // RVM runs its backbone at `size * ratio`. ~192 px wide is the sweet spot for a webcam frame:
-        // lower lets the chair leak into the matte, higher costs a lot more CPU for little gain.
-        let downsample_ratio = (192.0 / width as f32).min(1.0);
+        // RVM runs its backbone at `size * ratio`. About 192x108 worth of pixels is the sweet spot
+        // for a webcam frame: lower lets the chair leak into the matte, higher costs a lot more CPU
+        // for little gain. Area-based so every aspect ratio costs the same.
+        let downsample_ratio = ((192.0 * 108.0) / (width as f32 * height as f32))
+            .sqrt()
+            .min(1.0);
         log::info!(
             "model: {} ({kind:?}), {width}x{height}{}",
             model.display(),

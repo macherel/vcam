@@ -21,8 +21,8 @@ use crossbeam_channel::Receiver;
 use ort::environment::Environment;
 
 use control::{
-    BackgroundImage, CameraStatus, Mode, ModelChoice, ModelStatus, OutputStatus, Settings, Shared,
-    Status,
+    BackgroundImage, CameraSettings, CameraStatus, Mode, ModelChoice, ModelStatus, OutputSettings,
+    OutputStatus, Settings, Shared, Status,
 };
 use effects::{Blur, MaskRefiner};
 
@@ -44,25 +44,29 @@ struct Args {
     #[arg(long, default_value_t = 6, value_parser = clap::value_parser!(u32).range(1..=30))]
     blur_radius: u32,
 
-    /// Real camera device.
+    /// Real camera device. Default: the saved one (if it can be opened), else /dev/video0.
     #[arg(long, default_value = "/dev/video0")]
     input: PathBuf,
 
-    /// Camera pixel format. `auto` prefers MJPEG and falls back to YUYV, then NV12, for cameras
-    /// without MJPEG.
+    /// Camera pixel format. `auto` prefers MJPEG and falls back to YUYV, then NV12, then GREY
+    /// (greyscale, e.g. infrared cameras), for cameras without MJPEG.
     #[arg(long, value_enum, default_value_t = capture::InputFormat::Auto)]
     input_format: capture::InputFormat,
 
-    /// v4l2loopback device to write to.
+    /// v4l2loopback device to write to. Default: the saved one (if it can be opened), else
+    /// /dev/video10.
     #[arg(long, default_value = "/dev/video10")]
     output: PathBuf,
 
+    /// Camera and output width (the web UI / API can set them separately). Default: saved.
     #[arg(long, default_value_t = 1280)]
     width: u32,
 
+    /// Camera and output height. Default: saved.
     #[arg(long, default_value_t = 720)]
     height: u32,
 
+    /// Camera frame rate. Default: saved.
     #[arg(long, default_value_t = 30)]
     fps: u32,
 
@@ -78,7 +82,7 @@ struct Args {
     onnxruntime: Option<PathBuf>,
 
     /// Resolution fed to RVM models, as WxH (ignored by fixed-size models). Higher = finer edges,
-    /// more CPU. Default: 640 wide (at most the camera width), camera aspect ratio.
+    /// more CPU. Default: as many pixels as 640x360, with the output's aspect ratio.
     #[arg(long, value_parser = parse_size)]
     model_size: Option<(u32, u32)>,
 
@@ -134,12 +138,15 @@ fn default_onnxruntime() -> Result<PathBuf> {
     })
 }
 
-/// Default RVM input size: 640 px wide (or the camera width if smaller), same aspect ratio as the
-/// camera so the image isn't distorted.
+/// Default RVM input size: about 640x360 worth of pixels, same aspect ratio as the frame so the
+/// image isn't distorted.
 fn default_model_size(cam_w: u32, cam_h: u32) -> (u32, u32) {
-    let w = cam_w.min(640);
-    let h = ((w as u64 * cam_h as u64 / cam_w as u64) as u32 + 1) & !1; // round to even
-    (w, h)
+    // Same pixel count as 640x360 whatever the aspect ratio (so 4:3 costs the same as 16:9),
+    // never larger than the frame itself.
+    const AREA: f64 = 640.0 * 360.0;
+    let scale = (AREA / (cam_w as f64 * cam_h as f64)).sqrt().min(1.0);
+    let even = |v: f64| ((v.round() as u32) & !1).max(2);
+    (even(cam_w as f64 * scale), even(cam_h as f64 * scale))
 }
 
 /// The command-line value if it was typed, else the saved one, else the command-line default.
@@ -155,12 +162,19 @@ fn parse_size(s: &str) -> Result<(u32, u32), String> {
 
 /// Probability maps (MediaPipe) need temporal smoothing and a contrast curve; RVM already outputs a
 /// temporally stable alpha matte, which is used as is.
-fn new_refiner(seg: &segment::Segmenter, w: u32, h: u32, smoothing: f32) -> MaskRefiner {
-    match seg.kind {
+fn new_refiner(
+    kind: segment::ModelKind,
+    model_w: u32,
+    model_h: u32,
+    w: u32,
+    h: u32,
+    smoothing: f32,
+) -> MaskRefiner {
+    match kind {
         segment::ModelKind::Selfie => {
-            MaskRefiner::new(seg.width, seg.height, w, h, smoothing, Some((0.3, 0.7)))
+            MaskRefiner::new(model_w, model_h, w, h, smoothing, Some((0.3, 0.7)))
         }
-        segment::ModelKind::Rvm => MaskRefiner::new(seg.width, seg.height, w, h, 0.0, None),
+        segment::ModelKind::Rvm => MaskRefiner::new(model_w, model_h, w, h, 0.0, None),
     }
 }
 
@@ -239,8 +253,8 @@ fn main() -> Result<()> {
     // Options typed on the command line win over saved settings, which win over defaults.
     let typed = |id: &str| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine);
 
-    if args.width % 2 != 0 {
-        bail!("width must be even for YUYV output");
+    if args.width % 2 != 0 || args.height % 2 != 0 {
+        bail!("width and height must be even");
     }
 
     let store = if args.no_save {
@@ -263,21 +277,93 @@ fn main() -> Result<()> {
     let blur_radius = prefer(typed("blur_radius"), args.blur_radius, saved.blur_radius);
     let smoothing = prefer(typed("smoothing"), args.smoothing, saved.smoothing);
 
-    let (frames, pool, cam) = capture::spawn(capture::CaptureConfig {
-        device: &args.input,
+    // Devices: the command line, then saved settings. If the saved devices can't be opened (e.g. a
+    // USB camera that isn't plugged in), fall back to the command-line/default ones.
+    let cli_camera = CameraSettings {
+        device: args.input.display().to_string(),
+        format: args.input_format,
         width: args.width,
         height: args.height,
         fps: args.fps,
-        format: args.input_format,
-    })?;
-    let (w, h) = (cam.width, cam.height);
-    let mut sink = match &args.dump {
-        Some(path) => Sink::Dump {
-            path: path.clone(),
-            buf: vec![0; (w * h * 2) as usize],
-            remaining: args.dump_frames.max(1),
-        },
-        None => Sink::Camera(output::VirtualCam::open(&args.output, w, h, args.fps)?),
+    };
+    let cli_output = OutputSettings {
+        device: args.output.display().to_string(),
+        width: args.width,
+        height: args.height,
+    };
+    let saved_cam = saved.camera.clone();
+    let saved_out = saved.output.clone();
+    let camera_cfg = CameraSettings {
+        device: prefer(
+            typed("input"),
+            cli_camera.device.clone(),
+            saved_cam.as_ref().map(|c| c.device.clone()),
+        ),
+        format: prefer(
+            typed("input_format"),
+            cli_camera.format,
+            saved_cam.as_ref().map(|c| c.format),
+        ),
+        width: prefer(
+            typed("width"),
+            cli_camera.width,
+            saved_cam.as_ref().map(|c| c.width),
+        ),
+        height: prefer(
+            typed("height"),
+            cli_camera.height,
+            saved_cam.as_ref().map(|c| c.height),
+        ),
+        fps: prefer(
+            typed("fps"),
+            cli_camera.fps,
+            saved_cam.as_ref().map(|c| c.fps),
+        ),
+    };
+    let output_cfg = OutputSettings {
+        device: prefer(
+            typed("output"),
+            cli_output.device.clone(),
+            saved_out.as_ref().map(|o| o.device.clone()),
+        ),
+        width: prefer(
+            typed("width"),
+            cli_output.width,
+            saved_out.as_ref().map(|o| o.width),
+        ),
+        height: prefer(
+            typed("height"),
+            cli_output.height,
+            saved_out.as_ref().map(|o| o.height),
+        ),
+    };
+    let dump = args.dump.clone().map(|p| (p, args.dump_frames.max(1)));
+
+    let (sink, output_cfg) = match open_sink(&output_cfg, args.fps, dump.as_ref()) {
+        Ok(s) => (s, output_cfg),
+        Err(e) if output_cfg != cli_output => {
+            log::warn!(
+                "saved output can't be used ({e:#}); using {}",
+                cli_output.device
+            );
+            (
+                open_sink(&cli_output, args.fps, dump.as_ref())?,
+                cli_output.clone(),
+            )
+        }
+        Err(e) => return Err(e),
+    };
+    let (w, h) = (output_cfg.width, output_cfg.height);
+    let (capture, camera_cfg) = match start_camera(&camera_cfg, w, h) {
+        Ok(c) => (c, camera_cfg),
+        Err(e) if camera_cfg != cli_camera => {
+            log::warn!(
+                "saved camera can't be used ({e:#}); using {}",
+                cli_camera.device
+            );
+            (start_camera(&cli_camera, w, h)?, cli_camera.clone())
+        }
+        Err(e) => return Err(e),
     };
 
     // Segmentation. Without it (no ONNX Runtime / model) only passthrough works.
@@ -377,29 +463,18 @@ fn main() -> Result<()> {
         smoothing: smoothing.clamp(0.0, control::SMOOTHING_MAX),
         model: initial.as_ref().map(|(s, _)| choice_of(s.kind)),
         has_background_image: background.is_some(),
+        camera: camera_cfg.clone(),
+        output: output_cfg.clone(),
     };
     let status = Status {
         version: env!("CARGO_PKG_VERSION").into(),
-        camera: CameraStatus {
-            device: args.input.display().to_string(),
-            name: cam.name.clone(),
-            format: cam.format.clone(),
-            width: w,
-            height: h,
-        },
-        output: OutputStatus {
-            device: match &args.dump {
-                Some(_) => "dump".into(),
-                None => args.output.display().to_string(),
-            },
-            width: w,
-            height: h,
-        },
+        camera: camera_status(&camera_cfg, &capture.info),
+        output: output_status(&output_cfg, dump.is_some()),
         model: initial.as_ref().map(|(s, p)| model_status(s, p)),
         available_models: files.available(),
         ..Default::default()
     };
-    let shared = Shared::new(settings, background, status, w, h, store);
+    let (shared, device_rx) = Shared::new(settings, background, status, store);
     if !args.no_http {
         api::serve(args.http, shared.clone())?;
     }
@@ -409,9 +484,17 @@ fn main() -> Result<()> {
         env,
         files,
         threads: args.threads,
+        model_size_override: args.model_size,
         model_size,
         width: w,
         height: h,
+        fps: args.fps,
+        dump,
+        sink: Some(sink),
+        capture: Some(capture),
+        camera_cfg,
+        output_cfg,
+        camera_retry_at: None,
         active: None,
         loading: None,
         in_flight: false,
@@ -419,72 +502,86 @@ fn main() -> Result<()> {
         settings: shared.settings(),
         background: shared.background(),
         seen_generation: shared.generation(),
-        pool: pool.clone(),
+        stats: Stats::default(),
     };
-    if let Some((seg, _)) = initial {
-        engine.activate(seg)?;
+    if let Some((seg, path)) = initial {
+        engine.activate(seg, path)?;
     }
 
-    let mut stats = Stats::default();
     log::info!("running ({mode:?}), press Ctrl+C to stop");
-
-    for frame in frames.iter() {
-        engine.sync_settings();
-        engine.poll_model_switch()?;
-        let mut t0 = Instant::now();
-
-        let segmenting = engine.settings.mode != Mode::Passthrough && engine.active.is_some();
-        // The frame to output this iteration. With segmentation it is the *previous* camera frame,
-        // whose mask was computed on the segmentation thread while the main thread was busy.
-        let out_frame = if !segmenting {
-            engine.drain()?;
-            let out = sink.next_frame()?;
-            effects::composite_to_yuyv(&frame.rgb, None, out);
-            frame
-        } else {
-            let a = engine.active.as_mut().unwrap();
-            if !engine.in_flight {
-                // Nothing to output yet: start the pipeline with this frame.
-                let raw = vec![0.0; a.thread.mask_len];
-                a.thread.tx.send(SegJob { frame, raw })?;
-                engine.in_flight = true;
-                continue;
-            }
-            let SegResult { job, time } = a.thread.rx.recv()??;
-            t0 = Instant::now(); // don't count waiting for the segmentation thread
-            let SegJob { frame: prev, raw } = job;
-            let mask = a.refiner.update(&raw)?;
-            // Start segmenting the new frame, then composite the previous one meanwhile.
-            a.thread.tx.send(SegJob { frame, raw })?;
-            let real_bg = engine
-                .blur
-                .render(&prev.rgb, mask, prev.width, prev.height)?;
-            let bg = match (&engine.settings.mode, &engine.background) {
-                (Mode::Image, Some(img)) => &img.rgb[..],
-                _ => real_bg,
-            };
-            let layers = effects::Layers {
-                bg,
-                mask,
-                real_bg: Some(real_bg),
-            };
-            effects::composite_to_yuyv(&prev.rgb, Some(&layers), sink.next_frame()?);
-            stats.seg += time;
-            prev
-        };
-        if shared.preview_wanted() {
-            shared.publish_preview(sink.next_frame()?);
-        }
-        let more = sink.submit()?;
-        let _ = pool.send(out_frame.rgb);
-        stats.total += t0.elapsed();
-        stats.frames += 1;
-        stats.maybe_report(&shared);
-        if !more {
-            return Ok(());
+    loop {
+        let frames = engine
+            .capture
+            .as_ref()
+            .map(|c| c.frames.clone())
+            .unwrap_or_else(crossbeam_channel::never);
+        crossbeam_channel::select! {
+            recv(frames) -> msg => match msg {
+                Ok(frame) => {
+                    if !engine.process_frame(frame)? {
+                        return Ok(()); // --dump finished
+                    }
+                }
+                Err(_) => engine.camera_lost(),
+            },
+            recv(device_rx) -> req => {
+                if let Ok(req) = req {
+                    engine.handle_device_request(req);
+                }
+            },
+            default(Duration::from_millis(500)) => engine.retry_camera(),
         }
     }
-    bail!("camera capture stopped")
+}
+
+fn open_sink(out: &OutputSettings, fps: u32, dump: Option<&(PathBuf, u32)>) -> Result<Sink> {
+    Ok(match dump {
+        Some((path, frames)) => Sink::Dump {
+            path: path.clone(),
+            buf: vec![0; (out.width * out.height * 2) as usize],
+            remaining: *frames,
+        },
+        None => Sink::Camera(output::VirtualCam::open(
+            std::path::Path::new(&out.device),
+            out.width,
+            out.height,
+            fps,
+        )?),
+    })
+}
+
+fn start_camera(cam: &CameraSettings, out_w: u32, out_h: u32) -> Result<capture::Capture> {
+    capture::spawn(capture::CaptureConfig {
+        device: std::path::Path::new(&cam.device),
+        width: cam.width,
+        height: cam.height,
+        fps: cam.fps,
+        format: cam.format,
+        out_width: out_w,
+        out_height: out_h,
+    })
+}
+
+fn camera_status(cfg: &CameraSettings, info: &capture::CameraInfo) -> CameraStatus {
+    CameraStatus {
+        device: cfg.device.clone(),
+        name: info.name.clone(),
+        format: info.format.clone(),
+        width: info.width,
+        height: info.height,
+    }
+}
+
+fn output_status(cfg: &OutputSettings, dump: bool) -> OutputStatus {
+    OutputStatus {
+        device: if dump {
+            "dump".into()
+        } else {
+            cfg.device.clone()
+        },
+        width: cfg.width,
+        height: cfg.height,
+    }
 }
 
 fn model_status(seg: &segment::Segmenter, path: &std::path::Path) -> ModelStatus {
@@ -501,6 +598,11 @@ struct ActiveModel {
     thread: SegThread,
     refiner: MaskRefiner,
     choice: ModelChoice,
+    kind: segment::ModelKind,
+    path: PathBuf,
+    /// Model input (= mask) size.
+    width: u32,
+    height: u32,
 }
 
 /// Video-loop state that follows the runtime settings.
@@ -509,9 +611,22 @@ struct Engine {
     env: Option<Environment>,
     files: ModelFiles,
     threads: usize,
+    /// `--model-size`, if given; otherwise derived from the output size.
+    model_size_override: Option<(u32, u32)>,
     model_size: (u32, u32),
+    /// Output frame size.
     width: u32,
     height: u32,
+    fps: u32,
+    /// `--dump` file and frame count.
+    dump: Option<(PathBuf, u32)>,
+    /// `None` only if an output change failed and restoring the previous one failed too.
+    sink: Option<Sink>,
+    /// `None` while the camera is unavailable (then retried periodically).
+    capture: Option<capture::Capture>,
+    camera_cfg: CameraSettings,
+    output_cfg: OutputSettings,
+    camera_retry_at: Option<Instant>,
     active: Option<ActiveModel>,
     /// A model being loaded on a background thread (the active one keeps running meanwhile).
     loading: Option<(ModelChoice, PathBuf, Receiver<Result<segment::Segmenter>>)>,
@@ -523,10 +638,219 @@ struct Engine {
     settings: Settings,
     background: Option<Arc<BackgroundImage>>,
     seen_generation: u64,
-    pool: capture::FramePool,
+    stats: Stats,
 }
 
 impl Engine {
+    /// Renders and outputs one camera frame. Returns `false` once `--dump` is done.
+    fn process_frame(&mut self, frame: capture::Frame) -> Result<bool> {
+        self.sync_settings();
+        self.poll_model_switch()?;
+        if (frame.width, frame.height) != (self.width, self.height) {
+            self.recycle(frame); // from before an output size change
+            return Ok(true);
+        }
+        let mut t0 = Instant::now();
+
+        let segmenting = self.settings.mode != Mode::Passthrough && self.active.is_some();
+        // The frame to output now. With segmentation it is the *previous* camera frame, whose
+        // mask was computed on the segmentation thread while this thread was busy.
+        let out_frame = if !segmenting {
+            self.drain()?;
+            let Some(sink) = &mut self.sink else {
+                self.recycle(frame);
+                return Ok(true);
+            };
+            effects::composite_to_yuyv(&frame.rgb, None, sink.next_frame()?);
+            frame
+        } else {
+            let a = self.active.as_mut().unwrap();
+            if !self.in_flight {
+                // Nothing to output yet: start the pipeline with this frame.
+                let raw = vec![0.0; a.thread.mask_len];
+                a.thread.tx.send(SegJob { frame, raw })?;
+                self.in_flight = true;
+                return Ok(true);
+            }
+            let SegResult { job, time } = a.thread.rx.recv()??;
+            t0 = Instant::now(); // don't count waiting for the segmentation thread
+            let SegJob { frame: prev, raw } = job;
+            let mask = a.refiner.update(&raw)?;
+            // Start segmenting the new frame, then composite the previous one meanwhile.
+            a.thread.tx.send(SegJob { frame, raw })?;
+            let Some(sink) = &mut self.sink else {
+                self.recycle(prev);
+                return Ok(true);
+            };
+            let real_bg = self.blur.render(&prev.rgb, mask, prev.width, prev.height)?;
+            let bg = match (&self.settings.mode, &self.background) {
+                (Mode::Image, Some(img)) if img.rgb.len() == real_bg.len() => &img.rgb[..],
+                _ => real_bg,
+            };
+            let layers = effects::Layers {
+                bg,
+                mask,
+                real_bg: Some(real_bg),
+            };
+            effects::composite_to_yuyv(&prev.rgb, Some(&layers), sink.next_frame()?);
+            self.stats.seg += time;
+            prev
+        };
+        let sink = self.sink.as_mut().expect("checked above");
+        if self.shared.preview_wanted() {
+            self.shared
+                .publish_preview(self.width, self.height, sink.next_frame()?);
+        }
+        let more = sink.submit()?;
+        self.recycle(out_frame);
+        self.stats.total += t0.elapsed();
+        self.stats.frames += 1;
+        self.stats.maybe_report(&self.shared);
+        Ok(more)
+    }
+
+    /// Returns a frame buffer to the capture thread.
+    fn recycle(&self, frame: capture::Frame) {
+        if let Some(c) = &self.capture {
+            let _ = c.pool.send(frame.rgb);
+        }
+    }
+
+    fn camera_lost(&mut self) {
+        let msg = format!(
+            "camera {} stopped delivering frames; retrying",
+            self.camera_cfg.device
+        );
+        log::error!("{msg}");
+        self.capture = None;
+        self.in_flight = false;
+        self.camera_retry_at = Some(Instant::now() + Duration::from_secs(2));
+        self.shared.update_status(|st| {
+            st.last_error = Some(msg);
+            st.fps = 0.0;
+        });
+    }
+
+    /// Reopens a lost camera (e.g. unplugged and plugged back in).
+    fn retry_camera(&mut self) {
+        if self.capture.is_some() || self.camera_retry_at.is_none_or(|t| Instant::now() < t) {
+            return;
+        }
+        match start_camera(&self.camera_cfg, self.width, self.height) {
+            Ok(c) => {
+                log::info!("camera {} is back", self.camera_cfg.device);
+                let status = camera_status(&self.camera_cfg, &c.info);
+                self.capture = Some(c);
+                self.camera_retry_at = None;
+                self.shared.update_status(|st| {
+                    st.camera = status;
+                    st.last_error = None;
+                });
+            }
+            Err(_) => self.camera_retry_at = Some(Instant::now() + Duration::from_secs(2)),
+        }
+    }
+
+    /// Applies a camera/output change from the API; on failure restores the previous devices.
+    fn handle_device_request(&mut self, req: control::DeviceRequest) {
+        let (old_cam, old_out) = (self.camera_cfg.clone(), self.output_cfg.clone());
+        let result = self.set_devices(req.camera, req.output).map_err(|e| {
+            let msg = format!("{e:#}");
+            log::warn!("device change failed, restoring the previous devices: {msg}");
+            if let Err(e2) = self.set_devices(old_cam, old_out) {
+                let err = format!("could not restore the previous devices either: {e2:#}");
+                log::error!("{err}");
+                self.shared.update_status(|st| st.last_error = Some(err));
+                if self.capture.is_none() {
+                    self.camera_retry_at = Some(Instant::now() + Duration::from_secs(2));
+                }
+            }
+            msg
+        });
+        if result.is_ok() {
+            self.shared.update_status(|st| st.last_error = None);
+        }
+        let _ = req.reply.send(result);
+    }
+
+    fn set_devices(&mut self, camera: CameraSettings, output: OutputSettings) -> Result<()> {
+        let size_changed = (output.width, output.height) != (self.width, self.height);
+        if output != self.output_cfg || self.sink.is_none() {
+            self.drain()?;
+            log::info!(
+                "output: {} {}x{}",
+                output.device,
+                output.width,
+                output.height
+            );
+            // Close the current output first: the same loopback can't have two writers.
+            self.sink = None;
+            self.sink = Some(open_sink(&output, self.fps, self.dump.as_ref())?);
+            self.output_cfg = output;
+            let status = output_status(&self.output_cfg, self.dump.is_some());
+            self.shared.update_status(|st| st.output = status);
+            if size_changed {
+                self.resize(self.output_cfg.width, self.output_cfg.height)?;
+            }
+        }
+        if camera != self.camera_cfg || size_changed || self.capture.is_none() {
+            self.drain()?;
+            log::info!(
+                "camera: {} {:?} {}x{} @ {} fps",
+                camera.device,
+                camera.format,
+                camera.width,
+                camera.height,
+                camera.fps
+            );
+            self.capture = None; // release the device before (re)opening it
+            let c = start_camera(&camera, self.width, self.height)?;
+            let status = camera_status(&camera, &c.info);
+            self.capture = Some(c);
+            self.camera_cfg = camera;
+            self.camera_retry_at = None;
+            self.shared.update_status(|st| {
+                st.camera = status;
+                st.last_error = None;
+            });
+        }
+        Ok(())
+    }
+
+    /// Adapts everything that depends on the output size.
+    fn resize(&mut self, w: u32, h: u32) -> Result<()> {
+        (self.width, self.height) = (w, h);
+        *self.blur = Blur::new(w, h, self.settings.blur_radius as usize);
+        let model_size = self.model_size_override.unwrap_or(default_model_size(w, h));
+        let reload = model_size != self.model_size
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|a| a.kind == segment::ModelKind::Rvm);
+        self.model_size = model_size;
+        if reload {
+            // RVM's input follows the output aspect ratio: reload it at the new size.
+            let a = self.active.as_ref().unwrap();
+            let (env, path) = (self.env.clone().expect("model loaded"), a.path.clone());
+            let seg = segment::Segmenter::new(&env, &path, self.threads, model_size)?;
+            let status = model_status(&seg, &path);
+            self.activate(seg, path)?;
+            self.shared.update_status(|st| st.model = Some(status));
+        } else if let Some(a) = &mut self.active {
+            a.refiner = new_refiner(a.kind, a.width, a.height, w, h, self.settings.smoothing);
+        }
+        // Re-fit the background image to the new size.
+        let bg = self.shared.background().and_then(|bg| {
+            api::decode_background(&bg.original, w, h)
+                .inspect_err(|e| log::warn!("re-fitting the background image failed: {e}"))
+                .ok()
+        });
+        self.shared.set_frame_size(w, h, bg);
+        self.background = self.shared.background();
+        self.stats = Stats::default();
+        Ok(())
+    }
+
     /// Picks up changes made through the API.
     fn sync_settings(&mut self) {
         let generation = self.shared.generation();
@@ -584,7 +908,7 @@ impl Engine {
         match result {
             Ok(seg) => {
                 let status = model_status(&seg, &path);
-                self.activate(seg)?;
+                self.activate(seg, path)?;
                 log::info!("model switched to {choice:?}");
                 self.shared.update_status(|st| {
                     st.model = Some(status);
@@ -608,17 +932,25 @@ impl Engine {
     }
 
     /// Makes `seg` the running model (after finishing the frame in flight on the old one).
-    fn activate(&mut self, seg: segment::Segmenter) -> Result<()> {
+    fn activate(&mut self, seg: segment::Segmenter, path: PathBuf) -> Result<()> {
         self.drain()?;
-        let mut refiner = new_refiner(&seg, self.width, self.height, self.settings.smoothing);
-        if seg.kind == segment::ModelKind::Rvm {
-            refiner.set_smoothing(0.0);
-        }
-        let choice = choice_of(seg.kind);
+        let (kind, sw, sh) = (seg.kind, seg.width, seg.height);
+        let refiner = new_refiner(
+            kind,
+            sw,
+            sh,
+            self.width,
+            self.height,
+            self.settings.smoothing,
+        );
         self.active = Some(ActiveModel {
             thread: SegThread::spawn(seg)?,
             refiner,
-            choice,
+            choice: choice_of(kind),
+            kind,
+            path,
+            width: sw,
+            height: sh,
         });
         Ok(())
     }
@@ -629,7 +961,7 @@ impl Engine {
             self.in_flight = false;
             if let Some(a) = &self.active {
                 let res = a.thread.rx.recv()??;
-                let _ = self.pool.send(res.job.frame.rgb);
+                self.recycle(res.job.frame);
             }
         }
         Ok(())
@@ -735,6 +1067,15 @@ impl Stats {
 mod tests {
     use super::*;
 
+    #[test]
+    fn model_size_keeps_aspect_and_cost() {
+        assert_eq!(default_model_size(1280, 720), (640, 360));
+        assert_eq!(default_model_size(1920, 1080), (640, 360));
+        let (w, h) = default_model_size(640, 480); // 4:3: about the same pixel count as 640x360
+        assert_eq!((w, h), (554, 416));
+        assert_eq!(default_model_size(320, 180), (320, 180)); // never upscaled
+    }
+
     /// End-to-end check of segmentation + both effects on a still image, without any camera.
     /// Run with: `VCAM_TEST_IMAGE=photo.jpg cargo test --release -- --ignored --nocapture`
     /// (`VCAM_TEST_MODEL=models/rvm_mobilenetv3_fp32.onnx` to try another model).
@@ -771,7 +1112,7 @@ mod tests {
             "segmentation: {:.2} ms/frame",
             t.elapsed().as_secs_f64() * 1000.0 / 30.0
         );
-        let mut refiner = new_refiner(&seg, w, h, 0.0);
+        let mut refiner = new_refiner(seg.kind, seg.width, seg.height, w, h, 0.0);
         let mask = refiner.update(&raw)?.to_vec();
         image::GrayImage::from_raw(w, h, mask.clone())
             .unwrap()

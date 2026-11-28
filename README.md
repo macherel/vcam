@@ -72,14 +72,22 @@ Then select **VCam** as the camera in your video app. `vcam --help` lists all op
 `--smoothing` (MediaPipe only: mask stability vs. lag).
 
 **Cameras:** vcam prefers MJPEG, which most USB webcams offer at 720p30. For cameras without it,
-it falls back to YUYV, then NV12, and picks the largest size that still reaches `--fps`. For
-example, it uses 640×360 @ 30 fps rather than 1280×720 @ 10 fps, and the virtual camera then
-uses that size too. Use `--input-format` to force a format, and `v4l2-ctl -d /dev/video0
---list-formats-ext` to see what a camera offers.
+it falls back to YUYV, then NV12, then GREY, and picks the largest size that still reaches `--fps`. For
+example, it uses 640×360 @ 30 fps rather than 1280×720 @ 10 fps, scaled up to the output
+resolution. Use `--input-format` (or the web UI) to force a format. The web UI's device list, or
+`v4l2-ctl -d /dev/video0 --list-formats-ext`, shows what a camera offers.
 
 Newer laptops with MIPI cameras (e.g. Intel IPU6) don't expose a standard webcam device. They need
 the vendor's relay service (`v4l2-relayd` / libcamera), which provides one, usually in NV12 or
 YUYV, that vcam can then use via `--input /dev/videoN`.
+
+**Greyscale (GREY) cameras** work too: the infrared camera that laptops use for face login, and
+monochrome industrial or microscope cameras. The picture is black and white, which background
+images and blur keep in colour. On an infrared camera, segmentation still finds you, but edges are
+softer than with a colour camera, clothes can look very different (a green hoodie shows as white),
+and the image depends on the infrared in the room: bulbs give plenty, LED lighting almost none.
+The camera's own infrared light usually stays off on Linux; the third-party
+`linux-enable-ir-emitter` tool can switch it on.
 
 Run with `RUST_LOG=debug` for more logging. vcam prints fps and per-frame timings every 5 seconds.
 
@@ -90,7 +98,9 @@ While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
 - blur strength;
 - a background image, by uploading or dragging it in;
 - the model (RVM or MediaPipe);
-- MediaPipe smoothing.
+- MediaPipe smoothing;
+- the devices: camera, its format, resolution and frame rate, the virtual camera, and the output
+  resolution.
 
 The page also shows a live preview of what video apps receive, the camera details, fps and
 timings. Changes apply to the next frame. A model switch loads the new model in the background
@@ -106,6 +116,7 @@ The same server provides a REST API, documented with OpenAPI:
 | `PUT /api/background` | Upload a background image (JPEG/PNG/WebP body) |
 | `GET /api/background` / `DELETE` | Thumbnail of the background / remove it |
 | `GET /api/preview` | JPEG snapshot of the current output |
+| `GET /api/devices` | Cameras (formats, sizes, frame rates) and virtual camera outputs |
 | `GET /api/openapi.json` | OpenAPI 3.1 document |
 | `GET /docs` | Swagger UI, to read the docs and try requests |
 
@@ -114,23 +125,36 @@ curl -X PATCH -H 'content-type: application/json' -d '{"mode":"blur","blur_radiu
   http://127.0.0.1:8137/api/config
 curl -X PUT -H 'content-type: image/jpeg' --data-binary @beach.jpg http://127.0.0.1:8137/api/background
 curl -X PATCH -H 'content-type: application/json' -d '{"mode":"image"}' http://127.0.0.1:8137/api/config
+curl -X PATCH -H 'content-type: application/json' \
+  -d '{"camera":{"device":"/dev/video2","width":1920,"height":1080,"fps":30}}' \
+  http://127.0.0.1:8137/api/config
 ```
 
 Invalid values return `400`, and valid values that can't be used right now return `409`. For
 example, `image` mode without a background image, or a model that isn't installed. Both come with
 `{"error": "..."}`.
 
-The camera, resolution, frame rate and output device are fixed at startup; `/api/status` reports
-them.
+**Devices.** `camera` and `output` changes reopen the devices before the request returns. The
+camera image is scaled (and cropped to fill) to the output resolution, so the two are independent:
+- **Camera changes** (device, format, resolution, frame rate) don't change what video apps
+  receive, so they're safe during a call. There's only a short pause while the new camera starts.
+- **Output changes** (virtual camera device or resolution) reopen the virtual camera.
+  v4l2loopback refuses a new resolution while an app is reading it, so close the call first.
+
+If the new device fails to open, vcam restores the previous one and the request returns `409`
+with the reason. `/api/status` shows what the camera actually delivers, which can differ from the
+requested size. If the camera disappears (e.g. unplugged), vcam keeps running, reports the error
+and retries every 2 seconds.
 
 **Saving:** every change made in the web UI or through the API is saved to `~/.config/vcam/`
 (`$XDG_CONFIG_HOME/vcam`) and restored at the next start:
-- `settings.json` holds the mode, blur strength, smoothing and model;
+- `settings.json` holds the mode, blur strength, smoothing, model, camera and output;
 - `background` holds the original uploaded image.
 
 Both files are readable only by you. At startup, an option typed on the command line wins over the
-saved value for that setting. If a saved choice can't be used (a model that isn't installed any
-more, or image mode with the image gone), vcam falls back with a warning instead of failing.
+saved value for that setting. If a saved choice can't be used (a camera that isn't plugged in, a
+model that isn't installed any more, or image mode with the image gone), vcam falls back to the
+command-line default with a warning instead of failing.
 `--config-dir DIR` saves somewhere else, and `--no-save` neither restores nor saves. To reset,
 delete the folder.
 
@@ -178,7 +202,7 @@ Segmentation of frame N+1 runs while frame N is composited, so the frame rate de
 slower of the two stages rather than their sum. Each mask always travels with its own frame, so
 it never lags behind the image. The cost is about one frame of extra latency.
 
-- **Capture** ([src/capture.rs](src/capture.rs)): reads MJPEG (or YUYV/NV12) over V4L2 mmap
+- **Capture** ([src/capture.rs](src/capture.rs)): reads MJPEG (or YUYV/NV12/GREY) over V4L2 mmap
   streaming and converts it to RGB on its own thread. The channel holds only one frame: if
   processing falls behind, frames are dropped instead of queued, so latency can't build up.
 - **Segmentation** ([src/segment.rs](src/segment.rs)): runs ONNX Runtime on its own thread. The
@@ -220,7 +244,7 @@ it never lags behind the image. The cost is about one frame of extra latency.
   lists neither *Video Capture* nor *Video Output*: the loopback device is wedged. This happens after
   other tools wrote to it with `write()`. Reload the module:
   `sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback devices=1 video_nr=10 card_label="VCam" exclusive_caps=1`
-- **"does not offer any supported format"**: the camera offers none of MJPEG, YUYV or NV12. The
+- **"does not offer any supported format"**: the camera offers none of MJPEG, YUYV, NV12 or GREY. The
   error lists what it does offer; a converter for that format can be added in `src/capture.rs`.
 - **App doesn't list VCam**: make sure `exclusive_caps=1` is set and vcam is running before the app
   opens its camera list.

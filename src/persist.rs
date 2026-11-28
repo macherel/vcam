@@ -4,7 +4,7 @@
 //! Saves runtime settings (and the background image) so they survive restarts.
 //!
 //! Layout of the config directory (default `$XDG_CONFIG_HOME/vcam`, i.e. `~/.config/vcam`):
-//! - `settings.json`: mode, blur strength, smoothing, model;
+//! - `settings.json`: mode, blur strength, smoothing, model, camera and output devices;
 //! - `background`: the original uploaded image file (re-fitted to the output size at startup).
 //!
 //! Files are written atomically (temp file + rename) and readable by the user only, since the
@@ -18,7 +18,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::control::{BLUR_RADIUS_RANGE, Mode, ModelChoice, SMOOTHING_MAX, Settings};
+use crate::control::{
+    BLUR_RADIUS_RANGE, CameraSettings, FPS_RANGE, HEIGHT_RANGE, Mode, ModelChoice, OutputSettings,
+    SMOOTHING_MAX, Settings, WIDTH_RANGE,
+};
 
 const SETTINGS_FILE: &str = "settings.json";
 const BACKGROUND_FILE: &str = "background";
@@ -31,6 +34,8 @@ pub struct Saved {
     pub blur_radius: Option<u32>,
     pub smoothing: Option<f32>,
     pub model: Option<ModelChoice>,
+    pub camera: Option<CameraSettings>,
+    pub output: Option<OutputSettings>,
 }
 
 impl Saved {
@@ -55,6 +60,28 @@ impl Saved {
                 self.smoothing
             );
             self.smoothing = None;
+        }
+        let size_ok = |w: u32, h: u32| {
+            WIDTH_RANGE.contains(&w)
+                && HEIGHT_RANGE.contains(&h)
+                && w.is_multiple_of(2)
+                && h.is_multiple_of(2)
+        };
+        if self
+            .camera
+            .as_ref()
+            .is_some_and(|c| !size_ok(c.width, c.height) || !FPS_RANGE.contains(&c.fps))
+        {
+            log::warn!("ignoring saved camera settings (out of range)");
+            self.camera = None;
+        }
+        if self
+            .output
+            .as_ref()
+            .is_some_and(|o| !size_ok(o.width, o.height))
+        {
+            log::warn!("ignoring saved output settings (out of range)");
+            self.output = None;
         }
         self
     }
@@ -102,6 +129,8 @@ impl Store {
             blur_radius: Some(s.blur_radius),
             smoothing: Some(s.smoothing),
             model: s.model,
+            camera: Some(s.camera.clone()),
+            output: Some(s.output.clone()),
         };
         let mut json = serde_json::to_vec_pretty(&saved)?;
         json.push(b'\n');
@@ -188,6 +217,7 @@ mod tests {
             smoothing: 0.3,
             model: Some(ModelChoice::Mediapipe),
             has_background_image: true,
+            ..crate::control::tests::base()
         }
     }
 
@@ -207,6 +237,8 @@ mod tests {
                 blur_radius: Some(12),
                 smoothing: Some(0.3),
                 model: Some(ModelChoice::Mediapipe),
+                camera: Some(settings().camera),
+                output: Some(settings().output),
             }
         );
         assert_eq!(store.load_background().unwrap(), b"image bytes");
@@ -231,13 +263,17 @@ mod tests {
         fs::create_dir_all(&dir.0).unwrap();
         fs::write(
             store.settings_path(),
-            r#"{"mode":"blur","blur_radius":999,"smoothing":0.2,"future_field":1}"#,
+            r#"{"mode":"blur","blur_radius":999,"smoothing":0.2,"future_field":1,
+                "camera":{"device":"/dev/video0","format":"auto","width":1280,"height":720,"fps":99},
+                "output":{"device":"/dev/video10","width":1920,"height":1080}}"#,
         )
         .unwrap();
         let saved = store.load().unwrap();
         assert_eq!(saved.mode, Some(Mode::Blur));
         assert_eq!(saved.blur_radius, None);
         assert_eq!(saved.smoothing, Some(0.2));
+        assert_eq!(saved.camera, None); // fps 99 is out of range
+        assert_eq!(saved.output.unwrap().width, 1920);
 
         fs::write(store.settings_path(), "not json").unwrap();
         assert!(store.load().is_err());

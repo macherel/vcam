@@ -15,6 +15,7 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::capture::InputFormat;
 use crate::persist::Store;
 
 /// Background effect.
@@ -41,6 +42,90 @@ pub enum ModelChoice {
 
 pub const BLUR_RADIUS_RANGE: std::ops::RangeInclusive<u32> = 1..=30;
 pub const SMOOTHING_MAX: f32 = 0.95;
+pub const WIDTH_RANGE: std::ops::RangeInclusive<u32> = 160..=3840;
+pub const HEIGHT_RANGE: std::ops::RangeInclusive<u32> = 120..=2160;
+pub const FPS_RANGE: std::ops::RangeInclusive<u32> = 1..=60;
+
+/// The real camera to read from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct CameraSettings {
+    /// Device path, e.g. `/dev/video0` (see `GET /api/devices`).
+    #[schema(example = "/dev/video0")]
+    pub device: String,
+    pub format: InputFormat,
+    /// Requested size; the camera may pick the closest it supports (see `/api/status`). Frames
+    /// are scaled (and cropped to fill) to the output size.
+    #[schema(minimum = 160, maximum = 3840, example = 1280)]
+    pub width: u32,
+    #[schema(minimum = 120, maximum = 2160, example = 720)]
+    pub height: u32,
+    #[schema(minimum = 1, maximum = 60, example = 30)]
+    pub fps: u32,
+}
+
+/// The virtual camera to write to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct OutputSettings {
+    /// v4l2loopback device path, e.g. `/dev/video10` (see `GET /api/devices`).
+    #[schema(example = "/dev/video10")]
+    pub device: String,
+    /// What video apps receive. Changing it may be refused while an app is using the camera.
+    #[schema(minimum = 160, maximum = 3840, example = 1280)]
+    pub width: u32,
+    #[schema(minimum = 120, maximum = 2160, example = 720)]
+    pub height: u32,
+}
+
+/// Partial camera change.
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CameraPatch {
+    pub device: Option<String>,
+    pub format: Option<InputFormat>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub fps: Option<u32>,
+}
+
+/// Partial output change.
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OutputPatch {
+    pub device: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+fn check_size(what: &str, w: u32, h: u32) -> Result<(), PatchError> {
+    if !WIDTH_RANGE.contains(&w)
+        || !HEIGHT_RANGE.contains(&h)
+        || !w.is_multiple_of(2)
+        || !h.is_multiple_of(2)
+    {
+        return Err(PatchError::Invalid(format!(
+            "{what} size must be even, {}-{} wide and {}-{} high (got {w}x{h})",
+            WIDTH_RANGE.start(),
+            WIDTH_RANGE.end(),
+            HEIGHT_RANGE.start(),
+            HEIGHT_RANGE.end()
+        )));
+    }
+    Ok(())
+}
+
+fn check_device(what: &str, path: &str) -> Result<(), PatchError> {
+    if !path.starts_with("/dev/") {
+        return Err(PatchError::Invalid(format!(
+            "{what} device must be a /dev/... path"
+        )));
+    }
+    if !std::path::Path::new(path).exists() {
+        return Err(PatchError::Conflict(format!(
+            "{what} device {path} does not exist"
+        )));
+    }
+    Ok(())
+}
 
 /// The current, dynamically changeable configuration.
 #[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
@@ -56,6 +141,8 @@ pub struct Settings {
     pub model: Option<ModelChoice>,
     /// Whether a background image is set (required for `mode: image`).
     pub has_background_image: bool,
+    pub camera: CameraSettings,
+    pub output: OutputSettings,
 }
 
 /// Partial update of [`Settings`]: only the fields present are changed.
@@ -68,6 +155,11 @@ pub struct SettingsPatch {
     #[schema(minimum = 0.0, maximum = 0.95)]
     pub smoothing: Option<f32>,
     pub model: Option<ModelChoice>,
+    /// Switches/reconfigures the camera. Applied before answering; on failure the previous
+    /// camera keeps running and the request fails with 409.
+    pub camera: Option<CameraPatch>,
+    /// Switches/reconfigures the virtual camera output. Same rollback behaviour as `camera`.
+    pub output: Option<OutputPatch>,
 }
 
 /// Why a settings change was rejected.
@@ -127,8 +219,57 @@ impl Settings {
             }
             s.mode = mode;
         }
+        if let Some(c) = &patch.camera {
+            let cam = &mut s.camera;
+            if let Some(d) = &c.device {
+                check_device("camera", d)?;
+                cam.device = d.clone();
+            }
+            cam.format = c.format.unwrap_or(cam.format);
+            cam.width = c.width.unwrap_or(cam.width);
+            cam.height = c.height.unwrap_or(cam.height);
+            cam.fps = c.fps.unwrap_or(cam.fps);
+            check_size("camera", cam.width, cam.height)?;
+            if !FPS_RANGE.contains(&cam.fps) {
+                return Err(PatchError::Invalid(format!(
+                    "fps must be between {} and {}",
+                    FPS_RANGE.start(),
+                    FPS_RANGE.end()
+                )));
+            }
+        }
+        if let Some(o) = &patch.output {
+            let out = &mut s.output;
+            if let Some(d) = &o.device {
+                check_device("output", d)?;
+                out.device = d.clone();
+            }
+            out.width = o.width.unwrap_or(out.width);
+            out.height = o.height.unwrap_or(out.height);
+            check_size("output", out.width, out.height)?;
+        }
         Ok(s)
     }
+
+    /// Whether going from `self` to `new` needs the camera or output to be reopened.
+    pub fn devices_differ(&self, new: &Settings) -> bool {
+        self.camera != new.camera || self.output != new.output
+    }
+}
+
+/// A camera/output change for the video loop, which answers on `reply` once applied (or
+/// rolled back).
+pub struct DeviceRequest {
+    pub camera: CameraSettings,
+    pub output: OutputSettings,
+    pub reply: crossbeam_channel::Sender<Result<(), String>>,
+}
+
+/// A preview frame: YUYV at the output size it was rendered at.
+pub struct Preview {
+    pub width: u32,
+    pub height: u32,
+    pub yuyv: Vec<u8>,
 }
 
 /// A background image, already fitted to the output size.
@@ -137,6 +278,8 @@ pub struct BackgroundImage {
     pub rgb: Vec<u8>,
     /// Small JPEG for previews in the UI.
     pub thumbnail_jpeg: Vec<u8>,
+    /// The original file, to re-fit the image when the output size changes.
+    pub original: Arc<Vec<u8>>,
 }
 
 /// Read-only information about the running instance.
@@ -165,6 +308,7 @@ pub struct Status {
     pub settings_file: Option<String>,
 }
 
+/// The camera actually in use (the camera may not support the exact requested size).
 #[derive(Clone, Debug, Default, Serialize, ToSchema)]
 pub struct CameraStatus {
     /// Device path, e.g. `/dev/video0`.
@@ -198,17 +342,20 @@ pub struct ModelStatus {
 /// State shared between the video loop and the API.
 pub struct Shared {
     pub start: Instant,
-    /// Output frame size (fixed for the lifetime of the process).
-    pub width: u32,
-    pub height: u32,
+    /// Current output frame size.
+    frame_size: Mutex<(u32, u32)>,
     pub available_models: Vec<ModelChoice>,
+    /// Device change requests to the video loop.
+    device_tx: crossbeam_channel::Sender<DeviceRequest>,
+    /// Serializes device changes (they take a moment and must not interleave).
+    pub device_lock: tokio::sync::Mutex<()>,
     settings: Mutex<Settings>,
     /// Incremented on every settings/background change.
     generation: AtomicU64,
     background: Mutex<Option<Arc<BackgroundImage>>>,
     status: Mutex<Status>,
-    /// Latest output frame (YUYV), only kept up to date while previews are requested.
-    preview: Mutex<Option<Arc<Vec<u8>>>>,
+    /// Latest output frame, only kept up to date while previews are requested.
+    preview: Mutex<Option<Arc<Preview>>>,
     /// Previews are produced until this time (ms since `start`).
     preview_until_ms: AtomicU64,
     /// Where settings are saved (None: not saved).
@@ -220,18 +367,19 @@ impl Shared {
         settings: Settings,
         background: Option<BackgroundImage>,
         mut status: Status,
-        width: u32,
-        height: u32,
         store: Option<Store>,
-    ) -> Arc<Self> {
+    ) -> (Arc<Self>, crossbeam_channel::Receiver<DeviceRequest>) {
         status.settings_file = store
             .as_ref()
             .map(|s| s.settings_path().display().to_string());
-        Arc::new(Self {
+        let (device_tx, device_rx) = crossbeam_channel::unbounded();
+        let frame_size = (settings.output.width, settings.output.height);
+        let shared = Arc::new(Self {
             start: Instant::now(),
-            width,
-            height,
+            frame_size: Mutex::new(frame_size),
             available_models: status.available_models.clone(),
+            device_tx,
+            device_lock: tokio::sync::Mutex::new(()),
             settings: Mutex::new(settings),
             generation: AtomicU64::new(0),
             background: Mutex::new(background.map(Arc::new)),
@@ -239,7 +387,39 @@ impl Shared {
             preview: Mutex::new(None),
             preview_until_ms: AtomicU64::new(0),
             store,
-        })
+        });
+        (shared, device_rx)
+    }
+
+    pub fn frame_size(&self) -> (u32, u32) {
+        *self.frame_size.lock().unwrap()
+    }
+
+    /// Asks the video loop to switch devices; returns once applied or rolled back. Blocking.
+    pub fn request_devices(
+        &self,
+        camera: CameraSettings,
+        output: OutputSettings,
+    ) -> Result<(), String> {
+        let (reply, rx) = crossbeam_channel::bounded(1);
+        self.device_tx
+            .send(DeviceRequest {
+                camera,
+                output,
+                reply,
+            })
+            .map_err(|_| "video loop is not running".to_string())?;
+        rx.recv_timeout(std::time::Duration::from_secs(20))
+            .map_err(|_| "timed out waiting for the device change".to_string())?
+    }
+
+    /// Called by the video loop after an output size change: new frame size and background
+    /// re-fitted to it (not saved: the original file is unchanged).
+    pub fn set_frame_size(&self, w: u32, h: u32, background: Option<BackgroundImage>) {
+        *self.frame_size.lock().unwrap() = (w, h);
+        *self.background.lock().unwrap() = background.map(Arc::new);
+        *self.preview.lock().unwrap() = None;
+        self.generation.fetch_add(1, Ordering::AcqRel);
     }
 
     /// Runs a save operation, reporting (not propagating) failures: a full disk shouldn't make
@@ -327,26 +507,42 @@ impl Shared {
         self.now_ms() < self.preview_until_ms.load(Ordering::Acquire)
     }
 
-    pub fn publish_preview(&self, yuyv: &[u8]) {
-        *self.preview.lock().unwrap() = Some(Arc::new(yuyv.to_vec()));
+    pub fn publish_preview(&self, width: u32, height: u32, yuyv: &[u8]) {
+        *self.preview.lock().unwrap() = Some(Arc::new(Preview {
+            width,
+            height,
+            yuyv: yuyv.to_vec(),
+        }));
     }
 
-    pub fn preview(&self) -> Option<Arc<Vec<u8>>> {
+    pub fn preview(&self) -> Option<Arc<Preview>> {
         self.preview.lock().unwrap().clone()
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn base() -> Settings {
+    pub(crate) fn base() -> Settings {
         Settings {
             mode: Mode::Blur,
             blur_radius: 6,
             smoothing: 0.5,
             model: Some(ModelChoice::Rvm),
             has_background_image: false,
+            camera: CameraSettings {
+                device: "/dev/null".into(),
+                format: InputFormat::Auto,
+                width: 1280,
+                height: 720,
+                fps: 30,
+            },
+            output: OutputSettings {
+                device: "/dev/null".into(),
+                width: 1280,
+                height: 720,
+            },
         }
     }
     const ALL: &[ModelChoice] = &[ModelChoice::Rvm, ModelChoice::Mediapipe];
@@ -437,8 +633,69 @@ mod tests {
     }
 
     #[test]
+    fn device_patches_are_validated() {
+        let cam = |c: CameraPatch| SettingsPatch {
+            camera: Some(c),
+            ..Default::default()
+        };
+        let ok = base()
+            .patched(
+                &cam(CameraPatch {
+                    width: Some(640),
+                    height: Some(480),
+                    ..Default::default()
+                }),
+                ALL,
+            )
+            .unwrap();
+        assert_eq!((ok.camera.width, ok.camera.height), (640, 480));
+        for bad in [
+            cam(CameraPatch {
+                width: Some(641),
+                ..Default::default()
+            }),
+            cam(CameraPatch {
+                height: Some(100),
+                ..Default::default()
+            }),
+            cam(CameraPatch {
+                fps: Some(0),
+                ..Default::default()
+            }),
+            cam(CameraPatch {
+                device: Some("video0".into()),
+                ..Default::default()
+            }),
+        ] {
+            assert!(
+                matches!(base().patched(&bad, ALL), Err(PatchError::Invalid(_))),
+                "{bad:?}"
+            );
+        }
+        let missing = cam(CameraPatch {
+            device: Some("/dev/does-not-exist".into()),
+            ..Default::default()
+        });
+        assert!(matches!(
+            base().patched(&missing, ALL),
+            Err(PatchError::Conflict(_))
+        ));
+        let out = SettingsPatch {
+            output: Some(OutputPatch {
+                width: Some(1920),
+                height: Some(1080),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let s = base().patched(&out, ALL).unwrap();
+        assert!(base().devices_differ(&s));
+        assert!(!base().devices_differ(&base()));
+    }
+
+    #[test]
     fn removing_the_background_leaves_image_mode() {
-        let shared = Shared::new(
+        let (shared, _rx) = Shared::new(
             Settings {
                 mode: Mode::Image,
                 has_background_image: true,
@@ -446,8 +703,6 @@ mod tests {
             },
             None,
             Status::default(),
-            4,
-            2,
             None,
         );
         let g = shared.generation();

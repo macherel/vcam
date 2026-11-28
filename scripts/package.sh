@@ -101,12 +101,12 @@ Requirements
    Then pick "VCam" as the camera in Zoom, Teams, Meet, etc. Stop vcam with Ctrl+C.
 
    While vcam runs, open http://127.0.0.1:8137/ in a browser to change the background, blur
-   strength and model live, with a preview. API documentation: http://127.0.0.1:8137/docs
+   strength, model, camera and resolutions live, with a preview. API documentation: http://127.0.0.1:8137/docs
    Changes are saved in ~/.config/vcam and restored the next time vcam starts.
    If your camera is not /dev/video0, pass --input /dev/videoN
    (list cameras with: v4l2-ctl --list-devices).
 
-   vcam uses MJPEG when the camera offers it, otherwise YUYV or NV12 (possibly at a lower
+   vcam uses MJPEG when the camera offers it, otherwise YUYV, NV12 or GREY (possibly at a lower
    resolution to keep 30 fps). Newer laptops with MIPI cameras (e.g. Intel IPU6) need the
    vendor's camera relay service installed first so that a standard webcam device appears.
 

@@ -49,12 +49,15 @@
     display: grid; gap: 20px; padding: 24px; max-width: 1280px; margin: 0 auto;
     grid-template-columns: minmax(0, 1fr) 360px;
   }
+  .side > * + * { margin-top: 20px; }
   @media (max-width: 920px) {
-    /* One column: preview, then settings, then status. */
+    /* One column: preview, then settings, then devices, then status. */
     main { grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px; }
     .stack { display: contents; }
     .stack > * + * { margin-top: 0; }
-    #preview-card { order: 1; } #settings-card { order: 2; } #status-card { order: 3; }
+    .side { display: contents; }
+    .side > * + * { margin-top: 0; }
+    #preview-card { order: 1; } #settings-card { order: 2; } #devices-card { order: 3; } #status-card { order: 4; }
   }
   .card {
     background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
@@ -136,6 +139,23 @@
     max-width: min(560px, calc(100vw - 32px));
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  select {
+    width: 100%; font: inherit; font-size: 14px; color: var(--text); background: var(--surface);
+    border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px;
+  }
+  select:disabled { opacity: .55; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+  .btn {
+    border: 0; border-radius: 8px; padding: 8px 16px; font: inherit; font-size: 14px; font-weight: 600;
+    background: var(--accent); color: var(--accent-text); cursor: pointer;
+  }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn-quiet { background: none; border: 0; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; padding: 0; }
+  .btn-quiet:hover { color: var(--accent); }
+  .field label.sub {
+    display: block; font-weight: 500; font-size: 13px; color: var(--muted); margin-bottom: 4px;
+  }
   .save-hint { border-top: 1px solid var(--border); padding-top: 12px; margin: 22px 0 0; overflow-wrap: anywhere; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>
@@ -178,6 +198,7 @@
     </section>
   </div>
 
+  <div class="side">
   <section class="card" id="settings-card" aria-labelledby="settings-title">
     <h2 id="settings-title">Settings</h2>
 
@@ -223,6 +244,45 @@
 
     <p class="hint save-hint" id="save-hint"></p>
   </section>
+
+  <section class="card" id="devices-card" aria-labelledby="devices-title">
+    <h2 id="devices-title">Devices</h2>
+    <div class="field">
+      <label for="cam-device">Camera</label>
+      <select id="cam-device"></select>
+    </div>
+    <div class="field row">
+      <div>
+        <label class="sub" for="cam-format">Format</label>
+        <select id="cam-format"></select>
+      </div>
+      <div>
+        <label class="sub" for="cam-fps">Frame rate</label>
+        <select id="cam-fps"></select>
+      </div>
+    </div>
+    <div class="field">
+      <label class="sub" for="cam-size">Camera resolution</label>
+      <select id="cam-size"></select>
+      <p class="hint">Scaled to the output resolution; safe to change during a call.</p>
+    </div>
+    <div class="field">
+      <label for="out-device">Virtual camera</label>
+      <select id="out-device"></select>
+    </div>
+    <div class="field">
+      <label class="sub" for="out-size">Output resolution</label>
+      <select id="out-size"></select>
+      <p class="hint">What video apps receive. May be refused while an app is using the camera.</p>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn" id="dev-apply" disabled>Apply</button>
+      <button type="button" class="btn-quiet" id="dev-reset" hidden>Cancel</button>
+      <span class="spacer" style="flex:1"></span>
+      <button type="button" class="btn-quiet" id="dev-refresh">Rescan devices</button>
+    </div>
+  </section>
+  </div>
 </main>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -319,7 +379,9 @@ function renderStatus() {
   $("m-seg").textContent = config && config.mode !== "passthrough" ? status.segmentation_ms.toFixed(1) : "–";
   const c = status.camera, o = status.output;
   $("s-camera").textContent = `${c.name} (${c.device})`;
-  $("s-format").textContent = `${c.format} ${c.width}×${c.height}`;
+  $("s-format").textContent = `${c.format} ${c.width}×${c.height}` +
+    (config && (config.camera.width !== c.width || config.camera.height !== c.height)
+      ? ` (asked ${config.camera.width}×${config.camera.height})` : "");
   $("s-output").textContent = `${o.device} ${o.width}×${o.height}`;
   $("out-hint").textContent = o.device === "dump"
     ? "Debug mode (--dump): frames go to a file, not to a virtual camera."
@@ -346,6 +408,7 @@ async function refresh() {
   }
   renderStatus();
   render();
+  if (!devForm) renderDevices();
 }
 
 // --- controls ---------------------------------------------------------------------------
@@ -408,6 +471,133 @@ $("remove-bg").addEventListener("click", async () => {
   } catch (e) { toast(e.message); }
 });
 
+// --- devices --------------------------------------------------------------------------------
+let devices = { cameras: [], outputs: [] };
+let devForm = null;          // pending, not yet applied device settings (null = in sync)
+const OUTPUT_SIZES = [[640, 360], [854, 480], [960, 540], [1280, 720], [1600, 900], [1920, 1080]];
+const FPS_CHOICES = [10, 15, 20, 24, 25, 30, 60];
+const sizeKey = (w, h) => `${w}x${h}`;
+
+function option(value, text, selected, disabled) {
+  const o = document.createElement("option");
+  o.value = value; o.textContent = text; o.selected = !!selected; o.disabled = !!disabled;
+  return o;
+}
+
+function fill(select, options) {
+  select.replaceChildren(...options);
+}
+
+function currentDevices() {
+  return devForm || { camera: { ...config.camera }, output: { ...config.output } };
+}
+
+function renderDevices() {
+  if (!config) return;
+  const d = currentDevices();
+  const cams = devices.cameras;
+  const cam = cams.find((c) => c.path === d.camera.device);
+
+  // Camera list (virtual devices marked; vcam's own output can't be its input).
+  const camOpts = cams.map((c) => option(c.path, `${c.path} — ${c.name}${c.loopback ? " (virtual)" : ""}`,
+    c.path === d.camera.device, c.path === d.output.device));
+  if (!cam) camOpts.unshift(option(d.camera.device, `${d.camera.device} (not found)`, true));
+  fill($("cam-device"), camOpts);
+
+  // Formats vcam can read on that camera.
+  const fmts = cam ? cam.formats.filter((f) => f.input_format) : [];
+  const fmtOpts = [option("auto", "Auto", d.camera.format === "auto")];
+  for (const f of fmts) {
+    if (!fmtOpts.some((o) => o.value === f.input_format)) {
+      fmtOpts.push(option(f.input_format, f.fourcc, d.camera.format === f.input_format));
+    }
+  }
+  fill($("cam-format"), fmtOpts);
+
+  // Sizes offered in that format (or in any readable format for "auto"), with max fps.
+  const sizes = new Map();
+  for (const f of fmts) {
+    if (d.camera.format !== "auto" && f.input_format !== d.camera.format) continue;
+    for (const sz of f.sizes) {
+      const k = sizeKey(sz.width, sz.height);
+      const prev = sizes.get(k);
+      if (!prev || (sz.max_fps || 0) > (prev.max_fps || 0)) sizes.set(k, sz);
+    }
+  }
+  const sizeList = [...sizes.values()].sort((a, b) => b.width * b.height - a.width * a.height);
+  const want = sizeKey(d.camera.width, d.camera.height);
+  const sizeOpts = sizeList.map((sz) => option(sizeKey(sz.width, sz.height),
+    `${sz.width}×${sz.height}${sz.max_fps ? ` · up to ${Math.round(sz.max_fps)} fps` : ""}`,
+    sizeKey(sz.width, sz.height) === want));
+  if (!sizes.has(want)) sizeOpts.unshift(option(want, `${d.camera.width}×${d.camera.height}`, true));
+  fill($("cam-size"), sizeOpts);
+
+  const fpsList = [...new Set([...FPS_CHOICES, d.camera.fps])].sort((a, b) => a - b);
+  fill($("cam-fps"), fpsList.map((f) => option(f, `${f} fps`, f === d.camera.fps)));
+
+  const outs = devices.outputs;
+  const outOpts = outs.map((o) => option(o.path, `${o.path} — ${o.name}`, o.path === d.output.device));
+  if (!outs.some((o) => o.path === d.output.device)) {
+    outOpts.unshift(option(d.output.device, d.output.device, true));
+  }
+  fill($("out-device"), outOpts);
+
+  const outWant = sizeKey(d.output.width, d.output.height);
+  const outSizes = OUTPUT_SIZES.map(([w, h]) => option(sizeKey(w, h), `${w}×${h}`, sizeKey(w, h) === outWant));
+  if (!OUTPUT_SIZES.some(([w, h]) => sizeKey(w, h) === outWant)) {
+    outSizes.unshift(option(outWant, `${d.output.width}×${d.output.height}`, true));
+  }
+  fill($("out-size"), outSizes);
+
+  $("dev-apply").disabled = !devForm;
+  $("dev-reset").hidden = !devForm;
+}
+
+function onDeviceInput() {
+  const d = currentDevices();
+  const [cw, ch] = $("cam-size").value.split("x").map(Number);
+  const [ow, oh] = $("out-size").value.split("x").map(Number);
+  const cameraChanged = $("cam-device").value !== d.camera.device;
+  devForm = {
+    camera: {
+      device: $("cam-device").value,
+      format: cameraChanged ? "auto" : $("cam-format").value,
+      width: cw, height: ch,
+      fps: Number($("cam-fps").value),
+    },
+    output: { device: $("out-device").value, width: ow, height: oh },
+  };
+  if (JSON.stringify(devForm) === JSON.stringify({ camera: config.camera, output: config.output })) devForm = null;
+  renderDevices();
+}
+for (const id of ["cam-device", "cam-format", "cam-size", "cam-fps", "out-device", "out-size"]) {
+  $(id).addEventListener("change", onDeviceInput);
+}
+
+async function loadDevices() {
+  try { devices = await api("GET", "/devices"); } catch (e) { toast(e.message); }
+  renderDevices();
+}
+$("dev-refresh").addEventListener("click", loadDevices);
+$("dev-reset").addEventListener("click", () => { devForm = null; renderDevices(); });
+$("dev-apply").addEventListener("click", async () => {
+  if (!devForm) return;
+  const btn = $("dev-apply");
+  btn.disabled = true;
+  btn.textContent = "Applying…";
+  try {
+    config = await api("PATCH", "/config", JSON.stringify(devForm), { "content-type": "application/json" });
+    devForm = null;
+    toast("Devices updated");
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.textContent = "Apply";
+    render();
+    renderDevices();
+  }
+});
+
 // --- live preview: fetch the next frame as soon as the previous one is shown ----------------
 const preview = $("preview");
 let previewUrl = null;
@@ -430,7 +620,7 @@ async function previewLoop() {
   }
 }
 
-refresh();
+refresh().then(loadDevices);
 setInterval(refresh, 1000);
 previewLoop();
 </script>
