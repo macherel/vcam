@@ -1,0 +1,432 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Bruno Macherel
+     SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vcam</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='8' width='20' height='16' rx='4' fill='%233b82f6'/%3E%3Cpath d='M22 14l8-4v12l-8-4z' fill='%233b82f6'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #f4f5f7; --surface: #ffffff; --surface-2: #eef0f3; --border: #dde1e7;
+    --text: #1b1f24; --muted: #5f6b7a; --accent: #2f6fde; --accent-text: #ffffff;
+    --ok: #1f9d55; --warn: #b7791f; --danger: #d64545;
+    --radius: 12px; --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .08);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1216; --surface: #171b21; --surface-2: #20262e; --border: #2b323c;
+      --text: #e6e9ee; --muted: #94a0b0; --accent: #5b8ff0; --accent-text: #0b1220;
+      --ok: #3ccf7f; --warn: #e2b04a; --danger: #f07070;
+      --shadow: none; color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; padding: 14px 24px;
+    border-bottom: 1px solid var(--border); background: var(--surface);
+  }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
+  header .spacer { flex: 1; }
+  header a { color: var(--muted); text-decoration: none; font-size: 14px; }
+  header a:hover { color: var(--accent); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+    background: var(--surface-2); color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .pill.live .dot { background: var(--ok); }
+  .pill.down .dot { background: var(--danger); }
+
+  main {
+    display: grid; gap: 20px; padding: 24px; max-width: 1280px; margin: 0 auto;
+    grid-template-columns: minmax(0, 1fr) 360px;
+  }
+  @media (max-width: 920px) {
+    /* One column: preview, then settings, then status. */
+    main { grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px; }
+    .stack { display: contents; }
+    .stack > * + * { margin-top: 0; }
+    #preview-card { order: 1; } #settings-card { order: 2; } #status-card { order: 3; }
+  }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 18px;
+  }
+  .card h2 {
+    font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+    margin: 0 0 14px; font-weight: 600;
+  }
+  .stack > * + * { margin-top: 20px; }
+
+  .preview {
+    position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden;
+    background: repeating-conic-gradient(var(--surface-2) 0 25%, transparent 0 50%) 0 0 / 24px 24px;
+  }
+  .preview img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .preview .overlay {
+    position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted);
+    font-size: 14px; background: color-mix(in srgb, var(--surface) 70%, transparent);
+  }
+
+  .field + .field { margin-top: 18px; }
+  .field > label:not(.drop), .field > .label {
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-weight: 600; font-size: 14px; margin-bottom: 8px;
+  }
+  .field .value { font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 6px; }
+
+  .segmented {
+    display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px;
+    background: var(--surface-2); border-radius: 10px;
+  }
+  .segmented button {
+    border: 0; background: transparent; color: var(--text); padding: 8px 10px; border-radius: 7px;
+    font: inherit; font-size: 14px; cursor: pointer;
+  }
+  .segmented button[aria-pressed="true"] { background: var(--surface); box-shadow: var(--shadow); font-weight: 600; }
+  @media (prefers-color-scheme: dark) { .segmented button[aria-pressed="true"] { background: var(--border); } }
+  .segmented button:disabled { color: var(--muted); cursor: not-allowed; opacity: .55; }
+  button:focus-visible, input:focus-visible, .drop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  input[type="range"]:disabled { opacity: .45; }
+
+  .drop {
+    display: flex; align-items: center; gap: 12px; padding: 10px; border: 1.5px dashed var(--border);
+    border-radius: 10px; cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  .drop:hover, .drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+  .drop img { width: 96px; height: 54px; object-fit: cover; border-radius: 6px; background: var(--surface-2); flex: none; }
+  .drop .placeholder {
+    width: 96px; height: 54px; border-radius: 6px; background: var(--surface-2); flex: none;
+    display: grid; place-items: center; color: var(--muted); font-size: 22px;
+  }
+  .drop .text { font-size: 14px; font-weight: 500; min-width: 0; }
+  .drop .text small { display: block; color: var(--muted); font-size: 12px; }
+  .link-btn {
+    border: 0; background: none; color: var(--danger); font: inherit; font-size: 13px; padding: 0;
+    cursor: pointer; margin-top: 8px;
+  }
+
+  dl.stats { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; font-size: 14px; }
+  dl.stats dt { color: var(--muted); }
+  dl.stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+  .metric { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
+  .metric .n { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .metric .l { font-size: 12px; color: var(--muted); }
+  .alert {
+    border-radius: 10px; padding: 10px 12px; font-size: 14px; margin-bottom: 14px;
+    background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger);
+  }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px);
+    background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 10px;
+    font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s;
+    max-width: min(560px, calc(100vw - 32px));
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<header>
+  <h1>vcam</h1>
+  <span id="live" class="pill"><span class="dot"></span><span id="live-text">connecting…</span></span>
+  <span class="spacer"></span>
+  <a href="/docs" target="_blank" rel="noopener">API docs</a>
+</header>
+
+<main>
+  <div class="stack">
+    <section class="card" id="preview-card" aria-labelledby="preview-title">
+      <h2 id="preview-title">Preview</h2>
+      <div class="preview">
+        <img id="preview" alt="Live output of the virtual camera">
+        <div id="preview-overlay" class="overlay">Waiting for frames…</div>
+      </div>
+      <p class="hint" id="out-hint">This is what video apps receive from the virtual camera.</p>
+    </section>
+
+    <section class="card" id="status-card" aria-labelledby="status-title">
+      <h2 id="status-title">Status</h2>
+      <div id="error" class="alert" role="alert" hidden></div>
+      <div class="metrics">
+        <div class="metric"><div class="n" id="m-fps">–</div><div class="l">frames / s</div></div>
+        <div class="metric"><div class="n" id="m-comp">–</div><div class="l">compositing ms</div></div>
+        <div class="metric"><div class="n" id="m-seg">–</div><div class="l">segmentation ms</div></div>
+      </div>
+      <dl class="stats">
+        <dt>Camera</dt><dd id="s-camera">–</dd>
+        <dt>Format</dt><dd id="s-format">–</dd>
+        <dt>Output</dt><dd id="s-output">–</dd>
+        <dt>Model</dt><dd id="s-model">–</dd>
+        <dt>Uptime</dt><dd id="s-uptime">–</dd>
+        <dt>Version</dt><dd id="s-version">–</dd>
+      </dl>
+    </section>
+  </div>
+
+  <section class="card" id="settings-card" aria-labelledby="settings-title">
+    <h2 id="settings-title">Settings</h2>
+
+    <div class="field">
+      <div class="label" id="mode-label">Background</div>
+      <div class="segmented" role="group" aria-labelledby="mode-label" id="mode">
+        <button type="button" data-value="blur">Blur</button>
+        <button type="button" data-value="image">Image</button>
+        <button type="button" data-value="passthrough">Off</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="blur">Blur strength <span class="value" id="blur-value"></span></label>
+      <input type="range" id="blur" min="1" max="30" step="1">
+    </div>
+
+    <div class="field">
+      <div class="label">Background image</div>
+      <label class="drop" id="drop" tabindex="0">
+        <span class="placeholder" id="thumb-ph" aria-hidden="true">🖼</span>
+        <img id="thumb" alt="Current background image" hidden>
+        <span class="text">Choose or drop an image<small>JPEG, PNG or WebP · fills the frame</small></span>
+        <input type="file" id="file" accept="image/jpeg,image/png,image/webp" class="sr-only">
+      </label>
+      <button type="button" class="link-btn" id="remove-bg" hidden>Remove image</button>
+    </div>
+
+    <div class="field">
+      <div class="label" id="model-label">Model <span class="value" id="model-state"></span></div>
+      <div class="segmented" role="group" aria-labelledby="model-label" id="model">
+        <button type="button" data-value="rvm">RVM</button>
+        <button type="button" data-value="mediapipe">MediaPipe</button>
+      </div>
+      <p class="hint">RVM: best edges, more CPU. MediaPipe: fast, coarser edges.</p>
+    </div>
+
+    <div class="field" id="smoothing-field">
+      <label for="smoothing">Mask smoothing <span class="value" id="smoothing-value"></span></label>
+      <input type="range" id="smoothing" min="0" max="0.95" step="0.05">
+      <p class="hint">Steadier edges vs. less lag when moving (MediaPipe only).</p>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let config = null;
+let status = null;
+let dragging = false;       // don't overwrite a slider while the user moves it
+let bgVersion = 0;          // cache-buster for the background thumbnail
+
+async function api(method, path, body, headers) {
+  const res = await fetch("/api" + path, { method, body, headers });
+  const type = res.headers.get("content-type") || "";
+  const data = type.includes("json") ? await res.json() : null;
+  if (!res.ok) throw new Error((data && data.error) || `${res.status} ${res.statusText}`);
+  return data;
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 4000);
+}
+
+async function patch(changes) {
+  try {
+    config = await api("PATCH", "/config", JSON.stringify(changes), { "content-type": "application/json" });
+  } catch (e) {
+    toast(e.message);
+    config = await api("GET", "/config").catch(() => config);
+  }
+  render();
+}
+
+function setPressed(groupId, value) {
+  for (const b of $(groupId).querySelectorAll("button")) {
+    b.setAttribute("aria-pressed", String(b.dataset.value === value));
+  }
+}
+
+function render() {
+  if (!config) return;
+  setPressed("mode", config.mode);
+  const segAvailable = config.model !== null;
+  for (const b of $("mode").querySelectorAll("button")) {
+    b.disabled = (b.dataset.value !== "passthrough" && !segAvailable) ||
+                 (b.dataset.value === "image" && !config.has_background_image);
+    b.title = b.disabled && b.dataset.value === "image" ? "Upload a background image first" : "";
+  }
+  if (!dragging) {
+    $("blur").value = config.blur_radius;
+    $("smoothing").value = config.smoothing;
+  }
+  $("blur-value").textContent = $("blur").value;
+  $("smoothing-value").textContent = Number($("smoothing").value).toFixed(2);
+  $("blur").disabled = config.mode !== "blur";
+
+  const available = status ? status.available_models : [];
+  setPressed("model", config.model);
+  for (const b of $("model").querySelectorAll("button")) {
+    b.disabled = !available.includes(b.dataset.value);
+    b.title = b.disabled ? "Not installed" : "";
+  }
+  $("model-state").textContent = status && status.loading_model ? `loading ${label(status.loading_model)}…` : "";
+  $("smoothing-field").hidden = config.model !== "mediapipe";
+
+  $("thumb").hidden = !config.has_background_image;
+  $("thumb-ph").hidden = config.has_background_image;
+  $("remove-bg").hidden = !config.has_background_image;
+  if (config.has_background_image && $("thumb").dataset.v !== String(bgVersion)) {
+    $("thumb").dataset.v = String(bgVersion);
+    $("thumb").src = `/api/background?v=${bgVersion}-${Date.now()}`;
+  }
+}
+
+const label = (m) => ({ rvm: "RVM", mediapipe: "MediaPipe" })[m] || m;
+
+function renderStatus() {
+  const live = $("live");
+  if (!status) {
+    live.className = "pill down";
+    $("live-text").textContent = "disconnected";
+    return;
+  }
+  live.className = "pill live";
+  $("live-text").textContent = `${status.fps.toFixed(1)} fps`;
+  $("m-fps").textContent = status.fps.toFixed(1);
+  $("m-comp").textContent = status.composite_ms.toFixed(1);
+  $("m-seg").textContent = config && config.mode !== "passthrough" ? status.segmentation_ms.toFixed(1) : "–";
+  const c = status.camera, o = status.output;
+  $("s-camera").textContent = `${c.name} (${c.device})`;
+  $("s-format").textContent = `${c.format} ${c.width}×${c.height}`;
+  $("s-output").textContent = `${o.device} ${o.width}×${o.height}`;
+  $("out-hint").textContent = o.device === "dump"
+    ? "Debug mode (--dump): frames go to a file, not to a virtual camera."
+    : `This is what video apps receive from the virtual camera (${o.device}).`;
+  $("s-model").textContent = status.model
+    ? `${label(status.model.choice)} · ${status.model.input_width}×${status.model.input_height}`
+    : "none (passthrough only)";
+  const u = status.uptime_seconds;
+  $("s-uptime").textContent = `${Math.floor(u / 3600)}h ${String(Math.floor(u / 60) % 60).padStart(2, "0")}m`;
+  $("s-version").textContent = status.version;
+  $("error").hidden = !status.last_error;
+  $("error").textContent = status.last_error || "";
+}
+
+async function refresh() {
+  try {
+    status = await api("GET", "/status");
+    if (!dragging) config = await api("GET", "/config");
+  } catch {
+    status = null;
+  }
+  renderStatus();
+  render();
+}
+
+// --- controls ---------------------------------------------------------------------------
+$("mode").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b && !b.disabled) patch({ mode: b.dataset.value });
+});
+$("model").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b && !b.disabled) patch({ model: b.dataset.value });
+});
+
+function slider(id, key, parse) {
+  let timer;
+  const el = $(id);
+  el.addEventListener("input", () => {
+    dragging = true;
+    render();
+    clearTimeout(timer);
+    timer = setTimeout(() => patch({ [key]: parse(el.value) }), 120);
+  });
+  el.addEventListener("change", () => {
+    clearTimeout(timer);
+    dragging = false;
+    patch({ [key]: parse(el.value) });
+  });
+}
+slider("blur", "blur_radius", (v) => parseInt(v, 10));
+slider("smoothing", "smoothing", (v) => parseFloat(v));
+
+async function upload(file) {
+  if (!file) return;
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
+    toast("Please choose a JPEG, PNG or WebP image");
+    return;
+  }
+  try {
+    config = await api("PUT", "/background", file, { "content-type": file.type });
+    bgVersion++;
+    render();
+    await patch({ mode: "image" });
+  } catch (e) {
+    toast(e.message);
+  }
+}
+$("file").addEventListener("change", (e) => { upload(e.target.files[0]); e.target.value = ""; });
+const drop = $("drop");
+drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } });
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => {
+  e.preventDefault();
+  drop.classList.remove("over");
+  upload(e.dataTransfer.files[0]);
+});
+$("remove-bg").addEventListener("click", async () => {
+  try {
+    config = await api("DELETE", "/background");
+    render();
+  } catch (e) { toast(e.message); }
+});
+
+// --- live preview: fetch the next frame as soon as the previous one is shown ----------------
+const preview = $("preview");
+let previewUrl = null;
+async function previewLoop() {
+  if (document.hidden) { setTimeout(previewLoop, 500); return; }
+  try {
+    const res = await fetch(`/api/preview?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(res.statusText);
+    const url = URL.createObjectURL(await res.blob());
+    preview.src = url;
+    await preview.decode().catch(() => {});
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = url;
+    $("preview-overlay").hidden = true;
+    setTimeout(previewLoop, 66); // ~15 fps is plenty for a preview
+  } catch {
+    $("preview-overlay").hidden = false;
+    $("preview-overlay").textContent = status ? "Waiting for frames…" : "vcam is not reachable";
+    setTimeout(previewLoop, 1000);
+  }
+}
+
+refresh();
+setInterval(refresh, 1000);
+previewLoop();
+</script>
+</body>
+</html>

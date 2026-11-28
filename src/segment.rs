@@ -19,6 +19,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail};
 use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+use ort::environment::Environment;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::{TensorRef, ValueType};
@@ -45,25 +46,30 @@ pub struct Segmenter {
     pub downsample_ratio: f32,
 }
 
+/// Loads the ONNX Runtime library and creates the (process-wide) inference environment.
+/// Call once; the returned handle is cheap to clone and is shared by all segmenters.
+pub fn init_runtime(onnxruntime: &Path) -> Result<Environment> {
+    Ok(ort::init_from(onnxruntime)
+        .map_err(|e| {
+            anyhow!(
+                "loading ONNX Runtime from {}: {e} (run scripts/fetch-onnxruntime.sh)",
+                onnxruntime.display()
+            )
+        })?
+        .with_name("vcam")
+        .with_telemetry(false)
+        .build()?)
+}
+
 impl Segmenter {
     /// `rvm_size` is the (width, height) fed to RVM models; ignored for fixed-size models.
     pub fn new(
+        env: &Environment,
         model: &Path,
-        onnxruntime: &Path,
         threads: usize,
         rvm_size: (u32, u32),
     ) -> Result<Self> {
-        let env = ort::init_from(onnxruntime)
-            .map_err(|e| {
-                anyhow!(
-                    "loading ONNX Runtime from {}: {e} (run scripts/fetch-onnxruntime.sh)",
-                    onnxruntime.display()
-                )
-            })?
-            .with_name("vcam")
-            .with_telemetry(false)
-            .build()?;
-        let session = Session::builder(&env)?
+        let session = Session::builder(env)?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(|e| anyhow!("{e}"))?
             .with_intra_threads(threads)

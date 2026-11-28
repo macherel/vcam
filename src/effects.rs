@@ -3,9 +3,7 @@
 
 //! Mask post-processing, background generation, and compositing straight into YUYV.
 
-use std::path::Path;
-
-use anyhow::{Context, Result};
+use anyhow::Result;
 use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 
@@ -64,6 +62,11 @@ impl MaskRefiner {
         }
     }
 
+    /// Changes the temporal smoothing (see [`MaskRefiner::new`]).
+    pub fn set_smoothing(&mut self, smoothing: f32) {
+        self.smoothing = smoothing.clamp(0.0, 0.95);
+    }
+
     /// Feeds a new raw mask and returns the refined mask at output resolution.
     pub fn update(&mut self, raw: &[f32]) -> Result<&[u8]> {
         let k = if self.primed { self.smoothing } else { 0.0 };
@@ -84,14 +87,6 @@ impl MaskRefiner {
 // ---------------------------------------------------------------------------------------------
 // Background
 // ---------------------------------------------------------------------------------------------
-
-/// The new background to show behind the person.
-pub enum Background {
-    /// The blurred camera background (the output of [`Blur`]).
-    Blur,
-    /// A fixed RGB24 image at output resolution.
-    Image(Vec<u8>),
-}
 
 /// Background blur that keeps the person out of it (no halo).
 ///
@@ -121,6 +116,11 @@ const BLUR_DOWNSCALE: u32 = 4;
 const PERSON_DILATE: usize = 2;
 
 impl Blur {
+    /// Changes the blur strength (box radius in 1/4-resolution pixels).
+    pub fn set_radius(&mut self, radius: usize) {
+        self.radius = radius.max(1);
+    }
+
     pub fn new(w: u32, h: u32, radius: usize) -> Self {
         let (sw, sh) = ((w / BLUR_DOWNSCALE).max(1), (h / BLUR_DOWNSCALE).max(1));
         let n = (sw * sh) as usize;
@@ -276,10 +276,9 @@ fn box_blur_v<const N: usize>(src: &[f32], dst: &mut [f32], w: usize, h: usize, 
 }
 
 /// Loads an image and scales/crops it to exactly `w x h` ("cover" fit), as RGB24.
-pub fn load_background_image(path: &Path, w: u32, h: u32) -> Result<Vec<u8>> {
-    let img = image::open(path)
-        .with_context(|| format!("loading background image {}", path.display()))?
-        .to_rgb8();
+/// Scales and crops an image to exactly `w x h` ("cover" fit), as RGB24.
+pub fn fit_background(img: &image::DynamicImage, w: u32, h: u32) -> Vec<u8> {
+    let img = img.to_rgb8();
     let (iw, ih) = img.dimensions();
     let scale = (w as f32 / iw as f32).max(h as f32 / ih as f32);
     let (sw, sh) = (
@@ -288,7 +287,7 @@ pub fn load_background_image(path: &Path, w: u32, h: u32) -> Result<Vec<u8>> {
     );
     let scaled = image::imageops::resize(&img, sw, sh, image::imageops::FilterType::Lanczos3);
     let cropped = image::imageops::crop_imm(&scaled, (sw - w) / 2, (sh - h) / 2, w, h).to_image();
-    Ok(cropped.into_raw())
+    cropped.into_raw()
 }
 
 // ---------------------------------------------------------------------------------------------

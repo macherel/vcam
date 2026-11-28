@@ -83,6 +83,50 @@ YUYV, that vcam can then use via `--input /dev/videoN`.
 
 Run with `RUST_LOG=debug` for more logging. vcam prints fps and per-frame timings every 5 seconds.
 
+## Web UI and REST API
+
+While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
+- background mode (blur, image or off);
+- blur strength;
+- a background image, by uploading or dragging it in;
+- the model (RVM or MediaPipe);
+- MediaPipe smoothing.
+
+The page also shows a live preview of what video apps receive, the camera details, fps and
+timings. Changes apply to the next frame. A model switch loads the new model in the background
+while the current one keeps running, so the video doesn't freeze.
+
+The same server provides a REST API, documented with OpenAPI:
+
+| Endpoint | |
+|---|---|
+| `GET /api/status` | Camera, output, model, fps, timings, last error |
+| `GET /api/config` | Current settings |
+| `PATCH /api/config` | Change settings, e.g. `{"mode": "blur", "blur_radius": 12}` |
+| `PUT /api/background` | Upload a background image (JPEG/PNG/WebP body) |
+| `GET /api/background` / `DELETE` | Thumbnail of the background / remove it |
+| `GET /api/preview` | JPEG snapshot of the current output |
+| `GET /api/openapi.json` | OpenAPI 3.1 document |
+| `GET /docs` | Swagger UI, to read the docs and try requests |
+
+```bash
+curl -X PATCH -H 'content-type: application/json' -d '{"mode":"blur","blur_radius":15}' \
+  http://127.0.0.1:8137/api/config
+curl -X PUT -H 'content-type: image/jpeg' --data-binary @beach.jpg http://127.0.0.1:8137/api/background
+curl -X PATCH -H 'content-type: application/json' -d '{"mode":"image"}' http://127.0.0.1:8137/api/config
+```
+
+Invalid values return `400`, and valid values that can't be used right now return `409`. For
+example, `image` mode without a background image, or a model that isn't installed. Both come with
+`{"error": "..."}`.
+
+The camera, resolution, frame rate and output device are fixed at startup; `/api/status` reports
+them. Settings changed at runtime aren't saved: on restart, the command-line options apply again.
+
+`--http ADDR` changes the address (default `127.0.0.1:8137`) and `--no-http` disables the server.
+The API has no authentication, so keep it on `127.0.0.1`. vcam warns if it listens on another
+address.
+
 ## Sharing with colleagues
 
 ```bash
@@ -114,6 +158,10 @@ repository instead also works: colleagues run the two fetch scripts and `cargo b
 └────────────────────┘   └─────────────────────────┘   │ matte + RGB→YUYV into the loopback buffer│
                                                        └──────────────────────────────────────────┘
 ```
+
+An HTTP thread ([src/api.rs](src/api.rs): axum, plus utoipa for the OpenAPI document) validates
+changes and stores them in shared state ([src/control.rs](src/control.rs)). The video loop checks
+a generation counter once per frame and applies whatever changed.
 
 Segmentation of frame N+1 runs while frame N is composited, so the frame rate depends on the
 slower of the two stages rather than their sum. Each mask always travels with its own frame, so

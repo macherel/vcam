@@ -52,6 +52,14 @@ ONNX Runtime (lib/libonnxruntime.so.*)
   Its own third-party notices: lib/onnxruntime-ThirdPartyNotices.txt
 
 {RULE}
+Swagger UI (served at /docs, embedded in the binary)
+{RULE}
+
+  Copyright SmartBear Software Inc.
+  https://github.com/swagger-api/swagger-ui
+  License: Apache-2.0 (text below, with the Rust crates; bundled via utoipa-swagger-ui-vendored)
+
+{RULE}
 Rust crates compiled into the vcam binary
 {RULE}
 """

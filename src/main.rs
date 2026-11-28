@@ -1,35 +1,35 @@
 // Copyright (C) 2026 Bruno Macherel
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod api;
 mod assets;
 mod capture;
+mod control;
 mod effects;
 mod output;
 mod segment;
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
-use clap::{Parser, ValueEnum};
+use clap::Parser;
+use crossbeam_channel::Receiver;
+use ort::environment::Environment;
 
-use effects::{Background, Blur, MaskRefiner};
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
-enum Mode {
-    /// Blur the background.
-    Blur,
-    /// Replace the background with an image (`--image`).
-    Image,
-    /// No processing; useful to check the camera -> virtual camera path.
-    Passthrough,
-}
+use control::{
+    BackgroundImage, CameraStatus, Mode, ModelChoice, ModelStatus, OutputStatus, Settings, Shared,
+    Status,
+};
+use effects::{Blur, MaskRefiner};
 
 /// Virtual webcam with background blur / replacement.
 #[derive(Parser, Debug)]
 #[command(version, about)]
 struct Args {
-    /// Background effect.
+    /// Background effect at startup (can be changed at runtime via the web UI / API).
     #[arg(short, long, value_enum, default_value_t = Mode::Blur)]
     mode: Mode,
 
@@ -37,9 +37,9 @@ struct Args {
     #[arg(short, long)]
     image: Option<PathBuf>,
 
-    /// Blur strength (box radius, in quarter-resolution pixels).
-    #[arg(long, default_value_t = 6)]
-    blur_radius: usize,
+    /// Blur strength, 1-30 (box radius, in quarter-resolution pixels).
+    #[arg(long, default_value_t = 6, value_parser = clap::value_parser!(u32).range(1..=30))]
+    blur_radius: u32,
 
     /// Real camera device.
     #[arg(long, default_value = "/dev/video0")]
@@ -87,32 +87,28 @@ struct Args {
     #[arg(long, default_value_t = 0.5)]
     smoothing: f32,
 
-    /// Debug: instead of feeding the virtual camera, process 180 frames (~6 s, so timing stats get logged), write the last one as raw
-    /// YUYV to this file and exit. View it with
+    /// Address of the web UI and REST API. Keep it on 127.0.0.1: the API has no authentication.
+    #[arg(long, default_value = "127.0.0.1:8137")]
+    http: SocketAddr,
+
+    /// Don't start the web UI / REST API.
+    #[arg(long)]
+    no_http: bool,
+
+    /// Debug: instead of feeding the virtual camera, process `--dump-frames` frames (default 180,
+    /// ~6 s), write the last one as raw YUYV to this file and exit. View it with
     /// `ffmpeg -f rawvideo -pix_fmt yuyv422 -s 1280x720 -i FILE out.png`.
     #[arg(long, value_name = "FILE")]
     dump: Option<PathBuf>,
+
+    /// Debug: number of frames to process with `--dump`.
+    #[arg(long, default_value_t = 180, requires = "dump")]
+    dump_frames: u32,
 }
 
 const RVM_MODEL: &str = "models/rvm_mobilenetv3_fp32.onnx";
 const MEDIAPIPE_MODEL: &str = "models/mediapipe_selfie_segmentation_landscape.onnx";
 const ONNXRUNTIME_LIB: &str = "lib/libonnxruntime.so";
-
-/// RVM if it has been downloaded, otherwise the bundled MediaPipe model.
-fn default_model() -> Result<PathBuf> {
-    if let Some(rvm) = assets::find(RVM_MODEL) {
-        return Ok(rvm);
-    }
-    log::info!(
-        "using the MediaPipe model; run scripts/fetch-rvm.sh for better edges (hair, neck, chair)"
-    );
-    assets::find(MEDIAPIPE_MODEL).ok_or_else(|| {
-        anyhow::anyhow!(
-            "no segmentation model found (looked for {})",
-            assets::searched(MEDIAPIPE_MODEL)
-        )
-    })
-}
 
 fn default_onnxruntime() -> Result<PathBuf> {
     assets::find(ONNXRUNTIME_LIB).ok_or_else(|| {
@@ -146,6 +142,35 @@ fn new_refiner(seg: &segment::Segmenter, w: u32, h: u32, smoothing: f32) -> Mask
             MaskRefiner::new(seg.width, seg.height, w, h, smoothing, Some((0.3, 0.7)))
         }
         segment::ModelKind::Rvm => MaskRefiner::new(seg.width, seg.height, w, h, 0.0, None),
+    }
+}
+
+fn choice_of(kind: segment::ModelKind) -> ModelChoice {
+    match kind {
+        segment::ModelKind::Rvm => ModelChoice::Rvm,
+        segment::ModelKind::Selfie => ModelChoice::Mediapipe,
+    }
+}
+
+/// Where each selectable model's file is.
+struct ModelFiles {
+    rvm: Option<PathBuf>,
+    mediapipe: Option<PathBuf>,
+}
+
+impl ModelFiles {
+    fn path(&self, choice: ModelChoice) -> Option<&PathBuf> {
+        match choice {
+            ModelChoice::Rvm => self.rvm.as_ref(),
+            ModelChoice::Mediapipe => self.mediapipe.as_ref(),
+        }
+    }
+
+    fn available(&self) -> Vec<ModelChoice> {
+        [ModelChoice::Rvm, ModelChoice::Mediapipe]
+            .into_iter()
+            .filter(|c| self.path(*c).is_some())
+            .collect()
     }
 }
 
@@ -196,113 +221,199 @@ fn main() -> Result<()> {
         bail!("width must be even for YUYV output");
     }
     if args.mode == Mode::Image && args.image.is_none() {
-        bail!("--mode image needs --image <PATH>");
+        bail!("--mode image needs --image <PATH> (or upload an image in the web UI)");
     }
 
-    let (frames, pool, w, h) = capture::spawn(capture::CaptureConfig {
+    let (frames, pool, cam) = capture::spawn(capture::CaptureConfig {
         device: &args.input,
         width: args.width,
         height: args.height,
         fps: args.fps,
         format: args.input_format,
     })?;
+    let (w, h) = (cam.width, cam.height);
     let mut sink = match &args.dump {
         Some(path) => Sink::Dump {
             path: path.clone(),
             buf: vec![0; (w * h * 2) as usize],
-            remaining: 180,
+            remaining: args.dump_frames.max(1),
         },
         None => Sink::Camera(output::VirtualCam::open(&args.output, w, h, args.fps)?),
     };
 
-    let mut pipeline = match args.mode {
-        Mode::Passthrough => None,
-        mode => {
-            let model = match &args.model {
-                Some(m) => m.clone(),
-                None => default_model()?,
+    // Segmentation. Without it (no ONNX Runtime / model) only passthrough works.
+    let mut files = ModelFiles {
+        rvm: assets::find(RVM_MODEL),
+        mediapipe: assets::find(MEDIAPIPE_MODEL),
+    };
+    let model_size = args.model_size.unwrap_or(default_model_size(w, h));
+    let initial_path = args.model.clone().or_else(|| {
+        if files.rvm.is_none() {
+            log::info!(
+                "using the MediaPipe model; run scripts/fetch-rvm.sh for better edges (hair, \
+                 neck, chair)"
+            );
+        }
+        files.rvm.clone().or_else(|| files.mediapipe.clone())
+    });
+    let loaded = (|| -> Result<(Environment, segment::Segmenter, PathBuf)> {
+        let path = initial_path.ok_or_else(|| {
+            anyhow::anyhow!(
+                "no segmentation model found (looked for {})",
+                assets::searched(MEDIAPIPE_MODEL)
+            )
+        })?;
+        let ort_path = match &args.onnxruntime {
+            Some(p) => p.clone(),
+            None => default_onnxruntime()?,
+        };
+        let env = segment::init_runtime(&ort_path)?;
+        let seg = segment::Segmenter::new(&env, &path, args.threads, model_size)?;
+        Ok((env, seg, path))
+    })();
+    let (env, initial) = match loaded {
+        Ok((env, seg, path)) => {
+            let choice = choice_of(seg.kind);
+            // A custom --model replaces the bundled file of its kind.
+            match choice {
+                ModelChoice::Rvm => files.rvm = Some(path.clone()),
+                ModelChoice::Mediapipe => files.mediapipe = Some(path.clone()),
+            }
+            (Some(env), Some((seg, path)))
+        }
+        Err(e) if args.mode == Mode::Passthrough => {
+            log::warn!("segmentation unavailable, only passthrough will work: {e:#}");
+            files = ModelFiles {
+                rvm: None,
+                mediapipe: None,
             };
-            let onnxruntime = match &args.onnxruntime {
-                Some(p) => p.clone(),
-                None => default_onnxruntime()?,
-            };
-            let seg = segment::Segmenter::new(
-                &model,
-                &onnxruntime,
-                args.threads,
-                args.model_size.unwrap_or(default_model_size(w, h)),
-            )?;
-            let refiner = new_refiner(&seg, w, h, args.smoothing);
-            let bg = match mode {
-                Mode::Image => Background::Image(effects::load_background_image(
-                    args.image.as_deref().unwrap(),
-                    w,
-                    h,
-                )?),
-                _ => Background::Blur,
-            };
-            Some(Pipeline {
-                seg: SegThread::spawn(seg)?,
-                refiner,
-                // Needed in both modes: the blurred background in blur mode, and the estimate of
-                // the real background behind soft edges in both.
-                blur: Box::new(Blur::new(w, h, args.blur_radius)),
-                bg,
-                in_flight: false,
+            (None, None)
+        }
+        Err(e) => return Err(e),
+    };
+
+    let background = match &args.image {
+        Some(path) => {
+            let img = image::open(path)
+                .map_err(|e| anyhow::anyhow!("loading background image {}: {e}", path.display()))?;
+            Some(BackgroundImage {
+                rgb: effects::fit_background(&img, w, h),
+                thumbnail_jpeg: api::encode_jpeg(&img.thumbnail(320, 320).to_rgb8())
+                    .map_err(anyhow::Error::msg)?,
             })
         }
+        None => None,
     };
+
+    let settings = Settings {
+        mode: args.mode,
+        blur_radius: args.blur_radius,
+        smoothing: args.smoothing.clamp(0.0, control::SMOOTHING_MAX),
+        model: initial.as_ref().map(|(s, _)| choice_of(s.kind)),
+        has_background_image: background.is_some(),
+    };
+    let status = Status {
+        version: env!("CARGO_PKG_VERSION").into(),
+        camera: CameraStatus {
+            device: args.input.display().to_string(),
+            name: cam.name.clone(),
+            format: cam.format.clone(),
+            width: w,
+            height: h,
+        },
+        output: OutputStatus {
+            device: match &args.dump {
+                Some(_) => "dump".into(),
+                None => args.output.display().to_string(),
+            },
+            width: w,
+            height: h,
+        },
+        model: initial.as_ref().map(|(s, p)| model_status(s, p)),
+        available_models: files.available(),
+        ..Default::default()
+    };
+    let shared = Shared::new(settings, background, status, w, h);
+    if !args.no_http {
+        api::serve(args.http, shared.clone())?;
+    }
+
+    let mut engine = Engine {
+        shared: shared.clone(),
+        env,
+        files,
+        threads: args.threads,
+        model_size,
+        width: w,
+        height: h,
+        active: None,
+        loading: None,
+        in_flight: false,
+        blur: Box::new(Blur::new(w, h, args.blur_radius as usize)),
+        settings: shared.settings(),
+        background: shared.background(),
+        seen_generation: shared.generation(),
+        pool: pool.clone(),
+    };
+    if let Some((seg, _)) = initial {
+        engine.activate(seg)?;
+    }
 
     let mut stats = Stats::default();
     log::info!("running ({:?}), press Ctrl+C to stop", args.mode);
 
     for frame in frames.iter() {
+        engine.sync_settings();
+        engine.poll_model_switch()?;
         let mut t0 = Instant::now();
+
+        let segmenting = engine.settings.mode != Mode::Passthrough && engine.active.is_some();
         // The frame to output this iteration. With segmentation it is the *previous* camera frame,
         // whose mask was computed on the segmentation thread while the main thread was busy.
-        let out_frame = match &mut pipeline {
-            None => {
-                effects::composite_to_yuyv(&frame.rgb, None, sink.next_frame()?);
-                frame
+        let out_frame = if !segmenting {
+            engine.drain()?;
+            let out = sink.next_frame()?;
+            effects::composite_to_yuyv(&frame.rgb, None, out);
+            frame
+        } else {
+            let a = engine.active.as_mut().unwrap();
+            if !engine.in_flight {
+                // Nothing to output yet: start the pipeline with this frame.
+                let raw = vec![0.0; a.thread.mask_len];
+                a.thread.tx.send(SegJob { frame, raw })?;
+                engine.in_flight = true;
+                continue;
             }
-            Some(p) => {
-                let done = if p.in_flight {
-                    Some(p.seg.rx.recv()??)
-                } else {
-                    None
-                };
-                let Some(SegResult { job, time }) = done else {
-                    // First frame: nothing to output yet, start the pipeline.
-                    let raw = vec![0.0; p.seg.mask_len];
-                    p.seg.tx.send(SegJob { frame, raw })?;
-                    p.in_flight = true;
-                    continue;
-                };
-                t0 = Instant::now(); // don't count waiting for the segmentation thread
-                let SegJob { frame: prev, raw } = job;
-                let mask = p.refiner.update(&raw)?;
-                // Start segmenting the new frame, then composite the previous one meanwhile.
-                p.seg.tx.send(SegJob { frame, raw })?;
-                let real_bg = p.blur.render(&prev.rgb, mask, prev.width, prev.height)?;
-                let bg = match &p.bg {
-                    Background::Blur => real_bg,
-                    Background::Image(img) => img,
-                };
-                let layers = effects::Layers {
-                    bg,
-                    mask,
-                    real_bg: Some(real_bg),
-                };
-                effects::composite_to_yuyv(&prev.rgb, Some(&layers), sink.next_frame()?);
-                stats.seg += time;
-                prev
-            }
+            let SegResult { job, time } = a.thread.rx.recv()??;
+            t0 = Instant::now(); // don't count waiting for the segmentation thread
+            let SegJob { frame: prev, raw } = job;
+            let mask = a.refiner.update(&raw)?;
+            // Start segmenting the new frame, then composite the previous one meanwhile.
+            a.thread.tx.send(SegJob { frame, raw })?;
+            let real_bg = engine
+                .blur
+                .render(&prev.rgb, mask, prev.width, prev.height)?;
+            let bg = match (&engine.settings.mode, &engine.background) {
+                (Mode::Image, Some(img)) => &img.rgb[..],
+                _ => real_bg,
+            };
+            let layers = effects::Layers {
+                bg,
+                mask,
+                real_bg: Some(real_bg),
+            };
+            effects::composite_to_yuyv(&prev.rgb, Some(&layers), sink.next_frame()?);
+            stats.seg += time;
+            prev
         };
+        if shared.preview_wanted() {
+            shared.publish_preview(sink.next_frame()?);
+        }
         let more = sink.submit()?;
         let _ = pool.send(out_frame.rgb);
         stats.total += t0.elapsed();
         stats.frames += 1;
-        stats.maybe_report();
+        stats.maybe_report(&shared);
         if !more {
             return Ok(());
         }
@@ -310,13 +421,153 @@ fn main() -> Result<()> {
     bail!("camera capture stopped")
 }
 
-struct Pipeline {
-    seg: SegThread,
+fn model_status(seg: &segment::Segmenter, path: &std::path::Path) -> ModelStatus {
+    ModelStatus {
+        choice: choice_of(seg.kind),
+        path: path.display().to_string(),
+        input_width: seg.width,
+        input_height: seg.height,
+    }
+}
+
+/// The running segmentation model.
+struct ActiveModel {
+    thread: SegThread,
     refiner: MaskRefiner,
-    blur: Box<Blur>,
-    bg: Background,
+    choice: ModelChoice,
+}
+
+/// Video-loop state that follows the runtime settings.
+struct Engine {
+    shared: Arc<Shared>,
+    env: Option<Environment>,
+    files: ModelFiles,
+    threads: usize,
+    model_size: (u32, u32),
+    width: u32,
+    height: u32,
+    active: Option<ActiveModel>,
+    /// A model being loaded on a background thread (the active one keeps running meanwhile).
+    loading: Option<(ModelChoice, PathBuf, Receiver<Result<segment::Segmenter>>)>,
     /// Whether a frame is currently being segmented.
     in_flight: bool,
+    /// The background blur. Needed in both modes: the blurred background in blur mode, and the
+    /// estimate of the real background behind soft edges in both.
+    blur: Box<Blur>,
+    settings: Settings,
+    background: Option<Arc<BackgroundImage>>,
+    seen_generation: u64,
+    pool: capture::FramePool,
+}
+
+impl Engine {
+    /// Picks up changes made through the API.
+    fn sync_settings(&mut self) {
+        let generation = self.shared.generation();
+        if generation == self.seen_generation {
+            return;
+        }
+        self.seen_generation = generation;
+        let old = std::mem::replace(&mut self.settings, self.shared.settings());
+        self.background = self.shared.background();
+        let s = &self.settings;
+        if s.mode != old.mode {
+            log::info!("mode: {:?}", s.mode);
+        }
+        self.blur.set_radius(s.blur_radius as usize);
+        if let Some(a) = &mut self.active
+            && a.choice == ModelChoice::Mediapipe
+        {
+            a.refiner.set_smoothing(s.smoothing);
+        }
+        let wanted = s.model;
+        let current = self.active.as_ref().map(|a| a.choice);
+        let loading = self.loading.as_ref().map(|l| l.0);
+        if let Some(choice) = wanted
+            && Some(choice) != current
+            && Some(choice) != loading
+        {
+            self.start_loading(choice);
+        }
+    }
+
+    fn start_loading(&mut self, choice: ModelChoice) {
+        let (Some(env), Some(path)) = (self.env.clone(), self.files.path(choice).cloned()) else {
+            return;
+        };
+        log::info!("loading model {choice:?} from {}", path.display());
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let (threads, size, p) = (self.threads, self.model_size, path.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(segment::Segmenter::new(&env, &p, threads, size));
+        });
+        self.loading = Some((choice, path, rx));
+        self.shared
+            .update_status(|st| st.loading_model = Some(choice));
+    }
+
+    /// Swaps in a model once it has finished loading.
+    fn poll_model_switch(&mut self) -> Result<()> {
+        let Some((choice, _, rx)) = &self.loading else {
+            return Ok(());
+        };
+        let Ok(result) = rx.try_recv() else {
+            return Ok(());
+        };
+        let (choice, path) = (*choice, self.loading.take().unwrap().1);
+        match result {
+            Ok(seg) => {
+                let status = model_status(&seg, &path);
+                self.activate(seg)?;
+                log::info!("model switched to {choice:?}");
+                self.shared.update_status(|st| {
+                    st.model = Some(status);
+                    st.loading_model = None;
+                    st.last_error = None;
+                });
+            }
+            Err(e) => {
+                let msg = format!("loading model {choice:?} failed: {e:#}");
+                log::error!("{msg}");
+                let current = self.active.as_ref().map(|a| a.choice);
+                self.shared.set_active_model(current);
+                self.settings.model = current;
+                self.shared.update_status(|st| {
+                    st.loading_model = None;
+                    st.last_error = Some(msg);
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes `seg` the running model (after finishing the frame in flight on the old one).
+    fn activate(&mut self, seg: segment::Segmenter) -> Result<()> {
+        self.drain()?;
+        let mut refiner = new_refiner(&seg, self.width, self.height, self.settings.smoothing);
+        if seg.kind == segment::ModelKind::Rvm {
+            refiner.set_smoothing(0.0);
+        }
+        let choice = choice_of(seg.kind);
+        self.active = Some(ActiveModel {
+            thread: SegThread::spawn(seg)?,
+            refiner,
+            choice,
+        });
+        Ok(())
+    }
+
+    /// Waits for the frame being segmented (if any) and recycles it without output.
+    fn drain(&mut self) -> Result<()> {
+        if self.in_flight {
+            self.in_flight = false;
+            if let Some(a) = &self.active {
+                let res = a.thread.rx.recv()??;
+                let _ = self.pool.send(res.job.frame.rgb);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A frame plus the buffers its segmentation results go into (recycled between frames).
@@ -364,11 +615,13 @@ impl SegThread {
     }
 }
 
+/// Frame timing: published to the API every second, logged every 5 seconds.
 struct Stats {
     since: Instant,
     frames: u32,
     seg: Duration,
     total: Duration,
+    windows: u32,
 }
 
 impl Default for Stats {
@@ -378,24 +631,37 @@ impl Default for Stats {
             frames: 0,
             seg: Duration::ZERO,
             total: Duration::ZERO,
+            windows: 0,
         }
     }
 }
 
 impl Stats {
-    fn maybe_report(&mut self) {
+    fn maybe_report(&mut self, shared: &Shared) {
         let elapsed = self.since.elapsed();
-        if elapsed < Duration::from_secs(5) {
+        if elapsed < Duration::from_secs(1) {
             return;
         }
-        let n = self.frames.max(1);
-        log::info!(
-            "{:.1} fps | per frame: {:.2} ms compositing+output, {:.2} ms segmentation (in parallel)",
-            self.frames as f64 / elapsed.as_secs_f64(),
-            self.total.as_secs_f64() * 1000.0 / n as f64,
-            self.seg.as_secs_f64() * 1000.0 / n as f64,
-        );
-        *self = Self::default();
+        let n = self.frames.max(1) as f64;
+        let fps = self.frames as f64 / elapsed.as_secs_f64();
+        let composite_ms = self.total.as_secs_f64() * 1000.0 / n;
+        let segmentation_ms = self.seg.as_secs_f64() * 1000.0 / n;
+        shared.update_status(|st| {
+            st.fps = fps as f32;
+            st.composite_ms = composite_ms as f32;
+            st.segmentation_ms = segmentation_ms as f32;
+        });
+        let windows = self.windows + 1;
+        if windows.is_multiple_of(5) {
+            log::info!(
+                "{fps:.1} fps | per frame: {composite_ms:.2} ms compositing+output, \
+                 {segmentation_ms:.2} ms segmentation (in parallel)"
+            );
+        }
+        *self = Self {
+            windows,
+            ..Self::default()
+        };
     }
 }
 
@@ -412,13 +678,14 @@ mod tests {
     fn render_still_image() -> Result<()> {
         let src = std::env::var("VCAM_TEST_IMAGE").expect("set VCAM_TEST_IMAGE");
         let (w, h) = (1280u32, 720u32);
-        let frame = effects::load_background_image(std::path::Path::new(&src), w, h)?;
+        let frame = effects::fit_background(&image::open(&src)?, w, h);
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let model = std::env::var("VCAM_TEST_MODEL")
             .unwrap_or_else(|_| "models/mediapipe_selfie_segmentation_landscape.onnx".into());
+        let env = segment::init_runtime(&root.join("lib/libonnxruntime.so"))?;
         let mut seg = segment::Segmenter::new(
+            &env,
             &root.join(model),
-            &root.join("lib/libonnxruntime.so"),
             std::env::var("VCAM_TEST_THREADS").map_or(2, |t| t.parse().unwrap()),
             parse_size(&std::env::var("VCAM_TEST_SIZE").unwrap_or("640x360".into())).unwrap(),
         )?;

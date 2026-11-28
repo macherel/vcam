@@ -33,6 +33,17 @@ pub struct Frame {
 /// Returns frame buffers from the consumer back to the capture thread.
 pub type FramePool = Sender<Vec<u8>>;
 
+/// What was negotiated with the camera.
+#[derive(Clone, Debug)]
+pub struct CameraInfo {
+    /// Device name reported by the driver.
+    pub name: String,
+    /// Pixel format FourCC, e.g. "MJPG".
+    pub format: String,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// Camera pixel format to request.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
 pub enum InputFormat {
@@ -69,11 +80,11 @@ pub struct CaptureConfig<'a> {
     pub format: InputFormat,
 }
 
-/// Opens the camera and spawns the capture/decode thread. Returns the negotiated frame size.
+/// Opens the camera and spawns the capture/decode thread.
 ///
 /// Frames are delivered through a channel holding at most one frame: if the consumer falls behind,
 /// new frames are dropped instead of queued, so latency never builds up.
-pub fn spawn(cfg: CaptureConfig<'_>) -> Result<(Receiver<Frame>, FramePool, u32, u32)> {
+pub fn spawn(cfg: CaptureConfig<'_>) -> Result<(Receiver<Frame>, FramePool, CameraInfo)> {
     let device = Device::open(cfg.device)
         .with_context(|| format!("opening camera {}", cfg.device.display()))?;
     let caps = device.capabilities()?;
@@ -191,7 +202,13 @@ pub fn spawn(cfg: CaptureConfig<'_>) -> Result<(Receiver<Frame>, FramePool, u32,
             }
         })?;
 
-    Ok((frame_rx, pool_tx, width, height))
+    let info = CameraInfo {
+        name: caps.card().to_string(),
+        format: pixfmt.to_string(),
+        width,
+        height,
+    };
+    Ok((frame_rx, pool_tx, info))
 }
 
 /// Chooses the frame size to request for `fmt`, among sizes within the requested one: those that
@@ -279,7 +296,7 @@ fn yuv_to_rgb(y: u8, u: u8, v: u8) -> [u8; 3] {
 }
 
 /// Packed YUYV (Y0 U Y1 V per pixel pair) -> RGB24.
-fn yuyv_to_rgb(src: &[u8], stride: usize, w: usize, h: usize, rgb: &mut [u8]) {
+pub fn yuyv_to_rgb(src: &[u8], stride: usize, w: usize, h: usize, rgb: &mut [u8]) {
     for (y, out_row) in rgb.chunks_exact_mut(w * 3).take(h).enumerate() {
         let row = &src[y * stride..y * stride + w * 2];
         for (p, out) in row
