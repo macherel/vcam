@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Bruno Macherel
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod assets;
 mod capture;
 mod effects;
 mod output;
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use clap::{Parser, ValueEnum};
 
-use effects::{Background, Blur, MaskRefiner};
+use effects::{Background, Blur, EdgeForeground, MaskRefiner};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
 enum Mode {
@@ -44,6 +45,11 @@ struct Args {
     #[arg(long, default_value = "/dev/video0")]
     input: PathBuf,
 
+    /// Camera pixel format. `auto` prefers MJPEG and falls back to YUYV, then NV12, for cameras
+    /// without MJPEG.
+    #[arg(long, value_enum, default_value_t = capture::InputFormat::Auto)]
+    input_format: capture::InputFormat,
+
     /// v4l2loopback device to write to.
     #[arg(long, default_value = "/dev/video10")]
     output: PathBuf,
@@ -57,19 +63,27 @@ struct Args {
     #[arg(long, default_value_t = 30)]
     fps: u32,
 
-    /// Segmentation model (ONNX).
-    #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/models/mediapipe_selfie_segmentation_landscape.onnx"))]
-    model: PathBuf,
+    /// Segmentation model (ONNX): Robust Video Matting or MediaPipe selfie segmentation (detected
+    /// automatically). Default: RVM if downloaded (scripts/fetch-rvm.sh), else MediaPipe.
+    #[arg(long)]
+    model: Option<PathBuf>,
 
-    /// ONNX Runtime shared library (see scripts/fetch-onnxruntime.sh).
-    #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/lib/libonnxruntime.so"))]
-    onnxruntime: PathBuf,
+    /// ONNX Runtime shared library. Default: lib/libonnxruntime.so next to the executable or in
+    /// the source tree (see scripts/fetch-onnxruntime.sh).
+    #[arg(long)]
+    onnxruntime: Option<PathBuf>,
+
+    /// Resolution fed to RVM models, as WxH (ignored by fixed-size models). Higher = finer edges,
+    /// more CPU. Default: 640 wide (at most the camera width), camera aspect ratio.
+    #[arg(long, value_parser = parse_size)]
+    model_size: Option<(u32, u32)>,
 
     /// Threads used by the inference engine.
     #[arg(long, default_value_t = 2)]
     threads: usize,
 
-    /// Temporal mask smoothing, 0 (off) .. 0.95. Higher = steadier edges, more lag on movement.
+    /// MediaPipe model only: temporal mask smoothing, 0 (off) .. 0.95. Higher = steadier edges,
+    /// more lag on movement. (RVM is temporally stable by itself.)
     #[arg(long, default_value_t = 0.5)]
     smoothing: f32,
 
@@ -78,6 +92,61 @@ struct Args {
     /// `ffmpeg -f rawvideo -pix_fmt yuyv422 -s 1280x720 -i FILE out.png`.
     #[arg(long, value_name = "FILE")]
     dump: Option<PathBuf>,
+}
+
+const RVM_MODEL: &str = "models/rvm_mobilenetv3_fp32.onnx";
+const MEDIAPIPE_MODEL: &str = "models/mediapipe_selfie_segmentation_landscape.onnx";
+const ONNXRUNTIME_LIB: &str = "lib/libonnxruntime.so";
+
+/// RVM if it has been downloaded, otherwise the bundled MediaPipe model.
+fn default_model() -> Result<PathBuf> {
+    if let Some(rvm) = assets::find(RVM_MODEL) {
+        return Ok(rvm);
+    }
+    log::info!(
+        "using the MediaPipe model; run scripts/fetch-rvm.sh for better edges (hair, neck, chair)"
+    );
+    assets::find(MEDIAPIPE_MODEL).ok_or_else(|| {
+        anyhow::anyhow!(
+            "no segmentation model found (looked for {})",
+            assets::searched(MEDIAPIPE_MODEL)
+        )
+    })
+}
+
+fn default_onnxruntime() -> Result<PathBuf> {
+    assets::find(ONNXRUNTIME_LIB).ok_or_else(|| {
+        anyhow::anyhow!(
+            "ONNX Runtime not found (looked for {}). Run scripts/fetch-onnxruntime.sh or pass \
+             --onnxruntime",
+            assets::searched(ONNXRUNTIME_LIB)
+        )
+    })
+}
+
+/// Default RVM input size: 640 px wide (or the camera width if smaller), same aspect ratio as the
+/// camera so the image isn't distorted.
+fn default_model_size(cam_w: u32, cam_h: u32) -> (u32, u32) {
+    let w = cam_w.min(640);
+    let h = ((w as u64 * cam_h as u64 / cam_w as u64) as u32 + 1) & !1; // round to even
+    (w, h)
+}
+
+fn parse_size(s: &str) -> Result<(u32, u32), String> {
+    let (w, h) = s.split_once('x').ok_or("expected WxH, e.g. 640x360")?;
+    let p = |v: &str| v.trim().parse::<u32>().map_err(|e| e.to_string());
+    Ok((p(w)?, p(h)?))
+}
+
+/// Probability maps (MediaPipe) need temporal smoothing and a contrast curve; RVM already outputs a
+/// temporally stable alpha matte, which is used as is.
+fn new_refiner(seg: &segment::Segmenter, w: u32, h: u32, smoothing: f32) -> MaskRefiner {
+    match seg.kind {
+        segment::ModelKind::Selfie => {
+            MaskRefiner::new(seg.width, seg.height, w, h, smoothing, Some((0.3, 0.7)))
+        }
+        segment::ModelKind::Rvm => MaskRefiner::new(seg.width, seg.height, w, h, 0.0, None),
+    }
 }
 
 /// Where rendered YUYV frames go.
@@ -135,6 +204,7 @@ fn main() -> Result<()> {
         width: args.width,
         height: args.height,
         fps: args.fps,
+        format: args.input_format,
     })?;
     let mut sink = match &args.dump {
         Some(path) => Sink::Dump {
@@ -148,18 +218,38 @@ fn main() -> Result<()> {
     let mut pipeline = match args.mode {
         Mode::Passthrough => None,
         mode => {
-            let seg = segment::Segmenter::new(&args.model, &args.onnxruntime, args.threads)?;
-            let refiner = MaskRefiner::new(seg.width, seg.height, w, h, args.smoothing);
-            let raw = vec![0.0f32; (seg.width * seg.height) as usize];
+            let model = match &args.model {
+                Some(m) => m.clone(),
+                None => default_model()?,
+            };
+            let onnxruntime = match &args.onnxruntime {
+                Some(p) => p.clone(),
+                None => default_onnxruntime()?,
+            };
+            let seg = segment::Segmenter::new(
+                &model,
+                &onnxruntime,
+                args.threads,
+                args.model_size.unwrap_or(default_model_size(w, h)),
+            )?;
+            let refiner = new_refiner(&seg, w, h, args.smoothing);
             let bg = match mode {
                 Mode::Image => Background::Image(effects::load_background_image(
                     args.image.as_deref().unwrap(),
                     w,
                     h,
                 )?),
-                _ => Background::Blur(Blur::new(w, h, args.blur_radius)),
+                _ => Background::Blur(Box::new(Blur::new(w, h, args.blur_radius))),
             };
-            Some((seg, refiner, raw, bg))
+            let edge_fg = (seg.kind == segment::ModelKind::Rvm)
+                .then(|| EdgeForeground::new(seg.width, seg.height, w, h));
+            Some(Pipeline {
+                seg: SegThread::spawn(seg)?,
+                refiner,
+                edge_fg,
+                bg,
+                in_flight: false,
+            })
         }
     };
 
@@ -167,22 +257,54 @@ fn main() -> Result<()> {
     log::info!("running ({:?}), press Ctrl+C to stop", args.mode);
 
     for frame in frames.iter() {
-        let t0 = Instant::now();
-        let (fw, fh) = (frame.width, frame.height);
-        let yuyv = sink.next_frame()?;
-        match &mut pipeline {
-            None => effects::composite_to_yuyv(&frame.rgb, None, yuyv),
-            Some((seg, refiner, raw, bg)) => {
-                seg.run(&frame.rgb, fw, fh, raw)?;
-                let t_seg = t0.elapsed();
-                let mask = refiner.update(raw)?;
-                let background = bg.render(&frame.rgb, fw, fh)?;
-                effects::composite_to_yuyv(&frame.rgb, Some((background, mask)), yuyv);
-                stats.seg += t_seg;
+        let mut t0 = Instant::now();
+        // The frame to output this iteration. With segmentation it is the *previous* camera frame,
+        // whose mask was computed on the segmentation thread while the main thread was busy.
+        let out_frame = match &mut pipeline {
+            None => {
+                effects::composite_to_yuyv(&frame.rgb, None, sink.next_frame()?);
+                frame
             }
-        }
+            Some(p) => {
+                let done = if p.in_flight {
+                    Some(p.seg.rx.recv()??)
+                } else {
+                    None
+                };
+                let Some(SegResult { job, time }) = done else {
+                    // First frame: nothing to output yet, start the pipeline.
+                    let raw = vec![0.0; p.seg.mask_len];
+                    p.seg.tx.send(SegJob {
+                        frame,
+                        raw,
+                        fgr: Vec::new(),
+                    })?;
+                    p.in_flight = true;
+                    continue;
+                };
+                t0 = Instant::now(); // don't count waiting for the segmentation thread
+                let SegJob {
+                    frame: prev,
+                    raw,
+                    fgr,
+                } = job;
+                let mask = p.refiner.update(&raw)?;
+                let edge_fg = match &mut p.edge_fg {
+                    Some(e) if !fgr.is_empty() => Some(e.update(&fgr)?),
+                    _ => None,
+                };
+                // Start segmenting the new frame, then composite the previous one meanwhile.
+                p.seg.tx.send(SegJob { frame, raw, fgr })?;
+                let (fw, fh) = (prev.width, prev.height);
+                let bg = p.bg.render(&prev.rgb, mask, fw, fh)?;
+                let layers = effects::Layers { bg, mask, edge_fg };
+                effects::composite_to_yuyv(&prev.rgb, Some(&layers), sink.next_frame()?);
+                stats.seg += time;
+                prev
+            }
+        };
         let more = sink.submit()?;
-        let _ = pool.send(frame.rgb);
+        let _ = pool.send(out_frame.rgb);
         stats.total += t0.elapsed();
         stats.frames += 1;
         stats.maybe_report();
@@ -191,6 +313,61 @@ fn main() -> Result<()> {
         }
     }
     bail!("camera capture stopped")
+}
+
+struct Pipeline {
+    seg: SegThread,
+    refiner: MaskRefiner,
+    edge_fg: Option<EdgeForeground>,
+    bg: Background,
+    /// Whether a frame is currently being segmented.
+    in_flight: bool,
+}
+
+/// A frame plus the buffers its segmentation results go into (recycled between frames).
+struct SegJob {
+    frame: capture::Frame,
+    raw: Vec<f32>,
+    fgr: Vec<u8>,
+}
+
+struct SegResult {
+    job: SegJob,
+    time: Duration,
+}
+
+/// Segmentation on its own thread, so inference of frame N+1 overlaps compositing of frame N.
+/// Each mask goes back together with its own frame, so mask and image always match.
+struct SegThread {
+    tx: crossbeam_channel::Sender<SegJob>,
+    rx: crossbeam_channel::Receiver<Result<SegResult>>,
+    mask_len: usize,
+}
+
+impl SegThread {
+    fn spawn(mut seg: segment::Segmenter) -> Result<Self> {
+        let (tx, job_rx) = crossbeam_channel::bounded::<SegJob>(1);
+        let (res_tx, rx) = crossbeam_channel::bounded(1);
+        let mask_len = (seg.width * seg.height) as usize;
+        std::thread::Builder::new()
+            .name("segment".into())
+            .spawn(move || {
+                for mut job in job_rx {
+                    let t = Instant::now();
+                    let f = &job.frame;
+                    let res = seg
+                        .run(&f.rgb, f.width, f.height, &mut job.raw, &mut job.fgr)
+                        .map(|()| SegResult {
+                            job,
+                            time: t.elapsed(),
+                        });
+                    if res_tx.send(res).is_err() {
+                        return;
+                    }
+                }
+            })?;
+        Ok(Self { tx, rx, mask_len })
+    }
 }
 
 struct Stats {
@@ -219,7 +396,7 @@ impl Stats {
         }
         let n = self.frames.max(1);
         log::info!(
-            "{:.1} fps | per frame: {:.2} ms total ({:.2} ms segmentation)",
+            "{:.1} fps | per frame: {:.2} ms compositing+output, {:.2} ms segmentation (in parallel)",
             self.frames as f64 / elapsed.as_secs_f64(),
             self.total.as_secs_f64() * 1000.0 / n as f64,
             self.seg.as_secs_f64() * 1000.0 / n as f64,
@@ -234,6 +411,7 @@ mod tests {
 
     /// End-to-end check of segmentation + both effects on a still image, without any camera.
     /// Run with: `VCAM_TEST_IMAGE=photo.jpg cargo test --release -- --ignored --nocapture`
+    /// (`VCAM_TEST_MODEL=models/rvm_mobilenetv3_fp32.onnx` to try another model).
     /// Writes `target/test-blur.png`, `target/test-image.png` and `target/test-mask.png`.
     #[test]
     #[ignore]
@@ -242,15 +420,39 @@ mod tests {
         let (w, h) = (1280u32, 720u32);
         let frame = effects::load_background_image(std::path::Path::new(&src), w, h)?;
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let model = std::env::var("VCAM_TEST_MODEL")
+            .unwrap_or_else(|_| "models/mediapipe_selfie_segmentation_landscape.onnx".into());
         let mut seg = segment::Segmenter::new(
-            &root.join("models/mediapipe_selfie_segmentation_landscape.onnx"),
+            &root.join(model),
             &root.join("lib/libonnxruntime.so"),
-            2,
+            std::env::var("VCAM_TEST_THREADS").map_or(2, |t| t.parse().unwrap()),
+            parse_size(&std::env::var("VCAM_TEST_SIZE").unwrap_or("640x360".into())).unwrap(),
         )?;
+        if let Ok(r) = std::env::var("VCAM_TEST_RATIO") {
+            seg.downsample_ratio = r.parse().unwrap();
+        }
         let mut raw = vec![0.0; (seg.width * seg.height) as usize];
-        seg.run(&frame, w, h, &mut raw)?;
-        let mut refiner = MaskRefiner::new(seg.width, seg.height, w, h, 0.0);
+        let mut fgr = Vec::new();
+        // Several runs: timing, and lets recurrent models settle on the still frame.
+        for _ in 0..5 {
+            seg.run(&frame, w, h, &mut raw, &mut fgr)?;
+        }
+        let t = Instant::now();
+        for _ in 0..30 {
+            seg.run(&frame, w, h, &mut raw, &mut fgr)?;
+        }
+        println!(
+            "segmentation: {:.2} ms/frame",
+            t.elapsed().as_secs_f64() * 1000.0 / 30.0
+        );
+        let mut refiner = new_refiner(&seg, w, h, 0.0);
         let mask = refiner.update(&raw)?.to_vec();
+        let mut edge = EdgeForeground::new(seg.width, seg.height, w, h);
+        let edge_fg = if fgr.is_empty() {
+            None
+        } else {
+            Some(edge.update(&fgr)?.to_vec())
+        };
         image::GrayImage::from_raw(w, h, mask.clone())
             .unwrap()
             .save(root.join("target/test-mask.png"))?;
@@ -258,13 +460,29 @@ mod tests {
         let gradient: Vec<u8> = (0..w * h)
             .flat_map(|i| [40, ((i % w) * 200 / w) as u8, 160])
             .collect();
-        let mut blur = Background::Blur(Blur::new(w, h, 6));
+        let mut blur = Background::Blur(Box::new(Blur::new(w, h, 6)));
+        let t = Instant::now();
+        for _ in 0..50 {
+            blur.render(&frame, &mask, w, h)?;
+        }
+        println!(
+            "blur background: {:.2} ms/frame",
+            t.elapsed().as_secs_f64() * 1000.0 / 50.0
+        );
+        image::RgbImage::from_raw(w, h, blur.render(&frame, &mask, w, h)?.to_vec())
+            .unwrap()
+            .save(root.join("target/test-bg.png"))?;
         for (name, bg) in [
-            ("blur", blur.render(&frame, w, h)?.to_vec()),
+            ("blur", blur.render(&frame, &mask, w, h)?.to_vec()),
             ("image", gradient),
         ] {
             let mut yuyv = vec![0u8; (w * h * 2) as usize];
-            effects::composite_to_yuyv(&frame, Some((&bg, &mask)), &mut yuyv);
+            let layers = effects::Layers {
+                bg: &bg,
+                mask: &mask,
+                edge_fg: edge_fg.as_deref(),
+            };
+            effects::composite_to_yuyv(&frame, Some(&layers), &mut yuyv);
             // YUYV -> RGB for viewing.
             let rgb: Vec<u8> = yuyv
                 .as_chunks::<4>()

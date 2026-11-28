@@ -27,7 +27,7 @@ pub struct MaskRefiner {
     smoothing: f32,
     ema: Vec<f32>,
     primed: bool,
-    /// Probability (0..255) -> alpha (0..255): below 0.3 fully background, above 0.7 fully person.
+    /// Probability (0..255) -> alpha (0..255).
     curve: [u8; 256],
     small: Image<'static>,
     full: Image<'static>,
@@ -35,11 +35,23 @@ pub struct MaskRefiner {
 }
 
 impl MaskRefiner {
-    pub fn new(model_w: u32, model_h: u32, out_w: u32, out_h: u32, smoothing: f32) -> Self {
-        let (lo, hi) = (0.3f32, 0.7f32);
-        let curve = std::array::from_fn(|i| {
-            let t = ((i as f32 / 255.0 - lo) / (hi - lo)).clamp(0.0, 1.0);
-            (t * t * (3.0 - 2.0 * t) * 255.0 + 0.5) as u8
+    /// `(lo, hi)`: input values below `lo` become 0, above `hi` become 1, smoothstep between.
+    /// Use `(0.3, 0.7)` for probability maps; for real alpha mattes pass `None` to keep the
+    /// matte as is.
+    pub fn new(
+        model_w: u32,
+        model_h: u32,
+        out_w: u32,
+        out_h: u32,
+        smoothing: f32,
+        curve: Option<(f32, f32)>,
+    ) -> Self {
+        let curve = std::array::from_fn(|i| match curve {
+            None => i as u8,
+            Some((lo, hi)) => {
+                let t = ((i as f32 / 255.0 - lo) / (hi - lo)).clamp(0.0, 1.0);
+                (t * t * (3.0 - 2.0 * t) * 255.0 + 0.5) as u8
+            }
         });
         Self {
             smoothing: smoothing.clamp(0.0, 0.95),
@@ -69,107 +81,217 @@ impl MaskRefiner {
     }
 }
 
+/// Upscales the model's foreground colour estimate (RVM `fgr`) to output resolution.
+pub struct EdgeForeground {
+    small_w: u32,
+    small_h: u32,
+    full: Image<'static>,
+    resizer: Resizer,
+}
+
+impl EdgeForeground {
+    pub fn new(model_w: u32, model_h: u32, out_w: u32, out_h: u32) -> Self {
+        Self {
+            small_w: model_w,
+            small_h: model_h,
+            full: Image::new(out_w, out_h, PixelType::U8x3),
+            resizer: Resizer::new(),
+        }
+    }
+
+    pub fn update(&mut self, fgr: &[u8]) -> Result<&[u8]> {
+        let src = ImageRef::new(self.small_w, self.small_h, fgr, PixelType::U8x3)?;
+        self.resizer.resize(&src, &mut self.full, &bilinear())?;
+        Ok(self.full.buffer())
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Background
 // ---------------------------------------------------------------------------------------------
 
 pub enum Background {
-    Blur(Blur),
+    Blur(Box<Blur>),
     Image(Vec<u8>),
 }
 
 impl Background {
-    /// Returns the RGB24 background for this frame (computed from `frame` for blur).
-    pub fn render<'a>(&'a mut self, frame: &[u8], w: u32, h: u32) -> Result<&'a [u8]> {
+    /// Returns the RGB24 background for this frame. Blur needs the frame and the person `mask`
+    /// (255 = person) so it can keep the person out of the blurred background.
+    pub fn render<'a>(&'a mut self, frame: &[u8], mask: &[u8], w: u32, h: u32) -> Result<&'a [u8]> {
         match self {
-            Background::Blur(b) => b.render(frame, w, h),
+            Background::Blur(b) => b.render(frame, mask, w, h),
             Background::Image(img) => Ok(img),
         }
     }
 }
 
-/// Cheap large-radius blur: downscale 4x, three box-blur passes (≈ Gaussian), upscale.
+/// Background blur that keeps the person out of it (no halo).
+///
+/// A plain blur smears the person's colours into the background around them. Instead, each
+/// background pixel is a *weighted* average where person pixels have weight 0 (normalized
+/// convolution): blur `rgb * weight` and `weight`, then divide. Near the silhouette this fills in
+/// with surrounding background colours, so when the soft mask edge blends person and background,
+/// there is no dark/bright fringe. The person region is dilated a little for the weights, to
+/// cover pixels the model misses at hair edges.
+///
+/// Everything runs at 1/4 resolution: three box-blur passes (≈ Gaussian), then a bilinear upscale.
 pub struct Blur {
     radius: usize,
     small: Image<'static>,
-    tmp: Vec<u8>,
+    small_mask: Image<'static>,
+    dilated: Vec<u8>,
+    /// Premultiplied RGB + weight, 4 interleaved f32 channels.
+    acc: Vec<f32>,
+    tmp: Vec<f32>,
+    out: Image<'static>,
     full: Image<'static>,
     resizer: Resizer,
 }
 
 const BLUR_DOWNSCALE: u32 = 4;
+/// Dilation of the person region used for weights, in 1/4-resolution pixels.
+const PERSON_DILATE: usize = 2;
 
 impl Blur {
     pub fn new(w: u32, h: u32, radius: usize) -> Self {
         let (sw, sh) = ((w / BLUR_DOWNSCALE).max(1), (h / BLUR_DOWNSCALE).max(1));
+        let n = (sw * sh) as usize;
         Self {
             radius: radius.max(1),
             small: Image::new(sw, sh, PixelType::U8x3),
-            tmp: vec![0; (sw * sh * 3) as usize],
+            small_mask: Image::new(sw, sh, PixelType::U8),
+            dilated: vec![0; n],
+            acc: vec![0.0; n * 4],
+            tmp: vec![0.0; n * 4],
+            out: Image::new(sw, sh, PixelType::U8x3),
             full: Image::new(w, h, PixelType::U8x3),
             resizer: Resizer::new(),
         }
     }
 
-    fn render(&mut self, frame: &[u8], w: u32, h: u32) -> Result<&[u8]> {
-        let src = ImageRef::new(w, h, frame, PixelType::U8x3)?;
+    fn render(&mut self, frame: &[u8], mask: &[u8], w: u32, h: u32) -> Result<&[u8]> {
         let down = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Box));
+        let src = ImageRef::new(w, h, frame, PixelType::U8x3)?;
         self.resizer.resize(&src, &mut self.small, &down)?;
+        let src_mask = ImageRef::new(w, h, mask, PixelType::U8)?;
+        self.resizer
+            .resize(&src_mask, &mut self.small_mask, &down)?;
 
         let (sw, sh) = (self.small.width() as usize, self.small.height() as usize);
-        let buf = self.small.buffer_mut();
+        max_filter(
+            self.small_mask.buffer(),
+            &mut self.dilated,
+            sw,
+            sh,
+            PERSON_DILATE,
+        );
+
+        // Weight: 1 for clear background, falling to 0 once a pixel is >= 25% person.
+        for ((a, px), &m) in self
+            .acc
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(self.small.buffer().as_chunks::<3>().0)
+            .zip(&self.dilated)
+        {
+            let wgt = (1.0 - m as f32 * (1.0 / 64.0)).max(0.0);
+            *a = [
+                px[0] as f32 * wgt,
+                px[1] as f32 * wgt,
+                px[2] as f32 * wgt,
+                wgt,
+            ];
+        }
         for _ in 0..3 {
-            box_blur_h(buf, &mut self.tmp, sw, sh, self.radius);
-            box_blur_v(&self.tmp, buf, sw, sh, self.radius);
+            box_blur_h::<4>(&self.acc, &mut self.tmp, sw, sh, self.radius);
+            box_blur_v::<4>(&self.tmp, &mut self.acc, sw, sh, self.radius);
+        }
+        // Normalize. Pixels with no background nearby are deep inside the person, where the
+        // mask hides the background anyway, so the original pixel is a fine fallback.
+        for ((o, a), px) in self
+            .out
+            .buffer_mut()
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(self.acc.as_chunks::<4>().0)
+            .zip(self.small.buffer().as_chunks::<3>().0)
+        {
+            *o = if a[3] > 1e-3 {
+                let inv = 1.0 / a[3];
+                [a[0], a[1], a[2]].map(|c| (c * inv + 0.5).min(255.0) as u8)
+            } else {
+                *px
+            };
         }
         self.resizer
-            .resize(&self.small, &mut self.full, &bilinear())?;
+            .resize(&self.out, &mut self.full, &bilinear())?;
         Ok(self.full.buffer())
     }
 }
 
-/// Horizontal sliding-window box blur on RGB24 with clamped edges.
-fn box_blur_h(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize) {
-    let norm = 1.0 / (2 * r + 1) as f32;
+/// Separable max filter (grayscale dilation) with clamped edges.
+fn max_filter(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize) {
+    let mut tmp = vec![0u8; src.len()];
     for y in 0..h {
-        let row = &src[y * w * 3..(y + 1) * w * 3];
-        let out = &mut dst[y * w * 3..(y + 1) * w * 3];
-        let px = |x: isize| -> usize { x.clamp(0, w as isize - 1) as usize * 3 };
-        let mut sum = [0u32; 3];
+        let row = &src[y * w..(y + 1) * w];
+        for x in 0..w {
+            let (a, b) = (x.saturating_sub(r), (x + r).min(w - 1));
+            tmp[y * w + x] = row[a..=b].iter().copied().max().unwrap_or(0);
+        }
+    }
+    for y in 0..h {
+        let (a, b) = (y.saturating_sub(r), (y + r).min(h - 1));
+        for x in 0..w {
+            dst[y * w + x] = (a..=b).map(|yy| tmp[yy * w + x]).max().unwrap_or(0);
+        }
+    }
+}
+
+/// Horizontal sliding-window box blur on `N` interleaved f32 channels, clamped edges.
+fn box_blur_h<const N: usize>(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
+    let norm = 1.0 / (2 * r + 1) as f32;
+    let px = |x: isize| -> usize { x.clamp(0, w as isize - 1) as usize * N };
+    for y in 0..h {
+        let row = &src[y * w * N..(y + 1) * w * N];
+        let out = &mut dst[y * w * N..(y + 1) * w * N];
+        let mut sum = [0f32; N];
         for i in -(r as isize)..=(r as isize) {
             let p = px(i);
-            for c in 0..3 {
-                sum[c] += row[p + c] as u32;
+            for c in 0..N {
+                sum[c] += row[p + c];
             }
         }
         for x in 0..w {
-            for c in 0..3 {
-                out[x * 3 + c] = (sum[c] as f32 * norm + 0.5) as u8;
+            for c in 0..N {
+                out[x * N + c] = sum[c] * norm;
             }
             let (add, sub) = (px(x as isize + r as isize + 1), px(x as isize - r as isize));
-            for c in 0..3 {
-                sum[c] = sum[c] + row[add + c] as u32 - row[sub + c] as u32;
+            for c in 0..N {
+                sum[c] += row[add + c] - row[sub + c];
             }
         }
     }
 }
 
-/// Vertical sliding-window box blur on RGB24 with clamped edges; processes all columns per row
-/// so memory access stays sequential.
-fn box_blur_v(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize) {
+/// Vertical sliding-window box blur on `N` interleaved f32 channels, clamped edges; processes
+/// whole rows so memory access stays sequential.
+fn box_blur_v<const N: usize>(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
     let norm = 1.0 / (2 * r + 1) as f32;
-    let stride = w * 3;
+    let stride = w * N;
     let row = |y: isize| -> usize { y.clamp(0, h as isize - 1) as usize * stride };
-    let mut sum = vec![0u32; stride];
+    let mut sum = vec![0f32; stride];
     for i in -(r as isize)..=(r as isize) {
         let o = row(i);
         for (s, &v) in sum.iter_mut().zip(&src[o..o + stride]) {
-            *s += v as u32;
+            *s += v;
         }
     }
     for y in 0..h {
         for (d, &s) in dst[y * stride..(y + 1) * stride].iter_mut().zip(&sum) {
-            *d = (s as f32 * norm + 0.5) as u8;
+            *d = s * norm;
         }
         let (add, sub) = (
             row(y as isize + r as isize + 1),
@@ -180,7 +302,7 @@ fn box_blur_v(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize) {
             .zip(&src[add..add + stride])
             .zip(&src[sub..sub + stride])
         {
-            *s = *s + a as u32 - b as u32;
+            *s += a - b;
         }
     }
 }
@@ -205,25 +327,42 @@ pub fn load_background_image(path: &Path, w: u32, h: u32) -> Result<Vec<u8>> {
 // Compositing + colour conversion
 // ---------------------------------------------------------------------------------------------
 
-/// Blends `fg` over `bg` using `mask` (255 = fg) and writes packed YUYV (BT.601, limited range).
-/// With `mask = None` the frame is converted unchanged. Width must be even.
-pub fn composite_to_yuyv(fg: &[u8], bg: Option<(&[u8], &[u8])>, out: &mut [u8]) {
+/// What to blend the camera frame over.
+pub struct Layers<'a> {
+    /// RGB24 background, full resolution.
+    pub bg: &'a [u8],
+    /// Person alpha, 255 = person.
+    pub mask: &'a [u8],
+    /// Optional RGB24 foreground colour estimate (background removed), used instead of the camera
+    /// frame where the mask is partial so the real background doesn't show through soft edges.
+    pub edge_fg: Option<&'a [u8]>,
+}
+
+/// Blends `fg` over the background layers and writes packed YUYV (BT.601, limited range).
+/// With `layers = None` the frame is converted unchanged. Width must be even.
+pub fn composite_to_yuyv(fg: &[u8], layers: Option<&Layers<'_>>, out: &mut [u8]) {
     #[inline(always)]
     fn blend(f: u8, b: u8, m: u8) -> i32 {
         let (f, b, m) = (f as u32, b as u32, m as u32);
         ((f * m + b * (255 - m) + 127) / 255) as i32
     }
+    #[inline(always)]
+    fn px(f: &[u8; 6], e: &[u8; 6], b: &[u8; 6], m: u8, o: usize) -> [i32; 3] {
+        // Fully opaque: the camera pixel (sharpest). Partial: the edge foreground estimate.
+        let src = if m == 255 { f } else { e };
+        [
+            blend(src[o], b[o], m),
+            blend(src[o + 1], b[o + 1], m),
+            blend(src[o + 2], b[o + 2], m),
+        ]
+    }
 
     let pairs = fg.len() / 6;
     let out = &mut out[..pairs * 4];
-    match bg {
+    let fg6 = fg.as_chunks::<6>().0;
+    match layers {
         None => {
-            for (o, p) in out
-                .as_chunks_mut::<4>()
-                .0
-                .iter_mut()
-                .zip(fg.as_chunks::<6>().0)
-            {
+            for (o, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(fg6) {
                 write_yuyv(
                     o,
                     [p[0], p[1], p[2]].map(i32::from),
@@ -231,26 +370,18 @@ pub fn composite_to_yuyv(fg: &[u8], bg: Option<(&[u8], &[u8])>, out: &mut [u8]) 
                 );
             }
         }
-        Some((bg, mask)) => {
-            for (((o, f), b), m) in out
+        Some(l) => {
+            let edge = l.edge_fg.unwrap_or(fg).as_chunks::<6>().0;
+            for ((((o, f), e), b), m) in out
                 .as_chunks_mut::<4>()
                 .0
                 .iter_mut()
-                .zip(fg.as_chunks::<6>().0)
-                .zip(bg.as_chunks::<6>().0)
-                .zip(mask.as_chunks::<2>().0)
+                .zip(fg6)
+                .zip(edge)
+                .zip(l.bg.as_chunks::<6>().0)
+                .zip(l.mask.as_chunks::<2>().0)
             {
-                let p0 = [
-                    blend(f[0], b[0], m[0]),
-                    blend(f[1], b[1], m[0]),
-                    blend(f[2], b[2], m[0]),
-                ];
-                let p1 = [
-                    blend(f[3], b[3], m[1]),
-                    blend(f[4], b[4], m[1]),
-                    blend(f[5], b[5], m[1]),
-                ];
-                write_yuyv(o, p0, p1);
+                write_yuyv(o, px(f, e, b, m[0], 0), px(f, e, b, m[1], 3));
             }
         }
     }
@@ -288,17 +419,44 @@ mod tests {
         let fg = [255u8; 6];
         let bg = [0u8; 6];
         let mut out = [0u8; 4];
-        composite_to_yuyv(&fg, Some((&bg, &[255, 0])), &mut out);
+        let layers = Layers {
+            bg: &bg,
+            mask: &[255, 0],
+            edge_fg: None,
+        };
+        composite_to_yuyv(&fg, Some(&layers), &mut out);
         assert_eq!((out[0], out[2]), (235, 16));
+    }
+
+    #[test]
+    fn blur_ignores_person_pixels() {
+        // Left half background (grey 100), right half person (black). The blurred background
+        // next to the person must stay grey instead of darkening (the halo).
+        let (w, h) = (64u32, 16u32);
+        let mut frame = vec![100u8; (w * h * 3) as usize];
+        let mut mask = vec![0u8; (w * h) as usize];
+        for y in 0..h as usize {
+            for x in w as usize / 2..w as usize {
+                frame[(y * w as usize + x) * 3..][..3].fill(0);
+                mask[y * w as usize + x] = 255;
+            }
+        }
+        let mut blur = Blur::new(w, h, 3);
+        let bg = blur.render(&frame, &mask, w, h).unwrap();
+        let y = h as usize / 2;
+        for x in 0..w as usize / 2 {
+            let v = bg[(y * w as usize + x) * 3];
+            assert!((97..=103).contains(&v), "x={x}: {v}");
+        }
     }
 
     #[test]
     fn box_blur_preserves_flat_image() {
         let (w, h) = (7, 5);
-        let mut img = vec![100u8; w * h * 3];
-        let mut tmp = vec![0u8; w * h * 3];
-        box_blur_h(&img, &mut tmp, w, h, 2);
-        box_blur_v(&tmp, &mut img, w, h, 2);
-        assert!(img.iter().all(|&v| v == 100));
+        let mut img = vec![100f32; w * h * 4];
+        let mut tmp = vec![0f32; w * h * 4];
+        box_blur_h::<4>(&img, &mut tmp, w, h, 2);
+        box_blur_v::<4>(&tmp, &mut img, w, h, 2);
+        assert!(img.iter().all(|&v| (v - 100.0).abs() < 1e-3));
     }
 }

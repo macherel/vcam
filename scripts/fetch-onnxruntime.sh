@@ -26,9 +26,16 @@ mkdir -p "$dest"
 python3 - "$tmp/ort.whl" "$dest" "$VERSION" <<'PY'
 import sys, zipfile, shutil, os
 whl, dest, ver = sys.argv[1:]
-name = f"libonnxruntime.so.{ver}"
-with zipfile.ZipFile(whl) as z, z.open(f"onnxruntime/capi/{name}") as src, open(os.path.join(dest, name), "wb") as dst:
-    shutil.copyfileobj(src, dst)
+files = {
+    f"onnxruntime/capi/libonnxruntime.so.{ver}": f"libonnxruntime.so.{ver}",
+    # MIT license and third-party notices; must accompany the library when it is redistributed.
+    "onnxruntime/LICENSE": "onnxruntime-LICENSE.txt",
+    "onnxruntime/ThirdPartyNotices.txt": "onnxruntime-ThirdPartyNotices.txt",
+}
+with zipfile.ZipFile(whl) as z:
+    for member, name in files.items():
+        with z.open(member) as src, open(os.path.join(dest, name), "wb") as dst:
+            shutil.copyfileobj(src, dst)
 PY
 ln -sf "libonnxruntime.so.$VERSION" "$dest/libonnxruntime.so"
 echo "Installed $dest/libonnxruntime.so -> libonnxruntime.so.$VERSION"
