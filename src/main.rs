@@ -15,6 +15,7 @@ mod segment;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
@@ -102,6 +103,11 @@ struct Args {
     /// Address of the web UI and REST API. Keep it on 127.0.0.1: the API has no authentication.
     #[arg(long, default_value = "127.0.0.1:8137")]
     http: SocketAddr,
+
+    /// Let the camera lower its frame rate in low light (brighter but jerkier in the dark). By
+    /// default vcam keeps the frame rate steady. Default: the saved setting.
+    #[arg(long)]
+    dynamic_framerate: bool,
 
     /// Don't start the web UI / REST API.
     #[arg(long)]
@@ -288,6 +294,7 @@ fn main() -> Result<()> {
         width: args.width,
         height: args.height,
         fps: args.fps,
+        steady_framerate: !args.dynamic_framerate,
     };
     let cli_output = OutputSettings {
         device: args.output.display().to_string(),
@@ -321,6 +328,11 @@ fn main() -> Result<()> {
             typed("fps"),
             cli_camera.fps,
             saved_cam.as_ref().map(|c| c.fps),
+        ),
+        steady_framerate: prefer(
+            typed("dynamic_framerate"),
+            cli_camera.steady_framerate,
+            saved_cam.as_ref().map(|c| c.steady_framerate),
         ),
     };
     let output_cfg = OutputSettings {
@@ -517,7 +529,8 @@ fn main() -> Result<()> {
     engine.update_playback();
 
     log::info!("running ({mode:?}), press Ctrl+C to stop");
-    loop {
+    install_signal_handlers();
+    while !STOP.load(Ordering::Acquire) {
         let frames = engine
             .capture
             .as_ref()
@@ -539,6 +552,27 @@ fn main() -> Result<()> {
             },
             default(Duration::from_millis(500)) => engine.retry_camera(),
         }
+    }
+    // Ctrl+C / SIGTERM: drop everything in order, so the camera gets its original settings back,
+    // the virtual camera stream is closed properly and background ffmpeg processes end.
+    log::info!("stopping");
+    drop(engine);
+    Ok(())
+}
+
+/// Set by SIGINT/SIGTERM.
+static STOP: AtomicBool = AtomicBool::new(false);
+
+fn install_signal_handlers() {
+    extern "C" fn on_signal(_: libc::c_int) {
+        if STOP.swap(true, Ordering::AcqRel) {
+            // Second Ctrl+C: leave right away.
+            unsafe { libc::_exit(130) };
+        }
+    }
+    unsafe {
+        libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
     }
 }
 
@@ -591,6 +625,7 @@ fn start_camera(cam: &CameraSettings, out_w: u32, out_h: u32) -> Result<capture:
         format: cam.format,
         out_width: out_w,
         out_height: out_h,
+        steady_framerate: cam.steady_framerate,
     })
 }
 
@@ -601,6 +636,7 @@ fn camera_status(cfg: &CameraSettings, info: &capture::CameraInfo) -> CameraStat
         format: info.format.clone(),
         width: info.width,
         height: info.height,
+        framerate_control: info.framerate_control,
     }
 }
 
@@ -846,6 +882,18 @@ impl Engine {
             if size_changed {
                 self.resize(self.output_cfg.width, self.output_cfg.height)?;
             }
+        }
+        // Only the low-light frame rate setting changed: apply it live, no camera restart.
+        let same_but_framerate = CameraSettings {
+            steady_framerate: self.camera_cfg.steady_framerate,
+            ..camera.clone()
+        } == self.camera_cfg;
+        if same_but_framerate
+            && !size_changed
+            && let Some(c) = &mut self.capture
+        {
+            c.set_steady_framerate(camera.steady_framerate)?;
+            self.camera_cfg = camera.clone();
         }
         if camera != self.camera_cfg || size_changed || self.capture.is_none() {
             self.drain()?;

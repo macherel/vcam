@@ -63,6 +63,14 @@ pub struct CameraSettings {
     pub height: u32,
     #[schema(minimum = 1, maximum = 60, example = 30)]
     pub fps: u32,
+    /// Keep the camera from lowering its frame rate in low light (steadier video, darker picture
+    /// in the dark). Applied live; the camera's own setting is restored when vcam stops.
+    #[serde(default = "default_true")]
+    pub steady_framerate: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// The virtual camera to write to.
@@ -87,6 +95,7 @@ pub struct CameraPatch {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub fps: Option<u32>,
+    pub steady_framerate: Option<bool>,
 }
 
 /// Partial output change.
@@ -252,6 +261,7 @@ impl Settings {
             cam.width = c.width.unwrap_or(cam.width);
             cam.height = c.height.unwrap_or(cam.height);
             cam.fps = c.fps.unwrap_or(cam.fps);
+            cam.steady_framerate = c.steady_framerate.unwrap_or(cam.steady_framerate);
             check_size("camera", cam.width, cam.height)?;
             if !FPS_RANGE.contains(&cam.fps) {
                 return Err(PatchError::Invalid(format!(
@@ -361,6 +371,8 @@ pub struct CameraStatus {
     pub format: String,
     pub width: u32,
     pub height: u32,
+    /// Whether the camera supports `steady_framerate`.
+    pub framerate_control: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, ToSchema)]
@@ -585,6 +597,7 @@ pub(crate) mod tests {
                 width: 1280,
                 height: 720,
                 fps: 30,
+                steady_framerate: true,
             },
             output: OutputSettings {
                 device: "/dev/null".into(),

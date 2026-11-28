@@ -188,6 +188,14 @@ camera image is scaled (and cropped to fill) to the output resolution, so the tw
 - **Output changes** (virtual camera device or resolution) reopen the virtual camera.
   v4l2loopback refuses a new resolution while an app is reading it, so close the call first.
 
+**Steady frame rate.** Many webcams lower their frame rate in low light to expose longer: brighter,
+but jerky (often 10 fps in the evening). vcam turns that off by default, which is the camera's
+`exposure_dynamic_framerate` control, so you keep 30 fps with a somewhat darker picture. The
+Devices card's "Steady frame rate in low light" box (`camera.steady_framerate` in the API, or
+`--dynamic-framerate` to start without it) changes it live, without restarting the camera. The
+camera keeps such settings until it's unplugged, so vcam puts back the original value when it
+stops (Ctrl+C or SIGTERM), and other apps are unaffected.
+
 If the new device fails to open, vcam restores the previous one and the request returns `409`
 with the reason. `/api/status` shows what the camera actually delivers, which can differ from the
 requested size. If the camera disappears (e.g. unplugged), vcam keeps running, reports the error

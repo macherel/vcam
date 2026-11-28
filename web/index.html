@@ -331,6 +331,9 @@
       <label class="sub" for="cam-size">Camera resolution</label>
       <select id="cam-size"></select>
       <p class="hint">Scaled to the output resolution; safe to change during a call.</p>
+      <label class="check"><input type="checkbox" id="cam-steady"> Steady frame rate in low light</label>
+      <p class="hint" id="cam-steady-hint">In the dark, the camera keeps its full frame rate (picture a bit darker)
+        instead of slowing down to brighten it.</p>
     </div>
     <div class="field">
       <label for="out-device">Virtual camera</label>
@@ -837,6 +840,15 @@ function renderDevices() {
   const fpsList = [...new Set([...FPS_CHOICES, d.camera.fps])].sort((a, b) => a - b);
   fill($("cam-fps"), fpsList.map((f) => option(f, `${f} fps`, f === d.camera.fps)));
 
+  // Only known for the camera in use: another camera may or may not have the control.
+  const sameCam = status && d.camera.device === status.camera.device;
+  const supported = !sameCam || status.camera.framerate_control;
+  $("cam-steady").checked = d.camera.steady_framerate;
+  $("cam-steady").disabled = !supported;
+  $("cam-steady-hint").textContent = supported
+    ? "In the dark, the camera keeps its full frame rate (picture a bit darker) instead of slowing down to brighten it."
+    : "This camera doesn't offer this setting.";
+
   const outs = devices.outputs;
   const outOpts = outs.map((o) => option(o.path, `${o.path} — ${o.name}`, o.path === d.output.device));
   if (!outs.some((o) => o.path === d.output.device)) {
@@ -866,13 +878,14 @@ function onDeviceInput() {
       format: cameraChanged ? "auto" : $("cam-format").value,
       width: cw, height: ch,
       fps: Number($("cam-fps").value),
+      steady_framerate: $("cam-steady").checked,
     },
     output: { device: $("out-device").value, width: ow, height: oh },
   };
   if (JSON.stringify(devForm) === JSON.stringify({ camera: config.camera, output: config.output })) devForm = null;
   renderDevices();
 }
-for (const id of ["cam-device", "cam-format", "cam-size", "cam-fps", "out-device", "out-size"]) {
+for (const id of ["cam-device", "cam-format", "cam-size", "cam-fps", "cam-steady", "out-device", "out-size"]) {
   $(id).addEventListener("change", onDeviceInput);
 }
 

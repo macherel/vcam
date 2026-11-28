@@ -25,6 +25,7 @@ use clap::ValueEnum;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError};
 use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+use linuxvideo::controls::Cid;
 use linuxvideo::format::{FrameIntervals, FrameSizes, PixFormat, PixelFormat};
 use linuxvideo::{BufType, CapabilityFlags, Device, Fract};
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,8 @@ pub struct CameraInfo {
     pub format: String,
     pub width: u32,
     pub height: u32,
+    /// Whether the camera can be kept from lowering its frame rate in low light.
+    pub framerate_control: bool,
 }
 
 /// Camera pixel format to request.
@@ -112,6 +115,8 @@ pub struct CaptureConfig<'a> {
     /// Size of the delivered frames: camera images are scaled (and cropped to fill) to this.
     pub out_width: u32,
     pub out_height: u32,
+    /// Keep the camera from lowering its frame rate in low light (see [`FramerateControl`]).
+    pub steady_framerate: bool,
 }
 
 /// A running camera. Dropping it stops the capture thread and releases the device.
@@ -124,6 +129,7 @@ pub struct Capture {
     stop: Arc<AtomicBool>,
     /// Disconnects when the capture thread has exited.
     done: Receiver<()>,
+    framerate: Option<FramerateControl>,
 }
 
 impl Drop for Capture {
@@ -131,6 +137,72 @@ impl Drop for Capture {
         self.stop.store(true, Ordering::Release);
         if self.done.recv_timeout(Duration::from_secs(2)) == Err(RecvTimeoutError::Timeout) {
             log::warn!("camera thread did not stop in time; the device may stay busy briefly");
+        }
+        // `framerate` restores the camera's original setting when dropped.
+    }
+}
+
+impl Capture {
+    /// Keeps (or stops keeping) the camera from lowering its frame rate in low light, live.
+    pub fn set_steady_framerate(&mut self, steady: bool) -> Result<()> {
+        match &mut self.framerate {
+            Some(fr) => fr.set(steady),
+            None => Ok(()), // the camera has no such control
+        }
+    }
+}
+
+/// The UVC "exposure, auto priority" control (`exposure_dynamic_framerate` in v4l2-ctl): when
+/// on, the camera may lower its frame rate in low light to expose longer. vcam turns it off by
+/// default for a steady frame rate. The camera keeps this setting until it is unplugged, so the
+/// original value is restored when the camera is closed.
+struct FramerateControl {
+    /// A second handle on the device, just for controls.
+    dev: Device,
+    /// The value before vcam changed it, if it did.
+    original: Option<i32>,
+}
+
+impl FramerateControl {
+    fn open(path: &Path, steady: bool) -> Option<Self> {
+        let dev = Device::open(path).ok()?;
+        dev.read_control_raw(Cid::EXPOSURE_AUTO_PRIORITY).ok()?; // not supported: None
+        let mut fr = Self {
+            dev,
+            original: None,
+        };
+        if let Err(e) = fr.set(steady) {
+            log::warn!("camera: could not set the low-light frame rate control: {e}");
+        }
+        Some(fr)
+    }
+
+    fn set(&mut self, steady: bool) -> Result<()> {
+        let want = if steady { 0 } else { 1 };
+        let current = self.dev.read_control_raw(Cid::EXPOSURE_AUTO_PRIORITY)?;
+        if current != want {
+            self.dev
+                .write_control_raw(Cid::EXPOSURE_AUTO_PRIORITY, want)?;
+            self.original.get_or_insert(current);
+            log::info!(
+                "camera: {} its frame rate in low light",
+                if steady {
+                    "keeping"
+                } else {
+                    "allowing it to lower"
+                }
+            );
+        }
+        Ok(())
+    }
+}
+
+impl Drop for FramerateControl {
+    fn drop(&mut self) {
+        if let Some(v) = self.original
+            && let Err(e) = self.dev.write_control_raw(Cid::EXPOSURE_AUTO_PRIORITY, v)
+        {
+            log::warn!("camera: could not restore the low-light frame rate control: {e}");
         }
     }
 }
@@ -323,11 +395,13 @@ pub fn spawn(cfg: CaptureConfig<'_>) -> Result<Capture> {
             }
         })?;
 
+    let framerate = FramerateControl::open(cfg.device, cfg.steady_framerate);
     let info = CameraInfo {
         name: caps.card().to_string(),
         format: pixfmt.to_string(),
         width,
         height,
+        framerate_control: framerate.is_some(),
     };
     Ok(Capture {
         frames: frame_rx,
@@ -335,6 +409,7 @@ pub fn spawn(cfg: CaptureConfig<'_>) -> Result<Capture> {
         info,
         stop,
         done: done_rx,
+        framerate,
     })
 }
 
