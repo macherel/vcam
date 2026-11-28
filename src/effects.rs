@@ -275,21 +275,6 @@ fn box_blur_v<const N: usize>(src: &[f32], dst: &mut [f32], w: usize, h: usize, 
     }
 }
 
-/// Loads an image and scales/crops it to exactly `w x h` ("cover" fit), as RGB24.
-/// Scales and crops an image to exactly `w x h` ("cover" fit), as RGB24.
-pub fn fit_background(img: &image::DynamicImage, w: u32, h: u32) -> Vec<u8> {
-    let img = img.to_rgb8();
-    let (iw, ih) = img.dimensions();
-    let scale = (w as f32 / iw as f32).max(h as f32 / ih as f32);
-    let (sw, sh) = (
-        ((iw as f32 * scale).ceil() as u32).max(w),
-        ((ih as f32 * scale).ceil() as u32).max(h),
-    );
-    let scaled = image::imageops::resize(&img, sw, sh, image::imageops::FilterType::Lanczos3);
-    let cropped = image::imageops::crop_imm(&scaled, (sw - w) / 2, (sh - h) / 2, w, h).to_image();
-    cropped.into_raw()
-}
-
 // ---------------------------------------------------------------------------------------------
 // Compositing + colour conversion
 // ---------------------------------------------------------------------------------------------

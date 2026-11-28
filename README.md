@@ -62,6 +62,9 @@ takes about 8 ms per frame on the main thread, in parallel with segmentation.
 # Replace the background with a picture (scaled and cropped to fill the frame)
 ./target/release/vcam --mode image --image ~/Pictures/office.jpg
 
+# ...or an animated GIF, or a video that plays in a loop (videos need ffmpeg)
+./target/release/vcam --mode image --image ~/Videos/beach.mp4
+
 # Plain copy, to check the camera → virtual camera path
 ./target/release/vcam --mode passthrough
 ```
@@ -91,12 +94,28 @@ The camera's own infrared light usually stays off on Linux; the third-party
 
 Run with `RUST_LOG=debug` for more logging. vcam prints fps and per-frame timings every 5 seconds.
 
+## Animated backgrounds
+
+Besides still images, image mode can show:
+- **Animations** (animated GIF, WebP or PNG). They're decoded in pure Rust, so they need nothing
+  extra, and they loop with their own frame timing.
+- **Videos** (MP4, WebM, MOV, MKV, anything ffmpeg reads). They play in a loop, without sound,
+  scaled and cropped to fill the frame. They need the `ffmpeg` program (`sudo apt install
+  ffmpeg`); without it, vcam refuses video uploads with a clear message and `/api/status` reports
+  `"video_backgrounds": false`.
+
+Animations and videos play on their own thread, and vcam always uses the latest frame, so they
+never slow down the camera image. They pause while the background isn't shown (blur or off), so
+an unused video costs nothing; a 960×540 video uses about 13% of one CPU core while playing.
+Uploads are limited to 300 MB, and very long animations are refused in favour of a video file
+(their frames are kept in memory).
+
 ## Web UI and REST API
 
 While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
 - background mode (blur, image or off);
 - blur strength;
-- a background image, by uploading or dragging it in;
+- a background image, animated GIF or video, by uploading or dragging it in;
 - the model (RVM or MediaPipe);
 - MediaPipe smoothing;
 - the devices: camera, its format, resolution and frame rate, the virtual camera, and the output
@@ -113,7 +132,7 @@ The same server provides a REST API, documented with OpenAPI:
 | `GET /api/status` | Camera, output, model, fps, timings, last error |
 | `GET /api/config` | Current settings |
 | `PATCH /api/config` | Change settings, e.g. `{"mode": "blur", "blur_radius": 12}` |
-| `PUT /api/background` | Upload a background image (JPEG/PNG/WebP body) |
+| `PUT /api/background` | Upload a background: image, animated GIF/WebP/PNG, or video |
 | `GET /api/background` / `DELETE` | Thumbnail of the background / remove it |
 | `GET /api/preview` | JPEG snapshot of the current output |
 | `GET /api/devices` | Cameras (formats, sizes, frame rates) and virtual camera outputs |
@@ -149,7 +168,7 @@ and retries every 2 seconds.
 **Saving:** every change made in the web UI or through the API is saved to `~/.config/vcam/`
 (`$XDG_CONFIG_HOME/vcam`) and restored at the next start:
 - `settings.json` holds the mode, blur strength, smoothing, model, camera and output;
-- `background` holds the original uploaded image.
+- `background` holds the original uploaded image, animation or video.
 
 Both files are readable only by you. At startup, an option typed on the command line wins over the
 saved value for that setting. If a saved choice can't be used (a camera that isn't plugged in, a

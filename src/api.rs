@@ -26,16 +26,17 @@ use serde::Serialize;
 use utoipa::{OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
 
+use crate::background::{self, Background, BackgroundKind, VideoFile};
 use crate::capture::{
     CameraDevice, CameraFormat, CameraSize, DeviceList, InputFormat, OutputDevice,
 };
 use crate::control::{
-    BackgroundImage, CameraPatch, CameraSettings, CameraStatus, Mode, ModelChoice, ModelStatus,
-    OutputPatch, OutputSettings, OutputStatus, PatchError, Settings, SettingsPatch, Shared, Status,
+    CameraPatch, CameraSettings, CameraStatus, Mode, ModelChoice, ModelStatus, OutputPatch,
+    OutputSettings, OutputStatus, PatchError, Settings, SettingsPatch, Shared, Status,
 };
 
 /// Largest accepted background image upload.
-const MAX_UPLOAD: usize = 25 * 1024 * 1024;
+const MAX_UPLOAD: usize = 300 * 1024 * 1024;
 const INDEX_HTML: &str = include_str!("../web/index.html");
 
 #[derive(OpenApi)]
@@ -67,6 +68,7 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         ModelStatus,
         Mode,
         ModelChoice,
+        BackgroundKind,
         CameraSettings,
         OutputSettings,
         CameraPatch,
@@ -250,59 +252,104 @@ async fn get_devices() -> Response {
     }
 }
 
-/// Sets the background image used by `mode: image`. The image is scaled and cropped to fill
-/// the output frame. Does not change the mode by itself.
+/// Sets the background used by `mode: image`: a still image, an animated GIF/WebP/PNG, or a
+/// video (MP4, WebM, MOV, MKV... played in a loop; needs ffmpeg, see `video_backgrounds` in the
+/// status). It is scaled and cropped to fill the output frame. Does not change the mode by itself.
 #[utoipa::path(
     put,
     path = "/api/background",
     tag = "config",
     request_body(
-        description = "The image file (max 25 MB)",
+        description = "The image, animation or video file (max 300 MB)",
         content(
             (Vec<u8> = "image/jpeg"),
             (Vec<u8> = "image/png"),
-            (Vec<u8> = "image/webp")
+            (Vec<u8> = "image/gif"),
+            (Vec<u8> = "image/webp"),
+            (Vec<u8> = "video/mp4"),
+            (Vec<u8> = "video/webm"),
+            (Vec<u8> = "video/quicktime"),
+            (Vec<u8> = "video/x-matroska")
         )
     ),
     responses(
-        (status = 200, description = "Image stored; the updated configuration", body = Settings),
-        (status = 400, description = "Not a decodable JPEG, PNG or WebP image", body = ApiError),
-        (status = 413, description = "Image larger than 25 MB")
+        (status = 200, description = "Background stored; the updated configuration", body = Settings),
+        (status = 400, description = "Not a decodable image, animation or video", body = ApiError),
+        (status = 413, description = "File larger than 300 MB"),
+        (status = 415, description = "A video, but ffmpeg is not installed", body = ApiError)
     )
 )]
 async fn put_background(State(shared): State<Arc<Shared>>, body: Bytes) -> Response {
     if body.is_empty() {
         return error(
             StatusCode::BAD_REQUEST,
-            "empty body: send the image file as the request body",
+            "empty body: send the file as the request body",
         );
     }
     // Decoding, resizing and saving the file are blocking work.
-    let result = tokio::task::spawn_blocking(move || -> Result<Settings, String> {
-        let (w, h) = shared.frame_size();
-        let bg = decode_background(&body, w, h)?;
-        Ok(shared.set_background(Some((bg, &body))))
-    })
-    .await;
+    let result = tokio::task::spawn_blocking(move || set_background(&shared, &body)).await;
     match result {
         Ok(Ok(settings)) => Json(settings).into_response(),
-        Ok(Err(m)) => error(StatusCode::BAD_REQUEST, m),
+        Ok(Err((status, m))) => error(status, m),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
-/// Decodes an image file into a background fitted to `w x h`, plus its UI thumbnail.
-pub(crate) fn decode_background(bytes: &[u8], w: u32, h: u32) -> Result<BackgroundImage, String> {
-    let img = image::load_from_memory(bytes)
-        .map_err(|e| format!("not a decodable JPEG, PNG or WebP image: {e}"))?;
-    Ok(BackgroundImage {
-        rgb: crate::effects::fit_background(&img, w, h),
-        thumbnail_jpeg: encode_jpeg(&img.thumbnail(320, 320).to_rgb8())?,
-        original: Arc::new(bytes.to_vec()),
-    })
+fn set_background(shared: &Shared, body: &[u8]) -> Result<Settings, (StatusCode, String)> {
+    let bad = |m: String| (StatusCode::BAD_REQUEST, m);
+    let internal = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    let (w, h) = shared.frame_size();
+    if background::looks_like_image(body) {
+        let bg = Background::from_image_bytes(Arc::new(body.to_vec()), w, h).map_err(bad)?;
+        return Ok(shared.set_background(Some(bg), Some(body)));
+    }
+    if !background::ffmpeg_available() {
+        return Err((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "not a JPEG, PNG, GIF or WebP image, and video backgrounds need ffmpeg, which is not \
+             installed"
+                .into(),
+        ));
+    }
+    // A video: write it to a private file, check that ffmpeg can read it, then move it into place
+    // (into the config directory, so it is also what gets restored at the next start).
+    let fps = shared.settings().camera.fps;
+    let upload = match shared.store() {
+        Some(store) => store
+            .upload_path()
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?,
+        None => std::env::temp_dir().join(format!(
+            "vcam-{}-{}.background",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        )),
+    };
+    background::write_private(&upload, body).map_err(internal)?;
+    let uploaded = Arc::new(VideoFile {
+        path: upload.clone(),
+        temporary: true, // deleted if anything below fails
+    });
+    Background::from_video(uploaded.clone(), w, h, fps).map_err(bad)?;
+    let file = match shared.store() {
+        Some(store) => {
+            let path = store
+                .install_background(&upload)
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
+            Arc::new(VideoFile {
+                path,
+                temporary: false,
+            })
+        }
+        None => uploaded, // stays a temporary file for this run
+    };
+    let bg = Background::from_video(file, w, h, fps).map_err(bad)?;
+    Ok(shared.set_background(Some(bg), None))
 }
 
-/// Thumbnail of the current background image.
+/// Thumbnail of the current background (first frame for animations and videos).
 #[utoipa::path(
     get,
     path = "/api/background",
@@ -320,7 +367,7 @@ async fn get_background(State(shared): State<Arc<Shared>>) -> Response {
     }
 }
 
-/// Removes the background image. If `mode` was `image`, it falls back to `blur`.
+/// Removes the background. If `mode` was `image`, it falls back to `blur`.
 #[utoipa::path(
     delete,
     path = "/api/background",
@@ -328,7 +375,7 @@ async fn get_background(State(shared): State<Arc<Shared>>) -> Response {
     responses((status = 200, description = "The updated configuration", body = Settings))
 )]
 async fn delete_background(State(shared): State<Arc<Shared>>) -> Response {
-    match tokio::task::spawn_blocking(move || shared.set_background(None)).await {
+    match tokio::task::spawn_blocking(move || shared.set_background(None, None)).await {
         Ok(settings) => Json(settings).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }

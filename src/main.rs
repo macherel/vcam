@@ -3,6 +3,7 @@
 
 mod api;
 mod assets;
+mod background;
 mod capture;
 mod control;
 mod effects;
@@ -20,9 +21,10 @@ use clap::Parser;
 use crossbeam_channel::Receiver;
 use ort::environment::Environment;
 
+use background::{Background, VideoFile};
 use control::{
-    BackgroundImage, CameraSettings, CameraStatus, Mode, ModelChoice, ModelStatus, OutputSettings,
-    OutputStatus, Settings, Shared, Status,
+    CameraSettings, CameraStatus, Mode, ModelChoice, ModelStatus, OutputSettings, OutputStatus,
+    Settings, Shared, Status,
 };
 use effects::{Blur, MaskRefiner};
 
@@ -34,8 +36,8 @@ struct Args {
     #[arg(short, long, value_enum, default_value_t = Mode::Blur)]
     mode: Mode,
 
-    /// Background image for `--mode image` (jpg, png, webp). Scaled and cropped to fill the frame.
-    /// Default: the saved image, if any.
+    /// Background for `--mode image`: an image (jpg, png, webp), an animated GIF/WebP/PNG, or a
+    /// video (needs ffmpeg). Scaled and cropped to fill the frame. Default: the saved one, if any.
     #[arg(short, long)]
     image: Option<PathBuf>,
 
@@ -425,22 +427,19 @@ fn main() -> Result<()> {
         Err(e) => return Err(e),
     };
 
-    let background: Option<BackgroundImage> = match &args.image {
-        Some(path) => {
-            let bytes = std::fs::read(path)
-                .map_err(|e| anyhow::anyhow!("reading background image {}: {e}", path.display()))?;
-            Some(
-                api::decode_background(&bytes, w, h).map_err(|e| {
-                    anyhow::anyhow!("loading background image {}: {e}", path.display())
-                })?,
-            )
-        }
+    let bg_fps = camera_cfg.fps;
+    let background: Option<Background> = match &args.image {
+        Some(path) => Some(
+            load_background_file(path, w, h, bg_fps)
+                .map_err(|e| anyhow::anyhow!("loading background {}: {e}", path.display()))?,
+        ),
         None => store
             .as_ref()
-            .and_then(|s| s.load_background())
-            .and_then(|bytes| {
-                api::decode_background(&bytes, w, h)
-                    .inspect_err(|e| log::warn!("ignoring the saved background image: {e}"))
+            .map(|s| s.background_path())
+            .filter(|p| p.exists())
+            .and_then(|p| {
+                load_background_file(&p, w, h, bg_fps)
+                    .inspect_err(|e| log::warn!("ignoring the saved background: {e}"))
                     .ok()
             }),
     };
@@ -463,6 +462,7 @@ fn main() -> Result<()> {
         smoothing: smoothing.clamp(0.0, control::SMOOTHING_MAX),
         model: initial.as_ref().map(|(s, _)| choice_of(s.kind)),
         has_background_image: background.is_some(),
+        background_kind: background.as_ref().map(|b| b.kind),
         camera: camera_cfg.clone(),
         output: output_cfg.clone(),
     };
@@ -472,6 +472,7 @@ fn main() -> Result<()> {
         output: output_status(&output_cfg, dump.is_some()),
         model: initial.as_ref().map(|(s, p)| model_status(s, p)),
         available_models: files.available(),
+        video_backgrounds: background::ffmpeg_available(),
         ..Default::default()
     };
     let (shared, device_rx) = Shared::new(settings, background, status, store);
@@ -507,6 +508,7 @@ fn main() -> Result<()> {
     if let Some((seg, path)) = initial {
         engine.activate(seg, path)?;
     }
+    engine.update_playback();
 
     log::info!("running ({mode:?}), press Ctrl+C to stop");
     loop {
@@ -531,6 +533,30 @@ fn main() -> Result<()> {
             },
             default(Duration::from_millis(500)) => engine.retry_camera(),
         }
+    }
+}
+
+/// Loads a background file: an image or animation (sniffed by its first bytes), else a video.
+fn load_background_file(
+    path: &std::path::Path,
+    w: u32,
+    h: u32,
+    fps: u32,
+) -> Result<Background, String> {
+    use std::io::Read;
+    let mut header = [0u8; 64];
+    let n = std::fs::File::open(path)
+        .and_then(|mut f| f.read(&mut header))
+        .map_err(|e| e.to_string())?;
+    if background::looks_like_image(&header[..n]) {
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        Background::from_image_bytes(Arc::new(bytes), w, h)
+    } else {
+        let file = Arc::new(VideoFile {
+            path: path.to_path_buf(),
+            temporary: false,
+        });
+        Background::from_video(file, w, h, fps)
     }
 }
 
@@ -636,7 +662,7 @@ struct Engine {
     /// estimate of the real background behind soft edges in both.
     blur: Box<Blur>,
     settings: Settings,
-    background: Option<Arc<BackgroundImage>>,
+    background: Option<Arc<Background>>,
     seen_generation: u64,
     stats: Stats,
 }
@@ -683,10 +709,13 @@ impl Engine {
                 return Ok(true);
             };
             let real_bg = self.blur.render(&prev.rgb, mask, prev.width, prev.height)?;
-            let bg = match (&self.settings.mode, &self.background) {
-                (Mode::Image, Some(img)) if img.rgb.len() == real_bg.len() => &img.rgb[..],
-                _ => real_bg,
+            // The background's current frame (animations advance on their own thread); blur
+            // stands in until an animation has produced its first frame.
+            let bg_frame = match (&self.settings.mode, &self.background) {
+                (Mode::Image, Some(b)) => b.frame().filter(|f| f.len() == real_bg.len()),
+                _ => None,
             };
+            let bg = bg_frame.as_deref().map_or(real_bg, |f| &f[..]);
             let layers = effects::Layers {
                 bg,
                 mask,
@@ -839,14 +868,16 @@ impl Engine {
         } else if let Some(a) = &mut self.active {
             a.refiner = new_refiner(a.kind, a.width, a.height, w, h, self.settings.smoothing);
         }
-        // Re-fit the background image to the new size.
+        // Re-fit the background to the new size.
+        let fps = self.camera_cfg.fps;
         let bg = self.shared.background().and_then(|bg| {
-            api::decode_background(&bg.original, w, h)
-                .inspect_err(|e| log::warn!("re-fitting the background image failed: {e}"))
+            bg.refit(w, h, fps)
+                .inspect_err(|e| log::warn!("re-fitting the background failed: {e}"))
                 .ok()
         });
         self.shared.set_frame_size(w, h, bg);
         self.background = self.shared.background();
+        self.update_playback();
         self.stats = Stats::default();
         Ok(())
     }
@@ -860,6 +891,7 @@ impl Engine {
         self.seen_generation = generation;
         let old = std::mem::replace(&mut self.settings, self.shared.settings());
         self.background = self.shared.background();
+        self.update_playback();
         let s = &self.settings;
         if s.mode != old.mode {
             log::info!("mode: {:?}", s.mode);
@@ -878,6 +910,13 @@ impl Engine {
             && Some(choice) != loading
         {
             self.start_loading(choice);
+        }
+    }
+
+    /// Animated backgrounds only play while they are shown.
+    fn update_playback(&self) {
+        if let Some(bg) = &self.background {
+            bg.set_playing(self.settings.mode == Mode::Image);
         }
     }
 
@@ -1085,7 +1124,7 @@ mod tests {
     fn render_still_image() -> Result<()> {
         let src = std::env::var("VCAM_TEST_IMAGE").expect("set VCAM_TEST_IMAGE");
         let (w, h) = (1280u32, 720u32);
-        let frame = effects::fit_background(&image::open(&src)?, w, h);
+        let frame = background::fit(&image::open(&src)?.to_rgb8(), w, h);
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let model = std::env::var("VCAM_TEST_MODEL")
             .unwrap_or_else(|_| "models/mediapipe_selfie_segmentation_landscape.onnx".into());

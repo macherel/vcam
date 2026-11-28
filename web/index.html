@@ -220,9 +220,9 @@
       <div class="label">Background image</div>
       <label class="drop" id="drop" tabindex="0">
         <span class="placeholder" id="thumb-ph" aria-hidden="true">🖼</span>
-        <img id="thumb" alt="Current background image" hidden>
-        <span class="text">Choose or drop an image<small>JPEG, PNG or WebP · fills the frame</small></span>
-        <input type="file" id="file" accept="image/jpeg,image/png,image/webp" class="sr-only">
+        <img id="thumb" alt="Current background" hidden>
+        <span class="text"><span id="drop-title">Choose or drop a file</span><small id="drop-hint">Image, animated GIF or video · fills the frame</small></span>
+        <input type="file" id="file" accept="image/jpeg,image/png,image/webp,image/gif,video/*" class="sr-only">
       </label>
       <button type="button" class="link-btn" id="remove-bg" hidden>Remove image</button>
     </div>
@@ -354,6 +354,17 @@ function render() {
   $("model-state").textContent = status && status.loading_model ? `loading ${label(status.loading_model)}…` : "";
   $("smoothing-field").hidden = config.model !== "mediapipe";
 
+  if (!uploading) {
+    const kind = config.background_kind;
+    $("drop-title").textContent = kind ? "Replace the background" : "Choose or drop a file";
+    $("drop-hint").textContent = ({
+      image: "Current: still image",
+      animation: "Current: animation (plays in a loop)",
+      video: "Current: video (plays in a loop)",
+    })[kind] || (status && status.video_backgrounds === false
+      ? "Image or animated GIF · fills the frame (videos need ffmpeg)"
+      : "Image, animated GIF or video · fills the frame");
+  }
   $("thumb").hidden = !config.has_background_image;
   $("thumb-ph").hidden = config.has_background_image;
   $("remove-bg").hidden = !config.has_background_image;
@@ -439,19 +450,35 @@ function slider(id, key, parse) {
 slider("blur", "blur_radius", (v) => parseInt(v, 10));
 slider("smoothing", "smoothing", (v) => parseFloat(v));
 
+let uploading = false;
 async function upload(file) {
-  if (!file) return;
-  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
-    toast("Please choose a JPEG, PNG or WebP image");
+  if (!file || uploading) return;
+  const isImage = /^image\/(jpeg|png|webp|gif)$/.test(file.type);
+  const isVideo = file.type.startsWith("video/") || /\.(mp4|m4v|webm|mov|mkv|avi)$/i.test(file.name);
+  if (!isImage && !isVideo) {
+    toast("Please choose an image (JPEG, PNG, WebP, GIF) or a video");
     return;
   }
+  if (isVideo && status && !status.video_backgrounds) {
+    toast("Video backgrounds need ffmpeg, which is not installed on this computer");
+    return;
+  }
+  if (file.size > 300 * 1024 * 1024) {
+    toast("That file is larger than 300 MB");
+    return;
+  }
+  uploading = true;
+  $("drop-title").textContent = isVideo ? "Uploading and checking the video…" : "Uploading…";
   try {
-    config = await api("PUT", "/background", file, { "content-type": file.type });
+    config = await api("PUT", "/background", file, { "content-type": file.type || "application/octet-stream" });
     bgVersion++;
     render();
     await patch({ mode: "image" });
   } catch (e) {
     toast(e.message);
+  } finally {
+    uploading = false;
+    render();
   }
 }
 $("file").addEventListener("change", (e) => { upload(e.target.files[0]); e.target.value = ""; });

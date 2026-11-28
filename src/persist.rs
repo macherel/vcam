@@ -5,7 +5,8 @@
 //!
 //! Layout of the config directory (default `$XDG_CONFIG_HOME/vcam`, i.e. `~/.config/vcam`):
 //! - `settings.json`: mode, blur strength, smoothing, model, camera and output devices;
-//! - `background`: the original uploaded image file (re-fitted to the output size at startup).
+//! - `background`: the original uploaded image, animation or video file (re-fitted to the output
+//!   size at startup).
 //!
 //! Files are written atomically (temp file + rename) and readable by the user only, since the
 //! background may be a personal photo.
@@ -137,9 +138,37 @@ impl Store {
         self.write_atomic(SETTINGS_FILE, &json)
     }
 
-    /// The saved background image file, if any.
+    /// The saved background file, if any.
+    #[cfg(test)]
     pub fn load_background(&self) -> Option<Vec<u8>> {
         fs::read(self.dir.join(BACKGROUND_FILE)).ok()
+    }
+
+    /// Where the saved background file lives (it may not exist).
+    pub fn background_path(&self) -> PathBuf {
+        self.dir.join(BACKGROUND_FILE)
+    }
+
+    /// A private file in the config directory to receive an upload before it is validated.
+    pub fn upload_path(&self) -> Result<PathBuf> {
+        self.create_dir()?;
+        Ok(self.dir.join(".background.upload"))
+    }
+
+    /// Moves a validated upload into place as the saved background; returns its new path.
+    pub fn install_background(&self, upload: &Path) -> Result<PathBuf> {
+        let target = self.background_path();
+        fs::rename(upload, &target)
+            .with_context(|| format!("moving the background to {}", target.display()))?;
+        Ok(target)
+    }
+
+    fn create_dir(&self) -> Result<()> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.dir)
+            .with_context(|| format!("creating {}", self.dir.display()))
     }
 
     /// Saves (or with `None`, removes) the background image file.
@@ -156,11 +185,7 @@ impl Store {
     }
 
     fn write_atomic(&self, name: &str, bytes: &[u8]) -> Result<()> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.dir)
-            .with_context(|| format!("creating {}", self.dir.display()))?;
+        self.create_dir()?;
         let target = self.dir.join(name);
         let tmp = self.dir.join(format!(".{name}.tmp"));
         let write = |path: &Path| -> std::io::Result<()> {

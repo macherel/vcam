@@ -15,6 +15,7 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::background::{Background, BackgroundKind};
 use crate::capture::InputFormat;
 use crate::persist::Store;
 
@@ -139,8 +140,10 @@ pub struct Settings {
     pub smoothing: f32,
     /// Active segmentation model, `null` when segmentation is unavailable.
     pub model: Option<ModelChoice>,
-    /// Whether a background image is set (required for `mode: image`).
+    /// Whether a background is set (required for `mode: image`).
     pub has_background_image: bool,
+    /// What kind of background is set, `null` if none.
+    pub background_kind: Option<BackgroundKind>,
     pub camera: CameraSettings,
     pub output: OutputSettings,
 }
@@ -272,16 +275,6 @@ pub struct Preview {
     pub yuyv: Vec<u8>,
 }
 
-/// A background image, already fitted to the output size.
-pub struct BackgroundImage {
-    /// RGB24 at output resolution.
-    pub rgb: Vec<u8>,
-    /// Small JPEG for previews in the UI.
-    pub thumbnail_jpeg: Vec<u8>,
-    /// The original file, to re-fit the image when the output size changes.
-    pub original: Arc<Vec<u8>>,
-}
-
 /// Read-only information about the running instance.
 #[derive(Clone, Debug, Default, Serialize, ToSchema)]
 pub struct Status {
@@ -306,6 +299,8 @@ pub struct Status {
     pub last_error: Option<String>,
     /// Where changes are saved, `null` when saving is disabled (`--no-save`).
     pub settings_file: Option<String>,
+    /// Whether video backgrounds can be used (they need ffmpeg).
+    pub video_backgrounds: bool,
 }
 
 /// The camera actually in use (the camera may not support the exact requested size).
@@ -352,7 +347,7 @@ pub struct Shared {
     settings: Mutex<Settings>,
     /// Incremented on every settings/background change.
     generation: AtomicU64,
-    background: Mutex<Option<Arc<BackgroundImage>>>,
+    background: Mutex<Option<Arc<Background>>>,
     status: Mutex<Status>,
     /// Latest output frame, only kept up to date while previews are requested.
     preview: Mutex<Option<Arc<Preview>>>,
@@ -365,7 +360,7 @@ pub struct Shared {
 impl Shared {
     pub fn new(
         settings: Settings,
-        background: Option<BackgroundImage>,
+        background: Option<Background>,
         mut status: Status,
         store: Option<Store>,
     ) -> (Arc<Self>, crossbeam_channel::Receiver<DeviceRequest>) {
@@ -415,7 +410,7 @@ impl Shared {
 
     /// Called by the video loop after an output size change: new frame size and background
     /// re-fitted to it (not saved: the original file is unchanged).
-    pub fn set_frame_size(&self, w: u32, h: u32, background: Option<BackgroundImage>) {
+    pub fn set_frame_size(&self, w: u32, h: u32, background: Option<Background>) {
         *self.frame_size.lock().unwrap() = (w, h);
         *self.background.lock().unwrap() = background.map(Arc::new);
         *self.preview.lock().unwrap() = None;
@@ -459,25 +454,30 @@ impl Shared {
         self.settings.lock().unwrap().model = model;
     }
 
-    pub fn background(&self) -> Option<Arc<BackgroundImage>> {
+    pub fn background(&self) -> Option<Arc<Background>> {
         self.background.lock().unwrap().clone()
     }
 
-    /// Sets or removes the background image. `original` is the uploaded file, which is what gets
-    /// saved (so it can be re-fitted if the output size changes). Blocking: does file I/O.
-    pub fn set_background(&self, image: Option<(BackgroundImage, &[u8])>) -> Settings {
+    pub fn store(&self) -> Option<&Store> {
+        self.store.as_ref()
+    }
+
+    /// Sets or removes the background. `save` is the uploaded file to save for the next start
+    /// (`None` when it is already in place, e.g. a video moved into the config directory).
+    /// Removing the background removes the saved file. Blocking: does file I/O.
+    pub fn set_background(&self, bg: Option<Background>, save: Option<&[u8]>) -> Settings {
         let mut s = self.settings.lock().unwrap();
-        let (image, original) = match image {
-            Some((img, orig)) => (Some(img), Some(orig)),
-            None => (None, None),
-        };
-        s.has_background_image = image.is_some();
-        if image.is_none() && s.mode == Mode::Image {
+        s.has_background_image = bg.is_some();
+        s.background_kind = bg.as_ref().map(|b| b.kind);
+        if bg.is_none() && s.mode == Mode::Image {
             s.mode = Mode::Blur; // nothing left to show
         }
-        *self.background.lock().unwrap() = image.map(Arc::new);
+        let removed = bg.is_none();
+        *self.background.lock().unwrap() = bg.map(Arc::new);
         self.generation.fetch_add(1, Ordering::AcqRel);
-        self.persist("the background image", |st| st.save_background(original));
+        if removed || save.is_some() {
+            self.persist("the background", |st| st.save_background(save));
+        }
         self.persist("settings", |st| st.save_settings(&s));
         s.clone()
     }
@@ -531,6 +531,7 @@ pub(crate) mod tests {
             smoothing: 0.5,
             model: Some(ModelChoice::Rvm),
             has_background_image: false,
+            background_kind: None,
             camera: CameraSettings {
                 device: "/dev/null".into(),
                 format: InputFormat::Auto,
@@ -706,7 +707,7 @@ pub(crate) mod tests {
             None,
         );
         let g = shared.generation();
-        let s = shared.set_background(None);
+        let s = shared.set_background(None, None);
         assert_eq!((s.mode, s.has_background_image), (Mode::Blur, false));
         assert!(shared.generation() > g);
     }

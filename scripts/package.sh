@@ -96,6 +96,8 @@ Requirements
 
      ./vcam                                      # blurred background
      ./vcam --mode image --image ~/photo.jpg     # replace the background with a picture
+     ./vcam --mode image --image ~/clip.mp4      # ...or an animated GIF / a looping video
+                                                 # (videos need ffmpeg: sudo apt install ffmpeg)
      ./vcam --help                               # all options
 
    Then pick "VCam" as the camera in Zoom, Teams, Meet, etc. Stop vcam with Ctrl+C.
