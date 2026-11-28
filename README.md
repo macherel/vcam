@@ -14,25 +14,68 @@ Written in Rust, CPU only. Two segmentation models are supported:
 \* i7-1260P, 1280×720. Either way the output keeps up with the camera (~28–30 fps). Compositing
 takes about 8 ms per frame on the main thread, in parallel with segmentation.
 
-## Setup
+## Install
 
-1. **Rust** (if missing): `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
+vcam installs per user, in your home folder; only the virtual camera module needs sudo. It
+needs an x86-64 CPU with AVX2 (from about 2015 on) and glibc 2.35 or newer (Ubuntu 22.04 or
+newer).
 
-2. **v4l2loopback**, the kernel module that provides the virtual camera device:
+1. **The virtual camera** (once per machine). This loads the module now and at every boot:
 
    ```bash
    sudo apt install v4l2loopback-utils v4l-utils
    sudo modprobe v4l2loopback devices=1 video_nr=10 card_label="VCam" exclusive_caps=1
-   ```
-
-   `exclusive_caps=1` is required: Chrome and other WebRTC apps ignore the device without it.
-   To load it automatically at boot:
-
-   ```bash
    echo v4l2loopback | sudo tee /etc/modules-load.d/v4l2loopback.conf
    echo 'options v4l2loopback devices=1 video_nr=10 card_label="VCam" exclusive_caps=1' \
      | sudo tee /etc/modprobe.d/v4l2loopback.conf
    ```
+
+   Optional: `sudo apt install ffmpeg` for video backgrounds.
+
+2. **vcam itself**, from a release archive (`vcam-<version>-linux-x86_64.tar.gz`; see
+   [Sharing with colleagues](#sharing-with-colleagues) to build one):
+
+   ```bash
+   tar -xzf vcam-0.1.0-linux-x86_64.tar.gz
+   cd vcam-0.1.0-linux-x86_64
+   ./install.sh --service
+   ```
+
+   This copies the folder to `~/.local/opt/vcam-<version>` and links it as `~/.local/bin/vcam`.
+   `--service` also starts vcam now and at every login, as a systemd user service
+   ([packaging/vcam.service](packaging/vcam.service)), which restarts it if it fails (for example
+   when v4l2loopback isn't loaded yet at login). Leave it out
+   to start `vcam` yourself. Leaving it running is cheap: vcam only uses the camera while an app
+   watches the virtual camera.
+
+3. **Use it**: pick **VCam** as the camera in your video app, and open
+   **http://127.0.0.1:8137/** to change the background, the maneki-neko, the camera and so on.
+
+**Managing the service**
+
+```bash
+systemctl --user status vcam          # is it running?
+journalctl --user -u vcam -f          # live log
+systemctl --user restart vcam
+systemctl --user disable --now vcam   # stop it and don't start at login
+```
+
+**Upgrading**: unpack the new release and run its `./install.sh`. It moves the `vcam` link to the
+new version and restarts the service. Old versions stay in `~/.local/opt` until you delete them.
+
+**Uninstalling**: `./install.sh --uninstall` from any release folder removes vcam, its link and
+its service. Your settings stay in `~/.config/vcam`; delete that folder too to start fresh.
+
+**Working on vcam while the service runs**: stop the service first (`systemctl --user stop vcam`).
+Otherwise two vcams fight over the camera and the virtual camera.
+
+## Building from source
+
+1. **Rust** (if missing): `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
+
+2. **v4l2loopback**, the kernel module that provides the virtual camera: see [Install](#install),
+   step 1. `exclusive_caps=1` is required, because Chrome and other WebRTC apps ignore the device
+   without it.
 
 3. **ONNX Runtime**, the neural-net inference engine. It is loaded at runtime from `lib/`:
 
@@ -48,7 +91,9 @@ takes about 8 ms per frame on the main thread, in parallel with segmentation.
 
    RVM is GPL-3.0 licensed, so it is downloaded into `models/` but not committed.
 
-5. **Build**: `cargo build --release`
+5. **Build**: `cargo build --release`, then run `./target/release/vcam` (see [Usage](#usage)), or
+   build a release archive with `./scripts/package.sh` and install it as described in
+   [Install](#install).
 
 ## Usage
 
@@ -247,25 +292,13 @@ address.
 ./scripts/package.sh --without-rvm   # smaller, MediaPipe only
 ```
 
-The archive is self-contained: unpack it anywhere and run `./vcam`. It still needs v4l2loopback,
-and its `README.txt` explains the setup. To install it for the current user, no sudo needed:
+The archive is self-contained: unpack it anywhere and run `./vcam`, or install it with
+`./install.sh` (see [Install](#install)). It still needs v4l2loopback, and its `README.txt`
+explains the setup. vcam finds `models/` and `lib/` next to the executable (or under
+`$VCAM_DATA_DIR`, or `<prefix>/share/vcam` when installed in `<prefix>/bin`).
 
-```bash
-./install.sh             # → ~/.local/opt/vcam-<version>, linked as ~/.local/bin/vcam
-./install.sh --service   # …and start vcam at login (systemd user service)
-./install.sh --uninstall # remove it (settings in ~/.config/vcam are kept)
-```
-
-Running the `install.sh` of a newer release upgrades: the link moves to the new version and a
-running service restarts. The service ([packaging/vcam.service](packaging/vcam.service)) runs
-`~/.local/bin/vcam`, restarts vcam if it fails (for example when v4l2loopback isn't loaded yet at
-login), and stops it cleanly. Use `journalctl --user -u vcam -f` for its log. Since vcam only
-uses the camera while an app watches the virtual camera, leaving it running costs almost
-nothing. vcam finds `models/` and `lib/` next to the executable
-(or under `$VCAM_DATA_DIR`, or `<prefix>/share/vcam` when installed in `<prefix>/bin`).
-
-The release binary is built for x86-64-v3 (AVX2, CPUs from about 2015 on) rather than this
-machine's exact CPU. It needs glibc ≥ 2.35 (Ubuntu 22.04 or newer) and contains no local paths.
+The binary is built for x86-64-v3 (AVX2) rather than this machine's exact CPU, so that it runs
+on other machines, and contains no local paths.
 
 Because vcam is GPL-3.0, sharing a binary means passing on the license and the source code. The
 archive already includes `LICENSE`, `THIRD_PARTY_NOTICES.txt` (generated by
