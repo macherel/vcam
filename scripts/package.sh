@@ -102,6 +102,7 @@ Requirements
 
    While vcam runs, open http://127.0.0.1:8137/ in a browser to change the background, blur
    strength and model live, with a preview. API documentation: http://127.0.0.1:8137/docs
+   Changes are saved in ~/.config/vcam and restored the next time vcam starts.
    If your camera is not /dev/video0, pass --input /dev/videoN
    (list cameras with: v4l2-ctl --list-devices).
 

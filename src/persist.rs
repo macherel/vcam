@@ -1,0 +1,245 @@
+// Copyright (C) 2026 Bruno Macherel
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Saves runtime settings (and the background image) so they survive restarts.
+//!
+//! Layout of the config directory (default `$XDG_CONFIG_HOME/vcam`, i.e. `~/.config/vcam`):
+//! - `settings.json`: mode, blur strength, smoothing, model;
+//! - `background`: the original uploaded image file (re-fitted to the output size at startup).
+//!
+//! Files are written atomically (temp file + rename) and readable by the user only, since the
+//! background may be a personal photo.
+
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::control::{BLUR_RADIUS_RANGE, Mode, ModelChoice, SMOOTHING_MAX, Settings};
+
+const SETTINGS_FILE: &str = "settings.json";
+const BACKGROUND_FILE: &str = "background";
+
+/// What is stored in `settings.json`. Every field is optional so that older/partial files load.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Saved {
+    pub mode: Option<Mode>,
+    pub blur_radius: Option<u32>,
+    pub smoothing: Option<f32>,
+    pub model: Option<ModelChoice>,
+}
+
+impl Saved {
+    /// Drops out-of-range values (e.g. from a hand-edited file).
+    fn sanitized(mut self) -> Self {
+        if self
+            .blur_radius
+            .is_some_and(|r| !BLUR_RADIUS_RANGE.contains(&r))
+        {
+            log::warn!(
+                "ignoring saved blur_radius {:?} (out of range)",
+                self.blur_radius
+            );
+            self.blur_radius = None;
+        }
+        if self
+            .smoothing
+            .is_some_and(|s| !(0.0..=SMOOTHING_MAX).contains(&s))
+        {
+            log::warn!(
+                "ignoring saved smoothing {:?} (out of range)",
+                self.smoothing
+            );
+            self.smoothing = None;
+        }
+        self
+    }
+}
+
+pub struct Store {
+    dir: PathBuf,
+}
+
+impl Store {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    /// `$XDG_CONFIG_HOME/vcam`, falling back to `~/.config/vcam`.
+    pub fn default_dir() -> Option<PathBuf> {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        Some(base.join("vcam"))
+    }
+
+    pub fn settings_path(&self) -> PathBuf {
+        self.dir.join(SETTINGS_FILE)
+    }
+
+    /// Loads the saved settings; a missing file means "nothing saved".
+    pub fn load(&self) -> Result<Saved> {
+        let path = self.settings_path();
+        match fs::read(&path) {
+            Ok(bytes) => {
+                let saved: Saved = serde_json::from_slice(&bytes)
+                    .with_context(|| format!("parsing {}", path.display()))?;
+                Ok(saved.sanitized())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Saved::default()),
+            Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+        }
+    }
+
+    pub fn save_settings(&self, s: &Settings) -> Result<()> {
+        let saved = Saved {
+            mode: Some(s.mode),
+            blur_radius: Some(s.blur_radius),
+            smoothing: Some(s.smoothing),
+            model: s.model,
+        };
+        let mut json = serde_json::to_vec_pretty(&saved)?;
+        json.push(b'\n');
+        self.write_atomic(SETTINGS_FILE, &json)
+    }
+
+    /// The saved background image file, if any.
+    pub fn load_background(&self) -> Option<Vec<u8>> {
+        fs::read(self.dir.join(BACKGROUND_FILE)).ok()
+    }
+
+    /// Saves (or with `None`, removes) the background image file.
+    pub fn save_background(&self, image: Option<&[u8]>) -> Result<()> {
+        match image {
+            Some(bytes) => self.write_atomic(BACKGROUND_FILE, bytes),
+            None => match fs::remove_file(self.dir.join(BACKGROUND_FILE)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    Err(e).context("removing the saved background image")
+                }
+                _ => Ok(()),
+            },
+        }
+    }
+
+    fn write_atomic(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.dir)
+            .with_context(|| format!("creating {}", self.dir.display()))?;
+        let target = self.dir.join(name);
+        let tmp = self.dir.join(format!(".{name}.tmp"));
+        let write = |path: &Path| -> std::io::Result<()> {
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(path)?;
+            f.write_all(bytes)?;
+            f.sync_all()
+        };
+        write(&tmp)
+            .and_then(|()| fs::rename(&tmp, &target))
+            .with_context(|| format!("writing {}", target.display()))
+    }
+}
+
+/// Test helper: a fresh, empty directory under the system temp dir, removed on drop.
+#[cfg(test)]
+pub(crate) mod testutil {
+    use std::fs;
+    use std::path::PathBuf;
+
+    pub struct TempDir(pub PathBuf);
+    impl TempDir {
+        pub fn new(tag: &str) -> Self {
+            let p = std::env::temp_dir().join(format!(
+                "vcam-test-{tag}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = fs::remove_dir_all(&p);
+            Self(p)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testutil::TempDir;
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn settings() -> Settings {
+        Settings {
+            mode: Mode::Image,
+            blur_radius: 12,
+            smoothing: 0.3,
+            model: Some(ModelChoice::Mediapipe),
+            has_background_image: true,
+        }
+    }
+
+    #[test]
+    fn round_trip_and_private_permissions() {
+        let dir = TempDir::new("roundtrip");
+        let store = Store::new(dir.0.join("vcam"));
+        assert_eq!(store.load().unwrap(), Saved::default()); // nothing saved yet
+
+        store.save_settings(&settings()).unwrap();
+        store.save_background(Some(b"image bytes")).unwrap();
+        let saved = store.load().unwrap();
+        assert_eq!(
+            saved,
+            Saved {
+                mode: Some(Mode::Image),
+                blur_radius: Some(12),
+                smoothing: Some(0.3),
+                model: Some(ModelChoice::Mediapipe),
+            }
+        );
+        assert_eq!(store.load_background().unwrap(), b"image bytes");
+        for f in [SETTINGS_FILE, BACKGROUND_FILE] {
+            let mode = fs::metadata(dir.0.join("vcam").join(f))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600, "{f}");
+        }
+        assert!(!dir.0.join("vcam/.settings.json.tmp").exists());
+
+        store.save_background(None).unwrap();
+        assert!(store.load_background().is_none());
+        store.save_background(None).unwrap(); // removing twice is fine
+    }
+
+    #[test]
+    fn bad_values_are_dropped_and_garbage_is_an_error() {
+        let dir = TempDir::new("bad");
+        let store = Store::new(dir.0.clone());
+        fs::create_dir_all(&dir.0).unwrap();
+        fs::write(
+            store.settings_path(),
+            r#"{"mode":"blur","blur_radius":999,"smoothing":0.2,"future_field":1}"#,
+        )
+        .unwrap();
+        let saved = store.load().unwrap();
+        assert_eq!(saved.mode, Some(Mode::Blur));
+        assert_eq!(saved.blur_radius, None);
+        assert_eq!(saved.smoothing, Some(0.2));
+
+        fs::write(store.settings_path(), "not json").unwrap();
+        assert!(store.load().is_err());
+    }
+}

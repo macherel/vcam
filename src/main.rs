@@ -7,6 +7,7 @@ mod capture;
 mod control;
 mod effects;
 mod output;
+mod persist;
 mod segment;
 
 use std::net::SocketAddr;
@@ -29,15 +30,17 @@ use effects::{Blur, MaskRefiner};
 #[derive(Parser, Debug)]
 #[command(version, about)]
 struct Args {
-    /// Background effect at startup (can be changed at runtime via the web UI / API).
+    /// Background effect at startup. Default: the saved setting, else blur.
     #[arg(short, long, value_enum, default_value_t = Mode::Blur)]
     mode: Mode,
 
     /// Background image for `--mode image` (jpg, png, webp). Scaled and cropped to fill the frame.
+    /// Default: the saved image, if any.
     #[arg(short, long)]
     image: Option<PathBuf>,
 
-    /// Blur strength, 1-30 (box radius, in quarter-resolution pixels).
+    /// Blur strength, 1-30 (box radius, in quarter-resolution pixels). Default: the saved setting,
+    /// else 6.
     #[arg(long, default_value_t = 6, value_parser = clap::value_parser!(u32).range(1..=30))]
     blur_radius: u32,
 
@@ -64,7 +67,8 @@ struct Args {
     fps: u32,
 
     /// Segmentation model (ONNX): Robust Video Matting or MediaPipe selfie segmentation (detected
-    /// automatically). Default: RVM if downloaded (scripts/fetch-rvm.sh), else MediaPipe.
+    /// automatically). Default: the saved choice, else RVM if downloaded (scripts/fetch-rvm.sh),
+    /// else MediaPipe.
     #[arg(long)]
     model: Option<PathBuf>,
 
@@ -83,7 +87,8 @@ struct Args {
     threads: usize,
 
     /// MediaPipe model only: temporal mask smoothing, 0 (off) .. 0.95. Higher = steadier edges,
-    /// more lag on movement. (RVM is temporally stable by itself.)
+    /// more lag on movement. (RVM is temporally stable by itself.) Default: the saved setting,
+    /// else 0.5.
     #[arg(long, default_value_t = 0.5)]
     smoothing: f32,
 
@@ -94,6 +99,15 @@ struct Args {
     /// Don't start the web UI / REST API.
     #[arg(long)]
     no_http: bool,
+
+    /// Where settings changed in the web UI / API are saved and restored from. Default:
+    /// $XDG_CONFIG_HOME/vcam (~/.config/vcam).
+    #[arg(long, value_name = "DIR")]
+    config_dir: Option<PathBuf>,
+
+    /// Neither restore saved settings nor save changes.
+    #[arg(long)]
+    no_save: bool,
 
     /// Debug: instead of feeding the virtual camera, process `--dump-frames` frames (default 180,
     /// ~6 s), write the last one as raw YUYV to this file and exit. View it with
@@ -126,6 +140,11 @@ fn default_model_size(cam_w: u32, cam_h: u32) -> (u32, u32) {
     let w = cam_w.min(640);
     let h = ((w as u64 * cam_h as u64 / cam_w as u64) as u32 + 1) & !1; // round to even
     (w, h)
+}
+
+/// The command-line value if it was typed, else the saved one, else the command-line default.
+fn prefer<T>(typed: bool, cli: T, saved: Option<T>) -> T {
+    if typed { cli } else { saved.unwrap_or(cli) }
 }
 
 fn parse_size(s: &str) -> Result<(u32, u32), String> {
@@ -215,14 +234,34 @@ impl Sink {
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    let args = Args::parse();
+    let matches = <Args as clap::CommandFactory>::command().get_matches();
+    let args = <Args as clap::FromArgMatches>::from_arg_matches(&matches)?;
+    // Options typed on the command line win over saved settings, which win over defaults.
+    let typed = |id: &str| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine);
 
     if args.width % 2 != 0 {
         bail!("width must be even for YUYV output");
     }
-    if args.mode == Mode::Image && args.image.is_none() {
-        bail!("--mode image needs --image <PATH> (or upload an image in the web UI)");
-    }
+
+    let store = if args.no_save {
+        None
+    } else {
+        args.config_dir
+            .clone()
+            .or_else(persist::Store::default_dir)
+            .map(persist::Store::new)
+    };
+    let saved = match store.as_ref().map(|s| s.load()).transpose() {
+        Ok(saved) => saved.unwrap_or_default(),
+        Err(e) => {
+            log::warn!("ignoring saved settings: {e:#}");
+            persist::Saved::default()
+        }
+    };
+    let mut mode = prefer(typed("mode"), args.mode, saved.mode);
+    let mode_was_saved = !typed("mode") && saved.mode.is_some();
+    let blur_radius = prefer(typed("blur_radius"), args.blur_radius, saved.blur_radius);
+    let smoothing = prefer(typed("smoothing"), args.smoothing, saved.smoothing);
 
     let (frames, pool, cam) = capture::spawn(capture::CaptureConfig {
         device: &args.input,
@@ -247,7 +286,14 @@ fn main() -> Result<()> {
         mediapipe: assets::find(MEDIAPIPE_MODEL),
     };
     let model_size = args.model_size.unwrap_or(default_model_size(w, h));
-    let initial_path = args.model.clone().or_else(|| {
+    let saved_model = saved.model.and_then(|c| files.path(c).cloned());
+    if let Some(choice) = saved.model
+        && saved_model.is_none()
+        && args.model.is_none()
+    {
+        log::warn!("saved model {choice:?} is not installed, using the default");
+    }
+    let initial_path = args.model.clone().or(saved_model).or_else(|| {
         if files.rvm.is_none() {
             log::info!(
                 "using the MediaPipe model; run scripts/fetch-rvm.sh for better edges (hair, \
@@ -281,8 +327,9 @@ fn main() -> Result<()> {
             }
             (Some(env), Some((seg, path)))
         }
-        Err(e) if args.mode == Mode::Passthrough => {
+        Err(e) if mode == Mode::Passthrough || mode_was_saved => {
             log::warn!("segmentation unavailable, only passthrough will work: {e:#}");
+            mode = Mode::Passthrough;
             files = ModelFiles {
                 rvm: None,
                 mediapipe: None,
@@ -292,23 +339,42 @@ fn main() -> Result<()> {
         Err(e) => return Err(e),
     };
 
-    let background = match &args.image {
+    let background: Option<BackgroundImage> = match &args.image {
         Some(path) => {
-            let img = image::open(path)
-                .map_err(|e| anyhow::anyhow!("loading background image {}: {e}", path.display()))?;
-            Some(BackgroundImage {
-                rgb: effects::fit_background(&img, w, h),
-                thumbnail_jpeg: api::encode_jpeg(&img.thumbnail(320, 320).to_rgb8())
-                    .map_err(anyhow::Error::msg)?,
-            })
+            let bytes = std::fs::read(path)
+                .map_err(|e| anyhow::anyhow!("reading background image {}: {e}", path.display()))?;
+            Some(
+                api::decode_background(&bytes, w, h).map_err(|e| {
+                    anyhow::anyhow!("loading background image {}: {e}", path.display())
+                })?,
+            )
         }
-        None => None,
+        None => store
+            .as_ref()
+            .and_then(|s| s.load_background())
+            .and_then(|bytes| {
+                api::decode_background(&bytes, w, h)
+                    .inspect_err(|e| log::warn!("ignoring the saved background image: {e}"))
+                    .ok()
+            }),
     };
+    if mode == Mode::Image && background.is_none() {
+        if typed("mode") {
+            bail!("--mode image needs --image <PATH> (or upload an image in the web UI)");
+        }
+        log::warn!("saved mode is image but there is no background image; using blur");
+        mode = Mode::Blur;
+    }
+    if let Some(s) = &store
+        && (saved != persist::Saved::default() || background.is_some())
+    {
+        log::info!("restored settings from {}", s.settings_path().display());
+    }
 
     let settings = Settings {
-        mode: args.mode,
-        blur_radius: args.blur_radius,
-        smoothing: args.smoothing.clamp(0.0, control::SMOOTHING_MAX),
+        mode,
+        blur_radius,
+        smoothing: smoothing.clamp(0.0, control::SMOOTHING_MAX),
         model: initial.as_ref().map(|(s, _)| choice_of(s.kind)),
         has_background_image: background.is_some(),
     };
@@ -333,7 +399,7 @@ fn main() -> Result<()> {
         available_models: files.available(),
         ..Default::default()
     };
-    let shared = Shared::new(settings, background, status, w, h);
+    let shared = Shared::new(settings, background, status, w, h, store);
     if !args.no_http {
         api::serve(args.http, shared.clone())?;
     }
@@ -349,7 +415,7 @@ fn main() -> Result<()> {
         active: None,
         loading: None,
         in_flight: false,
-        blur: Box::new(Blur::new(w, h, args.blur_radius as usize)),
+        blur: Box::new(Blur::new(w, h, blur_radius as usize)),
         settings: shared.settings(),
         background: shared.background(),
         seen_generation: shared.generation(),
@@ -360,7 +426,7 @@ fn main() -> Result<()> {
     }
 
     let mut stats = Stats::default();
-    log::info!("running ({:?}), press Ctrl+C to stop", args.mode);
+    log::info!("running ({mode:?}), press Ctrl+C to stop");
 
     for frame in frames.iter() {
         engine.sync_settings();

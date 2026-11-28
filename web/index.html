@@ -136,6 +136,7 @@
     max-width: min(560px, calc(100vw - 32px));
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .save-hint { border-top: 1px solid var(--border); padding-top: 12px; margin: 22px 0 0; overflow-wrap: anywhere; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>
 </head>
@@ -219,6 +220,8 @@
       <input type="range" id="smoothing" min="0" max="0.95" step="0.05">
       <p class="hint">Steadier edges vs. less lag when moving (MediaPipe only).</p>
     </div>
+
+    <p class="hint save-hint" id="save-hint"></p>
   </section>
 </main>
 
@@ -327,6 +330,9 @@ function renderStatus() {
   const u = status.uptime_seconds;
   $("s-uptime").textContent = `${Math.floor(u / 3600)}h ${String(Math.floor(u / 60) % 60).padStart(2, "0")}m`;
   $("s-version").textContent = status.version;
+  $("save-hint").textContent = status.settings_file
+    ? `Changes are saved to ${status.settings_file} and restored at the next start.`
+    : "Changes are not saved (vcam was started with --no-save).";
   $("error").hidden = !status.last_error;
   $("error").textContent = status.last_error || "";
 }

@@ -218,21 +218,27 @@ async fn put_background(State(shared): State<Arc<Shared>>, body: Bytes) -> Respo
             "empty body: send the image file as the request body",
         );
     }
-    let (w, h) = (shared.width, shared.height);
-    let decoded = tokio::task::spawn_blocking(move || -> Result<BackgroundImage, String> {
-        let img = image::load_from_memory(&body)
-            .map_err(|e| format!("not a decodable JPEG, PNG or WebP image: {e}"))?;
-        Ok(BackgroundImage {
-            rgb: crate::effects::fit_background(&img, w, h),
-            thumbnail_jpeg: encode_jpeg(&img.thumbnail(320, 320).to_rgb8())?,
-        })
+    // Decoding, resizing and saving the file are blocking work.
+    let result = tokio::task::spawn_blocking(move || -> Result<Settings, String> {
+        let bg = decode_background(&body, shared.width, shared.height)?;
+        Ok(shared.set_background(Some((bg, &body))))
     })
     .await;
-    match decoded {
-        Ok(Ok(bg)) => Json(shared.set_background(Some(bg))).into_response(),
+    match result {
+        Ok(Ok(settings)) => Json(settings).into_response(),
         Ok(Err(m)) => error(StatusCode::BAD_REQUEST, m),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+/// Decodes an image file into a background fitted to `w x h`, plus its UI thumbnail.
+pub(crate) fn decode_background(bytes: &[u8], w: u32, h: u32) -> Result<BackgroundImage, String> {
+    let img = image::load_from_memory(bytes)
+        .map_err(|e| format!("not a decodable JPEG, PNG or WebP image: {e}"))?;
+    Ok(BackgroundImage {
+        rgb: crate::effects::fit_background(&img, w, h),
+        thumbnail_jpeg: encode_jpeg(&img.thumbnail(320, 320).to_rgb8())?,
+    })
 }
 
 /// Thumbnail of the current background image.
@@ -260,8 +266,11 @@ async fn get_background(State(shared): State<Arc<Shared>>) -> Response {
     tag = "config",
     responses((status = 200, description = "The updated configuration", body = Settings))
 )]
-async fn delete_background(State(shared): State<Arc<Shared>>) -> Json<Settings> {
-    Json(shared.set_background(None))
+async fn delete_background(State(shared): State<Arc<Shared>>) -> Response {
+    match tokio::task::spawn_blocking(move || shared.set_background(None)).await {
+        Ok(settings) => Json(settings).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
 }
 
 /// Snapshot of the virtual camera's current output, for live previews (poll it). Frames are
@@ -332,6 +341,10 @@ mod tests {
     use tower::ServiceExt;
 
     fn shared() -> Arc<Shared> {
+        shared_with_store(None)
+    }
+
+    fn shared_with_store(store: Option<crate::persist::Store>) -> Arc<Shared> {
         Shared::new(
             Settings {
                 mode: Mode::Blur,
@@ -347,6 +360,7 @@ mod tests {
             },
             8,
             4,
+            store,
         )
     }
 
@@ -446,6 +460,59 @@ mod tests {
             String::from_utf8(body)
                 .unwrap()
                 .contains("\"mode\":\"blur\"")
+        );
+    }
+
+    #[tokio::test]
+    async fn changes_are_saved() {
+        let dir = crate::persist::testutil::TempDir::new("api");
+        let store = || crate::persist::Store::new(dir.0.clone());
+        let app = router(shared_with_store(Some(store())));
+        assert_eq!(
+            call(&app, patch(r#"{"blur_radius": 21}"#)).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(store().load().unwrap().blur_radius, Some(21));
+        // Rejected changes are not saved.
+        assert_eq!(
+            call(&app, patch(r#"{"blur_radius": 0}"#)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(store().load().unwrap().blur_radius, Some(21));
+
+        let mut png = Vec::new();
+        image::RgbImage::from_pixel(4, 4, image::Rgb([1, 2, 3]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let put = Request::put("/api/background")
+            .body(Body::from(png.clone()))
+            .unwrap();
+        assert_eq!(call(&app, put).await.0, StatusCode::OK);
+        assert_eq!(store().load_background().unwrap(), png); // the original file
+        assert_eq!(
+            call(&app, patch(r#"{"mode": "image"}"#)).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(store().load().unwrap().mode, Some(Mode::Image));
+
+        let del = Request::delete("/api/background")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&app, del).await.0, StatusCode::OK);
+        assert!(store().load_background().is_none());
+        assert_eq!(store().load().unwrap().mode, Some(Mode::Blur));
+
+        let (_, body) = call(
+            &app,
+            Request::get("/api/status").body(Body::empty()).unwrap(),
+        )
+        .await;
+        let st: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(
+            st["settings_file"]
+                .as_str()
+                .unwrap()
+                .ends_with("settings.json")
         );
     }
 

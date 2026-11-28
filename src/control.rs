@@ -15,6 +15,8 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::persist::Store;
+
 /// Background effect.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -157,8 +159,10 @@ pub struct Status {
     pub composite_ms: f32,
     /// Segmentation time per frame (runs in parallel with compositing), in ms.
     pub segmentation_ms: f32,
-    /// Last runtime error (e.g. a failed model switch), if any.
+    /// Last runtime error (e.g. a failed model switch or settings save), if any.
     pub last_error: Option<String>,
+    /// Where changes are saved, `null` when saving is disabled (`--no-save`).
+    pub settings_file: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, ToSchema)]
@@ -207,16 +211,22 @@ pub struct Shared {
     preview: Mutex<Option<Arc<Vec<u8>>>>,
     /// Previews are produced until this time (ms since `start`).
     preview_until_ms: AtomicU64,
+    /// Where settings are saved (None: not saved).
+    store: Option<Store>,
 }
 
 impl Shared {
     pub fn new(
         settings: Settings,
         background: Option<BackgroundImage>,
-        status: Status,
+        mut status: Status,
         width: u32,
         height: u32,
+        store: Option<Store>,
     ) -> Arc<Self> {
+        status.settings_file = store
+            .as_ref()
+            .map(|s| s.settings_path().display().to_string());
         Arc::new(Self {
             start: Instant::now(),
             width,
@@ -228,7 +238,19 @@ impl Shared {
             status: Mutex::new(status),
             preview: Mutex::new(None),
             preview_until_ms: AtomicU64::new(0),
+            store,
         })
+    }
+
+    /// Runs a save operation, reporting (not propagating) failures: a full disk shouldn't make
+    /// the setting change itself fail.
+    fn persist(&self, what: &str, f: impl FnOnce(&Store) -> anyhow::Result<()>) {
+        let Some(store) = &self.store else { return };
+        if let Err(e) = f(store) {
+            let msg = format!("could not save {what}: {e:#}");
+            log::warn!("{msg}");
+            self.update_status(|st| st.last_error = Some(msg));
+        }
     }
 
     pub fn settings(&self) -> Settings {
@@ -246,6 +268,8 @@ impl Shared {
         if new != *s {
             *s = new;
             self.generation.fetch_add(1, Ordering::AcqRel);
+            // Under the lock, so concurrent changes are saved in order.
+            self.persist("settings", |st| st.save_settings(&s));
         }
         Ok(s.clone())
     }
@@ -259,14 +283,22 @@ impl Shared {
         self.background.lock().unwrap().clone()
     }
 
-    pub fn set_background(&self, image: Option<BackgroundImage>) -> Settings {
+    /// Sets or removes the background image. `original` is the uploaded file, which is what gets
+    /// saved (so it can be re-fitted if the output size changes). Blocking: does file I/O.
+    pub fn set_background(&self, image: Option<(BackgroundImage, &[u8])>) -> Settings {
         let mut s = self.settings.lock().unwrap();
+        let (image, original) = match image {
+            Some((img, orig)) => (Some(img), Some(orig)),
+            None => (None, None),
+        };
         s.has_background_image = image.is_some();
         if image.is_none() && s.mode == Mode::Image {
             s.mode = Mode::Blur; // nothing left to show
         }
         *self.background.lock().unwrap() = image.map(Arc::new);
         self.generation.fetch_add(1, Ordering::AcqRel);
+        self.persist("the background image", |st| st.save_background(original));
+        self.persist("settings", |st| st.save_settings(&s));
         s.clone()
     }
 
@@ -416,6 +448,7 @@ mod tests {
             Status::default(),
             4,
             2,
+            None,
         );
         let g = shared.generation();
         let s = shared.set_background(None);

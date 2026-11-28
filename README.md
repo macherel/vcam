@@ -121,7 +121,18 @@ example, `image` mode without a background image, or a model that isn't installe
 `{"error": "..."}`.
 
 The camera, resolution, frame rate and output device are fixed at startup; `/api/status` reports
-them. Settings changed at runtime aren't saved: on restart, the command-line options apply again.
+them.
+
+**Saving:** every change made in the web UI or through the API is saved to `~/.config/vcam/`
+(`$XDG_CONFIG_HOME/vcam`) and restored at the next start:
+- `settings.json` holds the mode, blur strength, smoothing and model;
+- `background` holds the original uploaded image.
+
+Both files are readable only by you. At startup, an option typed on the command line wins over the
+saved value for that setting. If a saved choice can't be used (a model that isn't installed any
+more, or image mode with the image gone), vcam falls back with a warning instead of failing.
+`--config-dir DIR` saves somewhere else, and `--no-save` neither restores nor saves. To reset,
+delete the folder.
 
 `--http ADDR` changes the address (default `127.0.0.1:8137`) and `--no-http` disables the server.
 The API has no authentication, so keep it on `127.0.0.1`. vcam warns if it listens on another
