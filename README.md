@@ -248,7 +248,20 @@ address.
 ```
 
 The archive is self-contained: unpack it anywhere and run `./vcam`. It still needs v4l2loopback,
-and its `README.txt` explains the setup. vcam finds `models/` and `lib/` next to the executable
+and its `README.txt` explains the setup. To install it for the current user, no sudo needed:
+
+```bash
+./install.sh             # → ~/.local/opt/vcam-<version>, linked as ~/.local/bin/vcam
+./install.sh --service   # …and start vcam at login (systemd user service)
+./install.sh --uninstall # remove it (settings in ~/.config/vcam are kept)
+```
+
+Running the `install.sh` of a newer release upgrades: the link moves to the new version and a
+running service restarts. The service ([packaging/vcam.service](packaging/vcam.service)) runs
+`~/.local/bin/vcam`, restarts vcam if it fails (for example when v4l2loopback isn't loaded yet at
+login), and stops it cleanly. Use `journalctl --user -u vcam -f` for its log. Since vcam only
+uses the camera while an app watches the virtual camera, leaving it running costs almost
+nothing. vcam finds `models/` and `lib/` next to the executable
 (or under `$VCAM_DATA_DIR`, or `<prefix>/share/vcam` when installed in `<prefix>/bin`).
 
 The release binary is built for x86-64-v3 (AVX2, CPUs from about 2015 on) rather than this

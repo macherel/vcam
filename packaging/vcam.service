@@ -1,0 +1,30 @@
+# Copyright (C) 2026 Bruno Macherel
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# systemd user service for vcam (installed by install.sh --service).
+#
+#   systemctl --user status vcam      # is it running?
+#   journalctl --user -u vcam -f      # its log
+#   systemctl --user restart vcam     # e.g. after changing command-line options below
+#   systemctl --user disable --now vcam
+#
+# Settings changed in the web UI (http://127.0.0.1:8137/) are saved in ~/.config/vcam and
+# restored at each start, so options are rarely needed here.
+
+[Unit]
+Description=vcam virtual webcam (background blur and replacement)
+Documentation=http://127.0.0.1:8137/
+
+[Service]
+# The link made by install.sh: upgrades only move it, this file stays the same.
+ExecStart=%h/.local/bin/vcam
+# vcam stops cleanly on SIGTERM: the camera gets its original settings back.
+KillSignal=SIGTERM
+TimeoutStopSec=10
+# E.g. the v4l2loopback module not loaded yet at login, or the camera unplugged: try again.
+Restart=on-failure
+RestartSec=10
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=default.target

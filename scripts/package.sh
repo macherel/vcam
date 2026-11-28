@@ -56,6 +56,8 @@ if (( with_rvm )); then
     install -m 644 models/rvm_mobilenetv3_fp32.onnx "$stage/models/"
 fi
 install -m 644 LICENSE "$stage/LICENSE"
+install -m 755 packaging/install.sh "$stage/install.sh"
+install -m 644 packaging/vcam.service "$stage/vcam.service"
 ./scripts/third-party-notices.py "$stage/THIRD_PARTY_NOTICES.txt"
 
 # Complete corresponding source: every tracked or not-ignored file of the working tree, i.e.
@@ -92,9 +94,18 @@ Requirements
      echo 'options v4l2loopback devices=1 video_nr=10 card_label="VCam" exclusive_caps=1' \\
        | sudo tee /etc/modprobe.d/v4l2loopback.conf
 
-2. Run vcam from this folder (keep lib/ and models/ next to the binary)
+2. Install it for your user (no sudo needed)
 
-     ./vcam                                      # blurred background
+     ./install.sh             # copies this folder to ~/.local/opt/vcam-$version, command: vcam
+     ./install.sh --service   # ...and start vcam automatically at login (systemd user service)
+
+   To upgrade, run install.sh from the new version's folder. ./install.sh --uninstall removes
+   vcam (your settings stay in ~/.config/vcam). With the service:
+     systemctl --user status vcam     journalctl --user -u vcam -f
+
+   You can also run vcam straight from this folder (keep lib/ and models/ next to it):
+
+     vcam   (or ./vcam)                          # blurred background
      ./vcam --mode image --image ~/photo.jpg     # replace the background with a picture
      ./vcam --mode image --image ~/clip.mp4      # ...or an animated GIF / a looping video
                                                  # (videos need ffmpeg: sudo apt install ffmpeg)
