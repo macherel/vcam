@@ -32,8 +32,10 @@ use crate::capture::{
 };
 use crate::control::{
     CameraPatch, CameraSettings, CameraStatus, Mode, ModelChoice, ModelStatus, OutputPatch,
-    OutputSettings, OutputStatus, PatchError, Settings, SettingsPatch, Shared, Status,
+    OutputSettings, OutputStatus, OverlayPatch, PatchError, Settings, SettingsPatch, Shared,
+    Status,
 };
+use crate::overlay::{NekoStyle, OverlaySettings};
 
 /// Largest accepted background image upload.
 const MAX_UPLOAD: usize = 300 * 1024 * 1024;
@@ -73,6 +75,9 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         OutputSettings,
         CameraPatch,
         OutputPatch,
+        OverlaySettings,
+        OverlayPatch,
+        NekoStyle,
         InputFormat,
         DeviceList,
         CameraDevice,
@@ -102,6 +107,27 @@ fn error(status: StatusCode, msg: impl Into<String>) -> Response {
 
 /// Builds the router (separate from [`serve`] so tests can drive it directly).
 pub fn router(shared: Arc<Shared>) -> Router {
+    // Maneki-neko artwork, e.g. /nekos/kuro.svg.
+    let svg = |axum::extract::Path(file): axum::extract::Path<String>| async move {
+        let style = file.strip_suffix(".svg").and_then(NekoStyle::from_name);
+        match style {
+            Some(st) => (
+                [
+                    (
+                        header::CONTENT_TYPE,
+                        HeaderValue::from_static("image/svg+xml"),
+                    ),
+                    (
+                        header::CACHE_CONTROL,
+                        HeaderValue::from_static("max-age=86400"),
+                    ),
+                ],
+                st.svg(),
+            )
+                .into_response(),
+            None => error(StatusCode::NOT_FOUND, "no such maneki-neko style"),
+        }
+    };
     let api = Router::new()
         .route("/status", get(get_status))
         .route("/config", get(get_config).patch(patch_config))
@@ -116,6 +142,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/devices", get(get_devices));
     Router::new()
         .route("/", get(|| async { Html(INDEX_HTML) }))
+        .route("/nekos/{file}", get(svg))
         .nest("/api", api)
         .merge(SwaggerUi::new("/docs").url("/api/openapi.json", ApiDoc::openapi()))
         .with_state(shared)

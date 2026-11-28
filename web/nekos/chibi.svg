@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 250" width="230" height="250">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Chibi maneki-neko, original artwork for vcam. Raised paw: group id="paw", pivot (70, 168). -->
+  <defs>
+    <clipPath id="head-clip"><circle cx="130" cy="100" r="76"/></clipPath>
+  </defs>
+  <ellipse cx="130" cy="244" rx="70" ry="6" fill="#000" opacity=".18"/>
+  <g stroke="#4a3a33" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round">
+    <!-- ears -->
+    <path d="M70 62 Q60 6 112 30 Z" fill="#ffffff"/>
+    <path d="M190 62 Q200 6 148 30 Z" fill="#f7a14a"/>
+    <path d="M79 52 Q74 22 103 34 Z" fill="#ffb6c6" stroke="none"/>
+    <path d="M181 52 Q186 22 157 34 Z" fill="#ffb6c6" stroke="none"/>
+
+    <!-- raised paw -->
+    <g id="paw" transform="rotate(0 70 168)">
+      <path d="M70 188 C46 166 14 130 10 100 C6 72 44 60 52 86 C58 108 78 146 98 174 Z" fill="#ffffff"/>
+      <ellipse cx="29" cy="96" rx="10" ry="8" fill="#ffb6c6" stroke="none"/>
+      <circle cx="18" cy="81" r="3.5" fill="#ffb6c6" stroke="none"/>
+      <circle cx="29" cy="76" r="3.5" fill="#ffb6c6" stroke="none"/>
+      <circle cx="40" cy="80" r="3.5" fill="#ffb6c6" stroke="none"/>
+    </g>
+
+    <!-- body -->
+    <ellipse cx="130" cy="204" rx="60" ry="42" fill="#ffffff"/>
+    <!-- coin and the other paw -->
+    <circle cx="156" cy="210" r="19" fill="#ffd34d"/>
+    <path d="M149 210 H163 M156 203 V217" stroke-width="3" fill="none"/>
+    <ellipse cx="138" cy="226" rx="15" ry="11" fill="#ffffff"/>
+
+    <!-- head -->
+    <circle cx="130" cy="100" r="76" fill="#ffffff" stroke="none"/>
+    <g clip-path="url(#head-clip)" stroke="none">
+      <path d="M150 20 C190 26 214 60 210 98 C182 86 158 62 150 20 Z" fill="#f7a14a"/>
+    </g>
+    <circle cx="130" cy="100" r="76" fill="none"/>
+
+    <!-- face: big sparkly eyes -->
+    <ellipse cx="102" cy="104" rx="13" ry="16" fill="#2b211d" stroke="none"/>
+    <ellipse cx="158" cy="104" rx="13" ry="16" fill="#2b211d" stroke="none"/>
+    <circle cx="97" cy="97" r="5" fill="#fff" stroke="none"/>
+    <circle cx="106" cy="111" r="2.5" fill="#fff" stroke="none"/>
+    <circle cx="153" cy="97" r="5" fill="#fff" stroke="none"/>
+    <circle cx="162" cy="111" r="2.5" fill="#fff" stroke="none"/>
+    <ellipse cx="82" cy="130" rx="12" ry="7" fill="#ffb6c6" stroke="none" opacity=".9"/>
+    <ellipse cx="178" cy="130" rx="12" ry="7" fill="#ffb6c6" stroke="none" opacity=".9"/>
+    <path d="M126 119 h8 l-4 5 z" fill="#ff8fa8" stroke-width="2"/>
+    <path d="M118 128 q3 6 6 0 q3 6 6 0" fill="none" stroke-width="3" transform="translate(6 0)"/>
+
+    <!-- collar and bell -->
+    <path d="M84 168 Q130 186 176 168" fill="none" stroke="#e8423c" stroke-width="9"/>
+    <circle cx="130" cy="184" r="10" fill="#ffd34d" stroke-width="3.5"/>
+    <path d="M130 186 V192" stroke-width="3" fill="none"/>
+  </g>
+</svg>

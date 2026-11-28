@@ -17,6 +17,7 @@ use utoipa::ToSchema;
 
 use crate::background::{Background, BackgroundKind};
 use crate::capture::InputFormat;
+use crate::overlay::{NekoStyle, OverlaySettings, SIZE_RANGE};
 use crate::persist::Store;
 
 /// Background effect.
@@ -146,6 +147,8 @@ pub struct Settings {
     pub background_kind: Option<BackgroundKind>,
     pub camera: CameraSettings,
     pub output: OutputSettings,
+    /// The maneki-neko drawn over the output.
+    pub overlay: OverlaySettings,
 }
 
 /// Partial update of [`Settings`]: only the fields present are changed.
@@ -163,6 +166,23 @@ pub struct SettingsPatch {
     pub camera: Option<CameraPatch>,
     /// Switches/reconfigures the virtual camera output. Same rollback behaviour as `camera`.
     pub output: Option<OutputPatch>,
+    /// Moves, resizes, shows or hides the maneki-neko.
+    pub overlay: Option<OverlayPatch>,
+}
+
+/// Partial overlay change.
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OverlayPatch {
+    pub enabled: Option<bool>,
+    #[schema(minimum = 0.0, maximum = 1.0)]
+    pub x: Option<f32>,
+    #[schema(minimum = 0.0, maximum = 1.0)]
+    pub y: Option<f32>,
+    #[schema(minimum = 0.05, maximum = 1.0)]
+    pub size: Option<f32>,
+    pub wave: Option<bool>,
+    pub style: Option<NekoStyle>,
 }
 
 /// Why a settings change was rejected.
@@ -251,6 +271,29 @@ impl Settings {
             out.height = o.height.unwrap_or(out.height);
             check_size("output", out.width, out.height)?;
         }
+        if let Some(o) = &patch.overlay {
+            let ov = &mut s.overlay;
+            for (name, v) in [("x", o.x), ("y", o.y)] {
+                if v.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
+                    return Err(PatchError::Invalid(format!(
+                        "overlay.{name} must be between 0 and 1"
+                    )));
+                }
+            }
+            if o.size.is_some_and(|v| !SIZE_RANGE.contains(&v)) {
+                return Err(PatchError::Invalid(format!(
+                    "overlay.size must be between {} and {}",
+                    SIZE_RANGE.start(),
+                    SIZE_RANGE.end()
+                )));
+            }
+            ov.enabled = o.enabled.unwrap_or(ov.enabled);
+            ov.x = o.x.unwrap_or(ov.x);
+            ov.y = o.y.unwrap_or(ov.y);
+            ov.size = o.size.unwrap_or(ov.size);
+            ov.wave = o.wave.unwrap_or(ov.wave);
+            ov.style = o.style.unwrap_or(ov.style);
+        }
         Ok(s)
     }
 
@@ -301,6 +344,10 @@ pub struct Status {
     pub settings_file: Option<String>,
     /// Whether video backgrounds can be used (they need ffmpeg).
     pub video_backgrounds: bool,
+    /// Width / height of the maneki-neko artwork (to draw its outline in a UI).
+    pub overlay_aspect: f32,
+    /// Available maneki-neko styles (artwork at `/nekos/<style>.svg`).
+    pub overlay_styles: Vec<NekoStyle>,
 }
 
 /// The camera actually in use (the camera may not support the exact requested size).
@@ -544,6 +591,7 @@ pub(crate) mod tests {
                 width: 1280,
                 height: 720,
             },
+            overlay: OverlaySettings::default(),
         }
     }
     const ALL: &[ModelChoice] = &[ModelChoice::Rvm, ModelChoice::Mediapipe];
@@ -692,6 +740,47 @@ pub(crate) mod tests {
         let s = base().patched(&out, ALL).unwrap();
         assert!(base().devices_differ(&s));
         assert!(!base().devices_differ(&base()));
+    }
+
+    #[test]
+    fn overlay_patches() {
+        let p = |o: OverlayPatch| SettingsPatch {
+            overlay: Some(o),
+            ..Default::default()
+        };
+        let s = base()
+            .patched(
+                &p(OverlayPatch {
+                    enabled: Some(true),
+                    x: Some(0.1),
+                    size: Some(0.5),
+                    ..Default::default()
+                }),
+                ALL,
+            )
+            .unwrap();
+        assert!(s.overlay.enabled);
+        assert_eq!((s.overlay.x, s.overlay.size), (0.1, 0.5));
+        assert_eq!(s.overlay.y, OverlaySettings::default().y); // untouched
+        for bad in [
+            OverlayPatch {
+                x: Some(1.5),
+                ..Default::default()
+            },
+            OverlayPatch {
+                y: Some(-0.1),
+                ..Default::default()
+            },
+            OverlayPatch {
+                size: Some(0.0),
+                ..Default::default()
+            },
+        ] {
+            assert!(matches!(
+                base().patched(&p(bad), ALL),
+                Err(PatchError::Invalid(_))
+            ));
+        }
     }
 
     #[test]

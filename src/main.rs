@@ -8,6 +8,7 @@ mod capture;
 mod control;
 mod effects;
 mod output;
+mod overlay;
 mod persist;
 mod segment;
 
@@ -465,6 +466,7 @@ fn main() -> Result<()> {
         background_kind: background.as_ref().map(|b| b.kind),
         camera: camera_cfg.clone(),
         output: output_cfg.clone(),
+        overlay: saved.overlay.clone().unwrap_or_default(),
     };
     let status = Status {
         version: env!("CARGO_PKG_VERSION").into(),
@@ -473,6 +475,8 @@ fn main() -> Result<()> {
         model: initial.as_ref().map(|(s, p)| model_status(s, p)),
         available_models: files.available(),
         video_backgrounds: background::ffmpeg_available(),
+        overlay_aspect: overlay::ASPECT,
+        overlay_styles: overlay::NekoStyle::ALL.to_vec(),
         ..Default::default()
     };
     let (shared, device_rx) = Shared::new(settings, background, status, store);
@@ -504,6 +508,8 @@ fn main() -> Result<()> {
         background: shared.background(),
         seen_generation: shared.generation(),
         stats: Stats::default(),
+        overlay: overlay::Overlay::new(),
+        bg_scratch: Vec::new(),
     };
     if let Some((seg, path)) = initial {
         engine.activate(seg, path)?;
@@ -665,6 +671,10 @@ struct Engine {
     background: Option<Arc<Background>>,
     seen_generation: u64,
     stats: Stats,
+    /// The maneki-neko, drawn into the background (or on top in passthrough).
+    overlay: overlay::Overlay,
+    /// Reused buffer: the new background with the maneki-neko drawn in.
+    bg_scratch: Vec<u8>,
 }
 
 impl Engine {
@@ -687,7 +697,11 @@ impl Engine {
                 self.recycle(frame);
                 return Ok(true);
             };
-            effects::composite_to_yuyv(&frame.rgb, None, sink.next_frame()?);
+            let out = sink.next_frame()?;
+            effects::composite_to_yuyv(&frame.rgb, None, out);
+            // No segmentation, so nothing to hide behind: the cat goes on top.
+            let (w, h, ov) = (self.width, self.height, &self.settings.overlay);
+            self.overlay.draw(out, w, h, ov);
             frame
         } else {
             let a = self.active.as_mut().unwrap();
@@ -715,7 +729,18 @@ impl Engine {
                 (Mode::Image, Some(b)) => b.frame().filter(|f| f.len() == real_bg.len()),
                 _ => None,
             };
-            let bg = bg_frame.as_deref().map_or(real_bg, |f| &f[..]);
+            let mut bg = bg_frame.as_deref().map_or(real_bg, |f| &f[..]);
+            // The maneki-neko lives in the scene: draw it into (a copy of) the new background, so
+            // the person is composited in front of it. `real_bg` stays cat-free: it's the estimate
+            // of what is really behind the person, used for the soft edges.
+            let ov = &self.settings.overlay;
+            if ov.enabled {
+                self.bg_scratch.clear();
+                self.bg_scratch.extend_from_slice(bg);
+                self.overlay
+                    .draw_rgb(&mut self.bg_scratch, prev.width, prev.height, ov);
+                bg = &self.bg_scratch;
+            }
             let layers = effects::Layers {
                 bg,
                 mask,

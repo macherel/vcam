@@ -110,6 +110,32 @@ an unused video costs nothing; a 960×540 video uses about 13% of one CPU core w
 Uploads are limited to 300 MB, and very long animations are refused in favour of a video file
 (their frames are kept in memory).
 
+## Maneki-neko
+
+A beckoning lucky cat (maneki-neko) can sit in a corner of the picture. Turn it on in the web UI,
+then drag it in the preview to move it, or drag its corner handle to resize it; arrow keys
+(Shift+arrows to resize) also work. Its paw waves unless you untick "Beckoning paw". It's part of
+the background: you're composited in front of it, so it disappears behind you when you lean over
+it. In passthrough mode there's no segmentation, so it's drawn on top. Its position and size are
+relative to the frame, so they stay right when the resolution changes.
+
+There are six styles, all original vector art in [web/nekos/](web/nekos/), rendered with resvg
+at the current size:
+
+| Style | Look |
+|---|---|
+| `classic` | White calico, red collar, gold koban coin |
+| `kuro` | Black cat with gold linework (wards off bad luck) |
+| `kin` | All gold (wealth) |
+| `sakura` | Pastel pink with a cherry blossom |
+| `chibi` | Round kawaii cat with big sparkly eyes |
+| `neon` | Glowing neon outlines |
+
+Pick one from the drop-down menu in the web UI; that also turns the cat on. The API equivalent is `PATCH /api/config`
+with `{"overlay": {"enabled": true, "style": "kuro", "x": 0.76, "y": 0.62, "size": 0.34, "wave":
+true}}`, where x and y are the top-left corner and size is the height, all as fractions of the
+frame. Each style's artwork is also served at `/nekos/<style>.svg`.
+
 ## Web UI and REST API
 
 While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
@@ -119,7 +145,9 @@ While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
 - the model (RVM or MediaPipe);
 - MediaPipe smoothing;
 - the devices: camera, its format, resolution and frame rate, the virtual camera, and the output
-  resolution.
+  resolution;
+- the maneki-neko: on/off, one of six styles, waving, and its position and size, which you set by
+  dragging it in the preview.
 
 The page also shows a live preview of what video apps receive, the camera details, fps and
 timings. Changes apply to the next frame. A model switch loads the new model in the background
@@ -167,7 +195,7 @@ and retries every 2 seconds.
 
 **Saving:** every change made in the web UI or through the API is saved to `~/.config/vcam/`
 (`$XDG_CONFIG_HOME/vcam`) and restored at the next start:
-- `settings.json` holds the mode, blur strength, smoothing, model, camera and output;
+- `settings.json` holds the mode, blur strength, smoothing, model, camera, output and maneki-neko;
 - `background` holds the original uploaded image, animation or video.
 
 Both files are readable only by you. At startup, an option typed on the command line wins over the
@@ -256,6 +284,12 @@ it never lags behind the image. The cost is about one frame of extra latency.
   still image, prints segmentation and blur timings, and writes `target/test-{mask,bg,blur,image}.png`.
   Optional variables: `VCAM_TEST_MODEL` (defaults to MediaPipe), `VCAM_TEST_SIZE`,
   `VCAM_TEST_THREADS`, `VCAM_TEST_RATIO`.
+
+- `node scripts/ui-test.mjs http://127.0.0.1:8137 /tmp/shots` drives the web UI in headless Chrome
+  with real mouse and keyboard input: the style picker, dragging and resizing the cat, and checks
+  the results through the API. It needs Node.js 22+ and Chrome, and it changes settings, so run it
+  against a vcam started with `--dump` and `--config-dir` pointing at a temporary folder. It saves
+  screenshots to the given folder.
 
 ## Troubleshooting
 

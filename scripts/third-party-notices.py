@@ -43,6 +43,9 @@ MediaPipe Selfie Segmentation, landscape (models/mediapipe_selfie_segmentation_l
   https://huggingface.co/onnx-community/mediapipe_selfie_segmentation_landscape
   License: Apache-2.0 (text below, with the Rust crates)
 
+Maneki-neko artwork (web/nekos/*.svg, embedded in the binary)
+  Original artwork made for vcam; same license as vcam (GPL-3.0-or-later).
+
 {RULE}
 ONNX Runtime (lib/libonnxruntime.so.*)
 {RULE}

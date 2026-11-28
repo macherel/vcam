@@ -1,0 +1,178 @@
+// Copyright (C) 2026 Bruno Macherel
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Drives the vcam web UI in headless Chrome through the DevTools protocol (real mouse/keyboard
+// input) and checks the results through the REST API.
+// Needs Node.js 22+ (built-in WebSocket) and google-chrome. Start vcam first (e.g. with --dump and
+// --config-dir in a temporary folder, so your saved settings are not changed), then:
+//   node scripts/ui-test.mjs http://127.0.0.1:8137 /tmp/vcam-ui-shots
+import { spawn } from "node:child_process";
+import { writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const [base, outDir] = process.argv.slice(2);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const api = async (path, init) => (await fetch(base + path, init)).json();
+let failures = 0;
+const check = (ok, what) => { console.log(`${ok ? "PASS" : "FAIL"} ${what}`); if (!ok) failures++; };
+
+const profile = mkdtempSync(join(tmpdir(), "vcam-ui-"));
+const chrome = spawn("google-chrome", [
+  "--headless=new", "--disable-gpu", "--no-first-run", `--user-data-dir=${profile}`,
+  "--remote-debugging-port=9333", "--window-size=1400,1100", "about:blank",
+], { stdio: "ignore" });
+
+let ws, nextId = 1;
+const pending = new Map();
+const consoleErrors = [];
+function send(method, params = {}) {
+  const id = nextId++;
+  ws.send(JSON.stringify({ id, method, params }));
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
+async function evaluate(expr) {
+  const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.text + " " + JSON.stringify(r.exceptionDetails.exception?.description));
+  return r.result.value;
+}
+const rect = (sel) => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
+  return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
+async function mouse(type, x, y) {
+  await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, pointerType: "mouse" });
+}
+async function click(sel) {
+  const r = await rect(sel);
+  await mouse("mousePressed", r.x + r.w / 2, r.y + r.h / 2);
+  await mouse("mouseReleased", r.x + r.w / 2, r.y + r.h / 2);
+}
+async function drag(from, to, steps = 8) {
+  await mouse("mousePressed", from.x, from.y);
+  for (let i = 1; i <= steps; i++) {
+    await mouse("mouseMoved", from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps);
+    await sleep(30);
+  }
+  await mouse("mouseReleased", to.x, to.y);
+}
+async function key(k, code = k) {
+  const keyCode = { ArrowRight: 39, ArrowLeft: 37, ArrowDown: 40, ArrowUp: 38, Enter: 13, Escape: 27, " ": 32 }[k] || 0;
+  for (const type of ["rawKeyDown", "keyUp"]) {
+    await send("Input.dispatchKeyEvent", { type, key: k, code, windowsVirtualKeyCode: keyCode });
+  }
+}
+async function shot(name, sel, pad = 12) {
+  const r = await rect(sel);
+  const clip = { x: Math.max(0, r.x - pad), y: Math.max(0, r.y - pad), width: r.w + 2 * pad, height: r.h + 2 * pad, scale: 1 };
+  const { data } = await send("Page.captureScreenshot", { format: "png", clip });
+  writeFileSync(join(outDir, `${name}.png`), Buffer.from(data, "base64"));
+}
+
+try {
+  // Connect to the page target.
+  let target;
+  for (let i = 0; i < 50 && !target; i++) {
+    try { target = (await (await fetch("http://127.0.0.1:9333/json/list")).json()).find((t) => t.type === "page"); }
+    catch { await sleep(100); }
+  }
+  ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((r) => ws.addEventListener("open", r));
+  ws.addEventListener("message", (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.id && pending.has(msg.id)) {
+      const p = pending.get(msg.id); pending.delete(msg.id);
+      msg.error ? p.reject(new Error(msg.error.message)) : p.resolve(msg.result);
+    } else if (msg.method === "Runtime.exceptionThrown") {
+      consoleErrors.push(msg.params.exceptionDetails.text);
+    } else if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error") {
+      consoleErrors.push(msg.params.args.map((a) => a.value).join(" "));
+    }
+  });
+  await send("Runtime.enable");
+  await send("Page.enable");
+  await send("Page.navigate", { url: base + "/" });
+  await sleep(2500);
+
+  // Start from a known state.
+  await api("/api/config", { method: "PATCH", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ overlay: { enabled: true, style: "classic", x: 0.7, y: 0.6, size: 0.3 } }) });
+  await sleep(1500);
+
+  // 1. Closed picker beside the toggle.
+  const row = await rect(".neko-row");
+  const btn = await rect("#neko-picker-button");
+  const seg = await rect("#neko");
+  check(Math.abs((btn.y + btn.h / 2) - (seg.y + seg.h / 2)) < 6 && btn.x + btn.w < seg.x + 2, "picker sits before the On/Off toggle, vertically centred");
+  check(await evaluate(`document.getElementById("neko-picker-list").hidden`), "list is closed initially");
+  check((await evaluate(`document.getElementById("neko-picker-img").src`)).endsWith("/nekos/classic.svg"), "closed picker shows the selected cat");
+  await shot("picker-closed", ".neko-row");
+
+  // 2. Click opens it.
+  await click("#neko-picker-button");
+  await sleep(300);
+  check(!(await evaluate(`document.getElementById("neko-picker-list").hidden`)), "click opens the list");
+  check(await evaluate(`document.getElementById("neko-picker-button").getAttribute("aria-expanded")`) === "true", "aria-expanded=true when open");
+  check(await evaluate(`document.querySelectorAll('#neko-picker-list [role=option]').length`) === 6, "list shows six cats");
+  const list = await rect("#neko-picker-list");
+  const card = await rect("#settings-card");
+  check(list.x >= card.x - 1 && list.x + list.w <= card.x + card.w + 1, "open list stays within the settings card");
+  await shot("picker-open", "#neko-picker-list", 4);
+  await shot("picker-open-context", "#settings-card", 0);
+
+  // 3. Keyboard: ArrowRight -> kuro, Enter selects.
+  await key("ArrowRight");
+  await sleep(100);
+  check(await evaluate(`document.querySelector('#neko-picker-list .focused').dataset.value`) === "kuro", "ArrowRight moves to the next cat");
+  await key("Enter");
+  await sleep(800);
+  check((await api("/api/config")).overlay.style === "kuro", "Enter selects it (server has style=kuro)");
+  check(await evaluate(`document.getElementById("neko-picker-list").hidden`), "list closes after choosing");
+  check((await evaluate(`document.getElementById("neko-picker-img").src`)).endsWith("/nekos/kuro.svg"), "button now shows the black cat");
+
+  // 4. Mouse: open and click Neon.
+  await click("#neko-picker-button");
+  await sleep(200);
+  await click("#neko-opt-neon");
+  await sleep(800);
+  check((await api("/api/config")).overlay.style === "neon", "clicking a cat selects it (style=neon)");
+  check(await evaluate(`document.getElementById("neko-picker-list").hidden`), "list closes after a click");
+
+  // 5. Escape and outside click close without changing anything.
+  await click("#neko-picker-button");
+  await sleep(200);
+  await key("ArrowDown");
+  await key("Escape");
+  await sleep(300);
+  check(await evaluate(`document.getElementById("neko-picker-list").hidden`), "Escape closes the list");
+  check((await api("/api/config")).overlay.style === "neon", "Escape doesn't change the style");
+  await click("#neko-picker-button");
+  await sleep(200);
+  await mouse("mousePressed", 30, 30); await mouse("mouseReleased", 30, 30);
+  await sleep(200);
+  check(await evaluate(`document.getElementById("neko-picker-list").hidden`), "clicking elsewhere closes the list");
+
+  // 6. Drag the cat in the preview, then resize it with the corner grip.
+  const before = (await api("/api/config")).overlay;
+  const box = await rect("#neko-box");
+  await drag({ x: box.x + box.w / 2, y: box.y + box.h / 2 }, { x: box.x + box.w / 2 - 250, y: box.y + box.h / 2 - 120 });
+  await sleep(800);
+  const moved = (await api("/api/config")).overlay;
+  check(moved.x < before.x - 0.1 && moved.y < before.y - 0.1, `dragging moves the cat (x ${before.x.toFixed(2)}→${moved.x.toFixed(2)}, y ${before.y.toFixed(2)}→${moved.y.toFixed(2)})`);
+  const grip = await rect("#neko-grip");
+  await drag({ x: grip.x + grip.w / 2, y: grip.y + grip.h / 2 }, { x: grip.x + 80, y: grip.y + 90 });
+  await sleep(800);
+  const resized = (await api("/api/config")).overlay;
+  check(resized.size > moved.size + 0.05, `dragging the corner resizes it (size ${moved.size.toFixed(2)}→${resized.size.toFixed(2)})`);
+  const box2 = await rect("#neko-box");
+  await shot("preview-after-drag", ".preview", 0);
+  check(Math.abs(box2.w / box2.h - 0.92) < 0.03, "drag box keeps the cat's proportions");
+
+  check(consoleErrors.length === 0, `no JavaScript errors${consoleErrors.length ? ": " + consoleErrors.join("; ") : ""}`);
+} catch (e) {
+  console.log("FAIL exception:", e.message);
+  failures++;
+} finally {
+  ws?.close();
+  chrome.kill();
+  console.log(failures ? `${failures} check(s) failed` : "all checks passed");
+  process.exit(failures ? 1 : 0);
+}

@@ -80,7 +80,7 @@
   }
 
   .field + .field { margin-top: 18px; }
-  .field > label:not(.drop), .field > .label {
+  .field > label:not(.drop):not(.check):not(.sub), .field > .label {
     display: flex; justify-content: space-between; align-items: baseline;
     font-weight: 600; font-size: 14px; margin-bottom: 8px;
   }
@@ -156,6 +156,43 @@
   .field label.sub {
     display: block; font-weight: 500; font-size: 13px; color: var(--muted); margin-bottom: 4px;
   }
+  .neko-box {
+    position: absolute; border: 2px dashed rgba(255, 255, 255, .85); border-radius: 6px;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); cursor: move; touch-action: none;
+    background: rgba(255, 255, 255, .04);
+  }
+  .neko-box:hover, .neko-box.active { border-color: #fff; background: rgba(255, 255, 255, .12); }
+  .neko-box .grip {
+    position: absolute; right: -8px; bottom: -8px; width: 16px; height: 16px; border-radius: 50%;
+    background: #fff; border: 2px solid var(--accent); cursor: nwse-resize; touch-action: none;
+  }
+  /* Off/On toggle with the style picker beside it */
+  .neko-row { display: flex; align-items: center; gap: 10px; }
+  .neko-row .segmented { flex: 1; }
+  .picker { position: relative; flex: none; }
+  .picker-button {
+    display: flex; align-items: center; gap: 4px; padding: 3px 6px 3px 4px; cursor: pointer;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; color: var(--muted);
+  }
+  .picker-button img { width: 40px; height: 44px; display: block; }
+  .picker-button:hover, .picker-button[aria-expanded="true"] { border-color: var(--accent); }
+  .picker-button svg { transition: transform .15s; }
+  .picker-button[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .picker-list {
+    position: absolute; left: 0; top: calc(100% + 6px); z-index: 10; width: 276px; margin: 0; padding: 8px;
+    list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(16, 24, 40, .18);
+  }
+  .picker-list [role="option"] {
+    display: grid; justify-items: center; gap: 2px; padding: 6px 2px 4px; border-radius: 9px; cursor: pointer;
+    border: 2px solid transparent; font-size: 12px; color: var(--muted); outline: none;
+  }
+  .picker-list [role="option"] img { width: 56px; height: 61px; }
+  .picker-list [role="option"]:hover, .picker-list [role="option"].focused { background: var(--surface-2); }
+  .picker-list [role="option"].focused { border-color: var(--border); }
+  .picker-list [role="option"][aria-selected="true"] { border-color: var(--accent); color: var(--text); font-weight: 600; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 10px; }
   .save-hint { border-top: 1px solid var(--border); padding-top: 12px; margin: 22px 0 0; overflow-wrap: anywhere; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>
@@ -174,6 +211,10 @@
       <h2 id="preview-title">Preview</h2>
       <div class="preview">
         <img id="preview" alt="Live output of the virtual camera">
+        <div id="neko-box" class="neko-box" tabindex="0" hidden
+             aria-label="Maneki-neko position: drag to move, drag the corner to resize, or use the arrow keys (Shift+arrows to resize)">
+          <div class="grip" id="neko-grip"></div>
+        </div>
         <div id="preview-overlay" class="overlay">Waiting for frames…</div>
       </div>
       <p class="hint" id="out-hint">This is what video apps receive from the virtual camera.</p>
@@ -242,6 +283,31 @@
       <p class="hint">Steadier edges vs. less lag when moving (MediaPipe only).</p>
     </div>
 
+    <div class="field">
+      <div class="label" id="neko-label">Maneki-neko</div>
+      <div class="neko-row">
+        <div class="picker" id="neko-picker">
+          <button type="button" class="picker-button" id="neko-picker-button"
+                  aria-haspopup="listbox" aria-expanded="false" aria-controls="neko-picker-list">
+            <img id="neko-picker-img" src="/nekos/classic.svg" alt="">
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <ul class="picker-list" id="neko-picker-list" role="listbox" aria-label="Maneki-neko style"
+              tabindex="-1" hidden></ul>
+        </div>
+        <div class="segmented" role="group" aria-labelledby="neko-label" id="neko">
+          <button type="button" data-value="off">Off</button>
+          <button type="button" data-value="on">On</button>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="neko-wave"> Beckoning paw</label>
+      <label class="sub" for="neko-size" style="display:flex;justify-content:space-between;margin-top:12px">Size <span class="value" id="neko-size-value"></span></label>
+      <input type="range" id="neko-size" min="0.05" max="1" step="0.01">
+      <p class="hint">It sits in the background, behind you. Drag it in the preview to move it; drag its corner to resize.</p>
+    </div>
+
     <p class="hint save-hint" id="save-hint"></p>
   </section>
 
@@ -290,6 +356,7 @@
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
+const preview = $("preview");
 let config = null;
 let status = null;
 let dragging = false;       // don't overwrite a slider while the user moves it
@@ -353,6 +420,15 @@ function render() {
   }
   $("model-state").textContent = status && status.loading_model ? `loading ${label(status.loading_model)}…` : "";
   $("smoothing-field").hidden = config.model !== "mediapipe";
+  const ov = config.overlay;
+  setPressed("neko", ov.enabled ? "on" : "off");
+  renderNekoStyle(ov.style);
+  $("neko-wave").checked = ov.wave;
+  $("neko-wave").disabled = !ov.enabled;
+  if (!dragging) $("neko-size").value = ov.size;
+  $("neko-size").disabled = !ov.enabled;
+  $("neko-size-value").textContent = `${Math.round($("neko-size").value * 100)}% of the height`;
+  if (!nekoDrag) placeNekoBox(ov);
 
   if (!uploading) {
     const kind = config.background_kind;
@@ -413,7 +489,7 @@ function renderStatus() {
 async function refresh() {
   try {
     status = await api("GET", "/status");
-    if (!dragging) config = await api("GET", "/config");
+    if (!dragging && !nekoDrag) config = await api("GET", "/config");
   } catch {
     status = null;
   }
@@ -497,6 +573,205 @@ $("remove-bg").addEventListener("click", async () => {
     render();
   } catch (e) { toast(e.message); }
 });
+
+// --- maneki-neko: drag in the preview to move, drag the corner to resize ----------------------
+let nekoDrag = null;            // {mode: "move" | "resize", startX, startY, start: {x, y, size}}
+let nekoSendTimer = null;
+
+/// The rectangle (in px, relative to the preview container) where the video image is shown.
+function imageRect() {
+  const box = preview.parentElement.getBoundingClientRect();
+  const iw = preview.naturalWidth || (config ? config.output.width : 16);
+  const ih = preview.naturalHeight || (config ? config.output.height : 9);
+  const scale = Math.min(box.width / iw, box.height / ih);
+  const w = iw * scale, h = ih * scale;
+  return { left: (box.width - w) / 2, top: (box.height - h) / 2, width: w, height: h };
+}
+
+/// Same clamping as the server: the cat stays fully inside the frame.
+function clampNeko(o) {
+  const r = imageRect();
+  const aspect = status ? status.overlay_aspect : 0.92;
+  const size = Math.min(1, Math.max(0.05, o.size));
+  const wFrac = Math.min(1, (size * r.height * aspect) / r.width);
+  return {
+    size,
+    x: Math.min(Math.max(0, o.x), Math.max(0, 1 - wFrac)),
+    y: Math.min(Math.max(0, o.y), Math.max(0, 1 - size)),
+    wFrac,
+  };
+}
+
+function placeNekoBox(o) {
+  const box = $("neko-box");
+  box.hidden = !o.enabled;
+  if (!o.enabled) return;
+  const r = imageRect();
+  const c = clampNeko(o);
+  box.style.left = `${r.left + c.x * r.width}px`;
+  box.style.top = `${r.top + c.y * r.height}px`;
+  box.style.width = `${c.wFrac * r.width}px`;
+  box.style.height = `${c.size * r.height}px`;
+}
+
+/// Sends the position/size, at most ~8 times a second while dragging.
+function sendNeko(o, final) {
+  const c = clampNeko(o);
+  const changes = { overlay: { x: +c.x.toFixed(4), y: +c.y.toFixed(4), size: +c.size.toFixed(4) } };
+  clearTimeout(nekoSendTimer);
+  if (final) { patch(changes); return; }
+  nekoSendTimer = setTimeout(() => {
+    fetch("/api/config", { method: "PATCH", body: JSON.stringify(changes), headers: { "content-type": "application/json" } });
+  }, 120);
+}
+
+function nekoStart(e, mode) {
+  if (!config || !config.overlay.enabled) return;
+  e.preventDefault();
+  e.stopPropagation();
+  nekoDrag = { mode, startX: e.clientX, startY: e.clientY, start: { ...config.overlay } };
+  $("neko-box").classList.add("active");
+  $("neko-box").setPointerCapture(e.pointerId);
+}
+$("neko-box").addEventListener("pointerdown", (e) => nekoStart(e, e.target.id === "neko-grip" ? "resize" : "move"));
+$("neko-box").addEventListener("pointermove", (e) => {
+  if (!nekoDrag) return;
+  const r = imageRect();
+  const dx = (e.clientX - nekoDrag.startX) / r.width;
+  const dy = (e.clientY - nekoDrag.startY) / r.height;
+  const s = nekoDrag.start;
+  const o = nekoDrag.mode === "move"
+    ? { ...s, x: s.x + dx, y: s.y + dy }
+    : { ...s, size: s.size + Math.max(dy, (dx * r.width) / (r.height * (status ? status.overlay_aspect : 0.92))) };
+  config.overlay = { ...config.overlay, ...clampNeko(o) };
+  placeNekoBox(config.overlay);
+  $("neko-size").value = config.overlay.size;
+  $("neko-size-value").textContent = `${Math.round(config.overlay.size * 100)}% of the height`;
+  sendNeko(config.overlay, false);
+});
+function nekoEnd() {
+  if (!nekoDrag) return;
+  nekoDrag = null;
+  $("neko-box").classList.remove("active");
+  sendNeko(config.overlay, true);
+}
+$("neko-box").addEventListener("pointerup", nekoEnd);
+$("neko-box").addEventListener("pointercancel", nekoEnd);
+$("neko-box").addEventListener("keydown", (e) => {
+  const step = 0.01;
+  const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+  if (!d || !config) return;
+  e.preventDefault();
+  const o = config.overlay;
+  const next = e.shiftKey ? { ...o, size: o.size - d[1] + d[0] } : { ...o, x: o.x + d[0], y: o.y + d[1] };
+  config.overlay = { ...o, ...clampNeko(next) };
+  render();
+  sendNeko(config.overlay, true);
+});
+// --- maneki-neko style picker: a button showing the selected cat, opening a list of all cats ---
+const NEKO_LABELS = {
+  classic: "Classic", kuro: "Kuro", kin: "Kin", sakura: "Sakura", chibi: "Chibi", neon: "Neon",
+};
+const NEKO_DESCRIPTIONS = {
+  classic: "white calico", kuro: "black cat, gold lines", kin: "all gold",
+  sakura: "pink, cherry blossom", chibi: "round, big eyes", neon: "glowing outlines",
+};
+const picker = {
+  button: $("neko-picker-button"),
+  list: $("neko-picker-list"),
+  focused: 0,
+  get options() { return [...this.list.querySelectorAll('[role="option"]')]; },
+};
+
+function renderNekoStyle(current) {
+  const styles = (status && status.overlay_styles) || Object.keys(NEKO_LABELS);
+  if (picker.list.childElementCount !== styles.length) {
+    picker.list.replaceChildren(...styles.map((st) => {
+      const li = document.createElement("li");
+      li.role = "option";
+      li.id = `neko-opt-${st}`;
+      li.dataset.value = st;
+      li.title = `${NEKO_LABELS[st] || st}: ${NEKO_DESCRIPTIONS[st] || ""}`;
+      const img = document.createElement("img");
+      img.src = `/nekos/${st}.svg`;
+      img.alt = "";
+      li.append(img, NEKO_LABELS[st] || st);
+      return li;
+    }));
+  }
+  for (const o of picker.options) o.setAttribute("aria-selected", String(o.dataset.value === current));
+  $("neko-picker-img").src = `/nekos/${current}.svg`;
+  picker.button.setAttribute("aria-label", `Maneki-neko style: ${NEKO_LABELS[current] || current}`);
+}
+
+function focusOption(i) {
+  const opts = picker.options;
+  picker.focused = (i + opts.length) % opts.length;
+  opts.forEach((o, k) => o.classList.toggle("focused", k === picker.focused));
+  picker.list.setAttribute("aria-activedescendant", opts[picker.focused].id);
+}
+
+function openPicker() {
+  picker.list.hidden = false;
+  picker.button.setAttribute("aria-expanded", "true");
+  const sel = picker.options.findIndex((o) => o.getAttribute("aria-selected") === "true");
+  focusOption(Math.max(0, sel));
+  picker.list.focus();
+}
+
+function closePicker(refocus) {
+  if (picker.list.hidden) return;
+  picker.list.hidden = true;
+  picker.button.setAttribute("aria-expanded", "false");
+  if (refocus) picker.button.focus();
+}
+
+function chooseStyle(st) {
+  closePicker(true);
+  renderNekoStyle(st);
+  patch({ overlay: { style: st, enabled: true } }); // picking a cat also shows it
+}
+
+picker.button.addEventListener("click", () => (picker.list.hidden ? openPicker() : closePicker(true)));
+picker.button.addEventListener("keydown", (e) => {
+  if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) { e.preventDefault(); openPicker(); }
+});
+picker.list.addEventListener("click", (e) => {
+  const o = e.target.closest('[role="option"]');
+  if (o) chooseStyle(o.dataset.value);
+});
+picker.list.addEventListener("keydown", (e) => {
+  const cols = 3;
+  const moves = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols };
+  if (e.key in moves) { e.preventDefault(); focusOption(picker.focused + moves[e.key]); }
+  else if (e.key === "Home") { e.preventDefault(); focusOption(0); }
+  else if (e.key === "End") { e.preventDefault(); focusOption(picker.options.length - 1); }
+  else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); chooseStyle(picker.options[picker.focused].dataset.value); }
+  else if (e.key === "Escape" || e.key === "Tab") { closePicker(e.key === "Escape"); }
+});
+document.addEventListener("pointerdown", (e) => {
+  if (!$("neko-picker").contains(e.target)) closePicker(false);
+});
+$("neko").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b) patch({ overlay: { enabled: b.dataset.value === "on" } });
+});
+$("neko-wave").addEventListener("change", (e) => patch({ overlay: { wave: e.target.checked } }));
+(() => {
+  let timer;
+  const el = $("neko-size");
+  el.addEventListener("input", () => {
+    dragging = true;
+    config.overlay = { ...config.overlay, ...clampNeko({ ...config.overlay, size: parseFloat(el.value) }) };
+    placeNekoBox(config.overlay);
+    $("neko-size-value").textContent = `${Math.round(el.value * 100)}% of the height`;
+    clearTimeout(timer);
+    timer = setTimeout(() => sendNeko(config.overlay, false), 60);
+  });
+  el.addEventListener("change", () => { dragging = false; sendNeko(config.overlay, true); });
+})();
+window.addEventListener("resize", () => config && placeNekoBox(config.overlay));
+preview.addEventListener("load", () => config && !nekoDrag && placeNekoBox(config.overlay));
 
 // --- devices --------------------------------------------------------------------------------
 let devices = { cameras: [], outputs: [] };
@@ -626,7 +901,6 @@ $("dev-apply").addEventListener("click", async () => {
 });
 
 // --- live preview: fetch the next frame as soon as the previous one is shown ----------------
-const preview = $("preview");
 let previewUrl = null;
 async function previewLoop() {
   if (document.hidden) { setTimeout(previewLoop, 500); return; }

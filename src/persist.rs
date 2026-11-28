@@ -23,6 +23,7 @@ use crate::control::{
     BLUR_RADIUS_RANGE, CameraSettings, FPS_RANGE, HEIGHT_RANGE, Mode, ModelChoice, OutputSettings,
     SMOOTHING_MAX, Settings, WIDTH_RANGE,
 };
+use crate::overlay::{OverlaySettings, SIZE_RANGE};
 
 const SETTINGS_FILE: &str = "settings.json";
 const BACKGROUND_FILE: &str = "background";
@@ -37,6 +38,7 @@ pub struct Saved {
     pub model: Option<ModelChoice>,
     pub camera: Option<CameraSettings>,
     pub output: Option<OutputSettings>,
+    pub overlay: Option<OverlaySettings>,
 }
 
 impl Saved {
@@ -83,6 +85,14 @@ impl Saved {
         {
             log::warn!("ignoring saved output settings (out of range)");
             self.output = None;
+        }
+        if self.overlay.as_ref().is_some_and(|o| {
+            !(0.0..=1.0).contains(&o.x)
+                || !(0.0..=1.0).contains(&o.y)
+                || !SIZE_RANGE.contains(&o.size)
+        }) {
+            log::warn!("ignoring saved overlay settings (out of range)");
+            self.overlay = None;
         }
         self
     }
@@ -132,6 +142,7 @@ impl Store {
             model: s.model,
             camera: Some(s.camera.clone()),
             output: Some(s.output.clone()),
+            overlay: Some(s.overlay.clone()),
         };
         let mut json = serde_json::to_vec_pretty(&saved)?;
         json.push(b'\n');
@@ -264,6 +275,7 @@ mod tests {
                 model: Some(ModelChoice::Mediapipe),
                 camera: Some(settings().camera),
                 output: Some(settings().output),
+                overlay: Some(settings().overlay),
             }
         );
         assert_eq!(store.load_background().unwrap(), b"image bytes");
