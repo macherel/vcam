@@ -166,6 +166,34 @@ try {
   await shot("preview-after-drag", ".preview", 0);
   check(Math.abs(box2.w / box2.h - 0.92) < 0.03, "drag box keeps the cat's proportions");
 
+  // 7. Live preview switch: off stops preview requests (so the page doesn't keep the camera on),
+  // the cat can still be placed, the choice survives a reload, on resumes the preview.
+  await evaluate(`(() => { window.__previews = 0; const f = window.fetch;
+    window.fetch = (u, ...a) => { if (String(u).includes("/api/preview")) window.__previews++; return f(u, ...a); }; })()`);
+  await click("#preview-on");
+  await sleep(300);
+  await evaluate(`window.__previews = 0`);
+  await sleep(2000);
+  check(await evaluate(`window.__previews`) === 0, "preview off: no preview requests");
+  check(!(await evaluate(`document.getElementById("preview").hasAttribute("src")`)), "preview off: no frame shown");
+  check((await evaluate(`document.getElementById("preview-overlay").textContent`)).includes("Preview off"), "preview off: says so");
+  const offBox = await rect("#neko-box");
+  check(offBox.w > 10 && (await evaluate(`getComputedStyle(document.getElementById("neko-box")).backgroundImage`)).includes("/nekos/"), "preview off: the cat's box shows the cat");
+  const beforeOff = (await api("/api/config")).overlay;
+  await drag({ x: offBox.x + offBox.w / 2, y: offBox.y + offBox.h / 2 }, { x: offBox.x + offBox.w / 2 + 120, y: offBox.y + offBox.h / 2 + 40 });
+  await sleep(800);
+  check((await api("/api/config")).overlay.x > beforeOff.x + 0.05, "preview off: the cat can still be dragged");
+  await shot("preview-off", "#preview-card", 0);
+  await send("Page.reload");
+  await sleep(2500);
+  check(!(await evaluate(`document.getElementById("preview-on").checked`)), "preview off is remembered after a reload");
+  await evaluate(`(() => { window.__previews = 0; const f = window.fetch;
+    window.fetch = (u, ...a) => { if (String(u).includes("/api/preview")) window.__previews++; return f(u, ...a); }; })()`);
+  await click("#preview-on");
+  await sleep(1500);
+  check(await evaluate(`window.__previews`) > 3, "preview on again: frames are requested");
+  check(await evaluate(`document.getElementById("preview").hasAttribute("src")`), "preview on again: a frame is shown");
+
   check(consoleErrors.length === 0, `no JavaScript errors${consoleErrors.length ? ": " + consoleErrors.join("; ") : ""}`);
 } catch (e) {
   console.log("FAIL exception:", e.message);

@@ -67,6 +67,19 @@
     font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
     margin: 0 0 14px; font-weight: 600;
   }
+  .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .card-head h2 { margin: 0; }
+  .switch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
+  .switch input { appearance: none; width: 34px; height: 20px; border-radius: 999px; margin: 0;
+    background: var(--border); position: relative; cursor: pointer; transition: background .15s; }
+  .switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+    border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+  .switch input:checked { background: var(--accent); }
+  .switch input:checked::after { transform: translateX(14px); }
+  /* Preview off: show where the cat is without camera frames. */
+  .preview.off .neko-box { background: center / contain no-repeat var(--neko-img); }
+  .preview.off img { visibility: hidden; }
+  .preview.off .overlay { place-items: start center; padding-top: 16px; font-size: 13px; }
   .stack > * + * { margin-top: 20px; }
 
   .preview {
@@ -76,6 +89,7 @@
   .preview img { width: 100%; height: 100%; object-fit: contain; display: block; }
   .preview .overlay {
     position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted);
+    z-index: 1; pointer-events: none; text-align: center; padding: 0 16px;
     font-size: 14px; background: color-mix(in srgb, var(--surface) 70%, transparent);
   }
 
@@ -157,7 +171,7 @@
     display: block; font-weight: 500; font-size: 13px; color: var(--muted); margin-bottom: 4px;
   }
   .neko-box {
-    position: absolute; border: 2px dashed rgba(255, 255, 255, .85); border-radius: 6px;
+    position: absolute; z-index: 2; border: 2px dashed rgba(255, 255, 255, .85); border-radius: 6px;
     box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); cursor: move; touch-action: none;
     background: rgba(255, 255, 255, .04);
   }
@@ -208,7 +222,12 @@
 <main>
   <div class="stack">
     <section class="card" id="preview-card" aria-labelledby="preview-title">
-      <h2 id="preview-title">Preview</h2>
+      <div class="card-head">
+        <h2 id="preview-title">Preview</h2>
+        <label class="switch" title="When off, this page doesn't keep the camera on">
+          <input type="checkbox" id="preview-on" checked> Live preview
+        </label>
+      </div>
       <div class="preview">
         <img id="preview" alt="Live output of the virtual camera">
         <div id="neko-box" class="neko-box" tabindex="0" hidden
@@ -427,6 +446,7 @@ function render() {
   const ov = config.overlay;
   setPressed("neko", ov.enabled ? "on" : "off");
   renderNekoStyle(ov.style);
+  $("neko-box").style.setProperty("--neko-img", `url(/nekos/${ov.style}.svg)`);
   $("neko-wave").checked = ov.wave;
   $("neko-wave").disabled = !ov.enabled;
   if (!dragging) $("neko-size").value = ov.size;
@@ -921,29 +941,64 @@ $("dev-apply").addEventListener("click", async () => {
 });
 
 // --- live preview: fetch the next frame as soon as the previous one is shown ----------------
+// It can be turned off (remembered in this browser): then the page requests no frames, so it
+// doesn't keep the camera on.
 let previewUrl = null;
+let previewOn = true;
+let previewTimer = null;
+try { previewOn = localStorage.getItem("vcam.preview") !== "off"; } catch {}
+
+function schedulePreview(ms) {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(previewLoop, ms);
+}
+
 async function previewLoop() {
-  if (document.hidden) { setTimeout(previewLoop, 500); return; }
+  if (!previewOn) return;
+  if (document.hidden) { schedulePreview(500); return; }
   try {
     const res = await fetch(`/api/preview?t=${Date.now()}`, { cache: "no-store" });
     if (!res.ok) throw new Error(res.statusText);
     const url = URL.createObjectURL(await res.blob());
+    if (!previewOn) { URL.revokeObjectURL(url); return; } // turned off meanwhile
     preview.src = url;
     await preview.decode().catch(() => {});
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = url;
     $("preview-overlay").hidden = true;
-    setTimeout(previewLoop, 66); // ~15 fps is plenty for a preview
+    schedulePreview(66); // ~15 fps is plenty for a preview
   } catch {
+    if (!previewOn) return;
     $("preview-overlay").hidden = false;
     $("preview-overlay").textContent = status ? "Waiting for frames…" : "vcam is not reachable";
-    setTimeout(previewLoop, 1000);
+    schedulePreview(1000);
   }
 }
 
+function setPreview(on) {
+  previewOn = on;
+  try { localStorage.setItem("vcam.preview", on ? "on" : "off"); } catch {}
+  $("preview-on").checked = on;
+  const box = preview.parentElement;
+  box.classList.toggle("off", !on);
+  if (on) {
+    $("preview-overlay").textContent = "Waiting for frames…";
+    $("preview-overlay").hidden = false;
+    schedulePreview(0);
+  } else {
+    clearTimeout(previewTimer);
+    preview.removeAttribute("src");
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+    $("preview-overlay").textContent = "Preview off: this page doesn't use the camera.";
+    $("preview-overlay").hidden = false;
+  }
+  if (config) placeNekoBox(config.overlay);
+}
+$("preview-on").addEventListener("change", (e) => setPreview(e.target.checked));
+
 refresh().then(loadDevices);
 setInterval(refresh, 1000);
-previewLoop();
+setPreview(previewOn);
 </script>
 </body>
 </html>

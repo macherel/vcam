@@ -196,6 +196,9 @@ camera in apps while it's fed. When an app starts reading, the camera turns back
 fraction of a second. This relies on v4l2loopback's "client usage" events (Ubuntu's 0.12.7 build
 and newer upstream versions have them). Without them, or with `--dump`, the camera stays on.
 `/api/status` reports `readers` and `camera_active`.
+The page's "Live preview" switch, top right of the Preview card, turns the preview off so an open
+page doesn't keep the camera on. The cat's drag box then shows the cat, so you can still place it.
+The choice is remembered in that browser.
 
 **Steady frame rate.** Many webcams lower their frame rate in low light to expose longer: brighter,
 but jerky (often 10 fps in the evening). vcam turns that off by default, which is the camera's
