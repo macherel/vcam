@@ -42,6 +42,9 @@ async function mouse(type, x, y) {
   await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, pointerType: "mouse" });
 }
 async function click(sel) {
+  // Real mouse clicks land at screen coordinates: bring the element into view first.
+  await evaluate(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({ block: "center" })`);
+  await sleep(50);
   const r = await rect(sel);
   await mouse("mousePressed", r.x + r.w / 2, r.y + r.h / 2);
   await mouse("mouseReleased", r.x + r.w / 2, r.y + r.h / 2);
@@ -193,6 +196,45 @@ try {
   await sleep(1500);
   check(await evaluate(`window.__previews`) > 3, "preview on again: frames are requested");
   check(await evaluate(`document.getElementById("preview").hasAttribute("src")`), "preview on again: a frame is shown");
+
+  // 8. Devices card: the frame rate menu follows what the camera offers.
+  const setSelect = (id, value) => evaluate(`(() => { const el = document.getElementById(${JSON.stringify(id)});
+    el.value = ${JSON.stringify(String(value))}; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  const options = (id) => evaluate(`[...document.getElementById(${JSON.stringify(id)}).options].map((o) => o.value)`);
+  const value = (id) => evaluate(`document.getElementById(${JSON.stringify(id)}).value`);
+  const devices = await api("/api/devices");
+  const camPath = (await api("/api/config")).camera.device;
+  const cam = devices.cameras.find((c) => c.path === camPath);
+  const offered = (fmt, w, h) => cam.formats.filter((f) => f.input_format === fmt)
+    .flatMap((f) => f.sizes).filter((sz) => sz.width === w && sz.height === h).flatMap((sz) => sz.fps);
+  check(cam.formats.every((f) => f.sizes.every((sz) => Array.isArray(sz.fps))), "/api/devices lists the frame rates of every size");
+  const autoLabel = await evaluate(`document.querySelector('#cam-format option[value="auto"]').textContent`);
+  check(/Auto \(\w+\)/.test(autoLabel), `"Auto" names the format it uses (${autoLabel})`);
+  const mjpegRates = offered("mjpeg", 1280, 720).map(String);
+  check(JSON.stringify(await options("cam-fps")) === JSON.stringify([...new Set(mjpegRates)]),
+    `frame rate menu = the camera's rates for MJPEG 1280x720 (${await options("cam-fps")})`);
+  if (cam.formats.some((f) => f.input_format === "yuyv")) {
+    await setSelect("cam-format", "yuyv");
+    await sleep(100);
+    const yuyvRates = [...new Set(offered("yuyv", +((await value("cam-size")).split("x")[0]), +((await value("cam-size")).split("x")[1])).map(String))];
+    check(JSON.stringify(await options("cam-fps")) === JSON.stringify(yuyvRates), `switching to YUYV lists YUYV's rates (${yuyvRates})`);
+    check(yuyvRates.includes(await value("cam-fps")), `the frame rate moved to an offered one (${await value("cam-fps")} fps)`);
+    const [sw, sh] = (await value("cam-size")).split("x").map(Number);
+    const fps = Number(await value("cam-fps"));
+    await click("#dev-apply");
+    await sleep(2000);
+    const st = await api("/api/status");
+    check(st.camera.format === "YUYV" && st.camera.width === sw && st.camera.height === sh,
+      `the camera delivers exactly the chosen mode (${st.camera.format} ${st.camera.width}x${st.camera.height} @ ${fps} fps)`);
+    await setSelect("cam-format", "auto");
+    await sleep(100);
+    await setSelect("cam-size", "1280x720");
+    await sleep(100);
+    await click("#dev-apply");
+    await sleep(2000);
+    const st2 = await api("/api/status");
+    check(st2.camera.width === 1280 && (await api("/api/config")).camera.format === "auto", "back to Auto 1280x720");
+  }
 
   check(consoleErrors.length === 0, `no JavaScript errors${consoleErrors.length ? ": " + consoleErrors.join("; ") : ""}`);
 } catch (e) {

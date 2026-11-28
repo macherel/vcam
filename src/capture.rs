@@ -469,6 +469,9 @@ pub struct CameraSize {
     pub height: u32,
     /// Highest frame rate at this size, if known.
     pub max_fps: Option<f32>,
+    /// Frame rates the camera offers at this size, highest first, rounded to whole frames per
+    /// second (the values to use for `camera.fps`). Empty if unknown.
+    pub fps: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -526,13 +529,14 @@ pub fn list_devices() -> DeviceList {
                     sizes: match dev.frame_sizes(pf) {
                         Ok(FrameSizes::Discrete(sizes)) => sizes
                             .iter()
-                            .map(|s| CameraSize {
-                                width: s.width(),
-                                height: s.height(),
-                                max_fps: dev
-                                    .frame_intervals(pf, s.width(), s.height())
-                                    .ok()
-                                    .map(|i| 1.0 / interval_secs(&i)),
+                            .map(|s| {
+                                let ivals = dev.frame_intervals(pf, s.width(), s.height()).ok();
+                                CameraSize {
+                                    width: s.width(),
+                                    height: s.height(),
+                                    max_fps: ivals.as_ref().map(|i| 1.0 / interval_secs(i)),
+                                    fps: ivals.as_ref().map(frame_rates).unwrap_or_default(),
+                                }
                             })
                             .collect(),
                         _ => Vec::new(),
@@ -576,6 +580,29 @@ fn pick_size(device: &Device, fmt: PixelFormat, want_w: u32, want_h: u32, fps: u
             (fast_enough((w, h)), same_aspect, w as u64 * h as u64)
         })
         .unwrap_or((want_w, want_h))
+}
+
+/// The frame rates a camera offers for one size, highest first, as whole fps. For a range
+/// (stepwise/continuous intervals), the usual rates that fall inside it.
+fn frame_rates(ivals: &FrameIntervals) -> Vec<u32> {
+    let fps = |f: &Fract| f.denominator() as f32 / f.numerator().max(1) as f32;
+    let mut rates: Vec<u32> = match ivals {
+        FrameIntervals::Discrete(list) => {
+            list.iter().map(|i| fps(i.fract()).round() as u32).collect()
+        }
+        FrameIntervals::Stepwise(range) | FrameIntervals::Continuous(range) => {
+            // min interval = max fps, and vice versa.
+            let (hi, lo) = (fps(range.min()), fps(range.max()));
+            [60, 50, 30, 25, 24, 20, 15, 10, 5]
+                .into_iter()
+                .filter(|&r| (lo - 0.5..=hi + 0.5).contains(&(r as f32)))
+                .collect()
+        }
+    };
+    rates.retain(|&r| r > 0);
+    rates.sort_unstable_by(|a, b| b.cmp(a));
+    rates.dedup();
+    rates
 }
 
 /// Shortest frame interval (fastest rate) in seconds.

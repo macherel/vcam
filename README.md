@@ -208,6 +208,17 @@ Devices card's "Steady frame rate in low light" box (`camera.steady_framerate` i
 camera keeps such settings until it's unplugged, so vcam puts back the original value when it
 stops (Ctrl+C or SIGTERM), and other apps are unaffected.
 
+In the Devices card, the menus only offer what the selected camera supports:
+- "Auto" shows the format it will use (e.g. "Auto (MJPG)");
+- the resolution menu lists that format's sizes;
+- the frame rate menu lists the rates the camera offers at that size. On many webcams, YUYV is
+  30 fps only at small sizes, while MJPEG is 30 fps at every size.
+
+Changing camera, format or resolution keeps your frame rate if it's still offered, and otherwise
+switches to the highest one. `/api/devices` reports these rates per size (`fps`). Only when an
+unsupported combination is requested, from the command line or the API, does vcam fall back to the
+largest size that reaches the requested frame rate.
+
 If the new device fails to open, vcam restores the previous one and the request returns `409`
 with the reason. `/api/status` shows what the camera actually delivers, which can differ from the
 requested size. If the camera disappears (e.g. unplugged), vcam keeps running, reports the error
