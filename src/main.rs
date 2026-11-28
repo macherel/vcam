@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use clap::{Parser, ValueEnum};
 
-use effects::{Background, Blur, EdgeForeground, MaskRefiner};
+use effects::{Background, Blur, MaskRefiner};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
 enum Mode {
@@ -239,14 +239,14 @@ fn main() -> Result<()> {
                     w,
                     h,
                 )?),
-                _ => Background::Blur(Box::new(Blur::new(w, h, args.blur_radius))),
+                _ => Background::Blur,
             };
-            let edge_fg = (seg.kind == segment::ModelKind::Rvm)
-                .then(|| EdgeForeground::new(seg.width, seg.height, w, h));
             Some(Pipeline {
                 seg: SegThread::spawn(seg)?,
                 refiner,
-                edge_fg,
+                // Needed in both modes: the blurred background in blur mode, and the estimate of
+                // the real background behind soft edges in both.
+                blur: Box::new(Blur::new(w, h, args.blur_radius)),
                 bg,
                 in_flight: false,
             })
@@ -274,30 +274,25 @@ fn main() -> Result<()> {
                 let Some(SegResult { job, time }) = done else {
                     // First frame: nothing to output yet, start the pipeline.
                     let raw = vec![0.0; p.seg.mask_len];
-                    p.seg.tx.send(SegJob {
-                        frame,
-                        raw,
-                        fgr: Vec::new(),
-                    })?;
+                    p.seg.tx.send(SegJob { frame, raw })?;
                     p.in_flight = true;
                     continue;
                 };
                 t0 = Instant::now(); // don't count waiting for the segmentation thread
-                let SegJob {
-                    frame: prev,
-                    raw,
-                    fgr,
-                } = job;
+                let SegJob { frame: prev, raw } = job;
                 let mask = p.refiner.update(&raw)?;
-                let edge_fg = match &mut p.edge_fg {
-                    Some(e) if !fgr.is_empty() => Some(e.update(&fgr)?),
-                    _ => None,
-                };
                 // Start segmenting the new frame, then composite the previous one meanwhile.
-                p.seg.tx.send(SegJob { frame, raw, fgr })?;
-                let (fw, fh) = (prev.width, prev.height);
-                let bg = p.bg.render(&prev.rgb, mask, fw, fh)?;
-                let layers = effects::Layers { bg, mask, edge_fg };
+                p.seg.tx.send(SegJob { frame, raw })?;
+                let real_bg = p.blur.render(&prev.rgb, mask, prev.width, prev.height)?;
+                let bg = match &p.bg {
+                    Background::Blur => real_bg,
+                    Background::Image(img) => img,
+                };
+                let layers = effects::Layers {
+                    bg,
+                    mask,
+                    real_bg: Some(real_bg),
+                };
                 effects::composite_to_yuyv(&prev.rgb, Some(&layers), sink.next_frame()?);
                 stats.seg += time;
                 prev
@@ -318,7 +313,7 @@ fn main() -> Result<()> {
 struct Pipeline {
     seg: SegThread,
     refiner: MaskRefiner,
-    edge_fg: Option<EdgeForeground>,
+    blur: Box<Blur>,
     bg: Background,
     /// Whether a frame is currently being segmented.
     in_flight: bool,
@@ -328,7 +323,6 @@ struct Pipeline {
 struct SegJob {
     frame: capture::Frame,
     raw: Vec<f32>,
-    fgr: Vec<u8>,
 }
 
 struct SegResult {
@@ -355,12 +349,12 @@ impl SegThread {
                 for mut job in job_rx {
                     let t = Instant::now();
                     let f = &job.frame;
-                    let res = seg
-                        .run(&f.rgb, f.width, f.height, &mut job.raw, &mut job.fgr)
-                        .map(|()| SegResult {
-                            job,
-                            time: t.elapsed(),
-                        });
+                    let res =
+                        seg.run(&f.rgb, f.width, f.height, &mut job.raw)
+                            .map(|()| SegResult {
+                                job,
+                                time: t.elapsed(),
+                            });
                     if res_tx.send(res).is_err() {
                         return;
                     }
@@ -432,14 +426,13 @@ mod tests {
             seg.downsample_ratio = r.parse().unwrap();
         }
         let mut raw = vec![0.0; (seg.width * seg.height) as usize];
-        let mut fgr = Vec::new();
         // Several runs: timing, and lets recurrent models settle on the still frame.
         for _ in 0..5 {
-            seg.run(&frame, w, h, &mut raw, &mut fgr)?;
+            seg.run(&frame, w, h, &mut raw)?;
         }
         let t = Instant::now();
         for _ in 0..30 {
-            seg.run(&frame, w, h, &mut raw, &mut fgr)?;
+            seg.run(&frame, w, h, &mut raw)?;
         }
         println!(
             "segmentation: {:.2} ms/frame",
@@ -447,12 +440,6 @@ mod tests {
         );
         let mut refiner = new_refiner(&seg, w, h, 0.0);
         let mask = refiner.update(&raw)?.to_vec();
-        let mut edge = EdgeForeground::new(seg.width, seg.height, w, h);
-        let edge_fg = if fgr.is_empty() {
-            None
-        } else {
-            Some(edge.update(&fgr)?.to_vec())
-        };
         image::GrayImage::from_raw(w, h, mask.clone())
             .unwrap()
             .save(root.join("target/test-mask.png"))?;
@@ -460,7 +447,7 @@ mod tests {
         let gradient: Vec<u8> = (0..w * h)
             .flat_map(|i| [40, ((i % w) * 200 / w) as u8, 160])
             .collect();
-        let mut blur = Background::Blur(Box::new(Blur::new(w, h, 6)));
+        let mut blur = Blur::new(w, h, 6);
         let t = Instant::now();
         for _ in 0..50 {
             blur.render(&frame, &mask, w, h)?;
@@ -472,17 +459,22 @@ mod tests {
         image::RgbImage::from_raw(w, h, blur.render(&frame, &mask, w, h)?.to_vec())
             .unwrap()
             .save(root.join("target/test-bg.png"))?;
-        for (name, bg) in [
-            ("blur", blur.render(&frame, &mask, w, h)?.to_vec()),
-            ("image", gradient),
-        ] {
+        let real_bg = blur.render(&frame, &mask, w, h)?.to_vec();
+        for (name, bg) in [("blur", real_bg.clone()), ("image", gradient)] {
             let mut yuyv = vec![0u8; (w * h * 2) as usize];
             let layers = effects::Layers {
                 bg: &bg,
                 mask: &mask,
-                edge_fg: edge_fg.as_deref(),
+                real_bg: Some(&real_bg),
             };
-            effects::composite_to_yuyv(&frame, Some(&layers), &mut yuyv);
+            let t = Instant::now();
+            for _ in 0..50 {
+                effects::composite_to_yuyv(&frame, Some(&layers), &mut yuyv);
+            }
+            println!(
+                "composite ({name}): {:.2} ms/frame",
+                t.elapsed().as_secs_f64() * 1000.0 / 50.0
+            );
             // YUYV -> RGB for viewing.
             let rgb: Vec<u8> = yuyv
                 .as_chunks::<4>()

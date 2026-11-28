@@ -109,9 +109,9 @@ repository instead also works: colleagues run the two fetch scripts and `cargo b
  capture thread            segment thread                  main thread
 ┌────────────────────┐   ┌─────────────────────────┐   ┌──────────────────────────────────────────┐
 │ /dev/video0 MJPEG  │   │ frame N+1:              │   │ frame N (with its own mask):             │
-│ mmap → zune-jpeg   ├──▶│ RVM / MediaPipe (ONNX)  │──▶│ upscale mask (+ RVM foreground colours)  │
-│ RGB (drop if busy) │   │ → alpha (+ fgr)         │   │ background: weighted blur or image       │
-└────────────────────┘   └─────────────────────────┘   │ blend + RGB→YUYV into the loopback buffer│
+│ mmap → zune-jpeg   ├──▶│ RVM / MediaPipe (ONNX)  │──▶│ upscale mask; estimate real background   │
+│ RGB (drop if busy) │   │ → alpha                 │   │ new background: that blur, or an image   │
+└────────────────────┘   └─────────────────────────┘   │ matte + RGB→YUYV into the loopback buffer│
                                                        └──────────────────────────────────────────┘
 ```
 
@@ -120,23 +120,27 @@ slower of the two stages rather than their sum. Each mask always travels with it
 it never lags behind the image. The cost is about one frame of extra latency.
 
 - **Capture** ([src/capture.rs](src/capture.rs)): reads MJPEG (or YUYV/NV12) over V4L2 mmap
-  streaming and converts it to RGB on its own thread. The channel holds only one frame: if processing falls behind, frames are
-  dropped instead of queued, so latency can't build up.
+  streaming and converts it to RGB on its own thread. The channel holds only one frame: if
+  processing falls behind, frames are dropped instead of queued, so latency can't build up.
 - **Segmentation** ([src/segment.rs](src/segment.rs)): runs ONNX Runtime on its own thread. The
   model type is detected from its inputs.
   - **RVM** gets a 640×360 input, and its `downsample_ratio` is set so its backbone works at about
     192 px wide. Lower lets the chair leak in; higher costs much more CPU for little gain. Its
-    recurrent state is carried between frames, which keeps it stable over time. Besides the alpha,
-    it outputs `fgr`, an estimate of the person's colours with the background removed. The
-    compositor uses it wherever alpha is partial, so the real background doesn't show through
-    soft edges.
+    recurrent state is carried between frames, which keeps it stable over time.
   - **MediaPipe** produces a probability map. It gets temporal smoothing plus a contrast curve,
     applied after upscaling so edges stay smooth.
   - ONNX Runtime threads don't spin-wait, which leaves CPU for compositing and the video call.
-- **Effects** ([src/effects.rs](src/effects.rs)): scales the mask up bilinearly. Blur means a
-  4× downscale, three box-blur passes and an upscale. The blur is mask-weighted: person pixels
-  (slightly dilated) get zero weight, so the person's colours don't bleed into the background
-  and leave a halo. Blending and conversion to YUYV happen in a single pass.
+- **Effects** ([src/effects.rs](src/effects.rs)): scales the mask up bilinearly.
+  - **Background estimate:** a mask-weighted blur (4× downscale, three box-blur passes, upscale)
+    in which person pixels, slightly dilated, get zero weight. The result is the real background
+    with the person removed and the gap filled from the surroundings. In blur mode it is the new
+    background, so there's no halo of the person's colours.
+  - **Edges:** where alpha is partial, a camera pixel is a mix of person and real background.
+    The compositor keeps the sharp camera pixel and swaps only the background's share:
+    `out = camera + (1 − α) · (new background − real background)`. Beyond the edge band, the
+    estimate above stands in for the real background. This keeps jaw, hand and hair edges as
+    sharp as the camera image, without a fringe of the old background, in both modes and with
+    both models. Matting and conversion to YUYV happen in a single pass.
 - **Output** ([src/output.rs](src/output.rs)): a small raw-ioctl V4L2 mmap streaming writer.
   Streaming is used rather than `write()` because, with `exclusive_caps=1`, v4l2loopback can end up
   advertising no capabilities after a `write()`-based producer exits.

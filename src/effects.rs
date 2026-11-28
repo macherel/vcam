@@ -81,49 +81,16 @@ impl MaskRefiner {
     }
 }
 
-/// Upscales the model's foreground colour estimate (RVM `fgr`) to output resolution.
-pub struct EdgeForeground {
-    small_w: u32,
-    small_h: u32,
-    full: Image<'static>,
-    resizer: Resizer,
-}
-
-impl EdgeForeground {
-    pub fn new(model_w: u32, model_h: u32, out_w: u32, out_h: u32) -> Self {
-        Self {
-            small_w: model_w,
-            small_h: model_h,
-            full: Image::new(out_w, out_h, PixelType::U8x3),
-            resizer: Resizer::new(),
-        }
-    }
-
-    pub fn update(&mut self, fgr: &[u8]) -> Result<&[u8]> {
-        let src = ImageRef::new(self.small_w, self.small_h, fgr, PixelType::U8x3)?;
-        self.resizer.resize(&src, &mut self.full, &bilinear())?;
-        Ok(self.full.buffer())
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Background
 // ---------------------------------------------------------------------------------------------
 
+/// The new background to show behind the person.
 pub enum Background {
-    Blur(Box<Blur>),
+    /// The blurred camera background (the output of [`Blur`]).
+    Blur,
+    /// A fixed RGB24 image at output resolution.
     Image(Vec<u8>),
-}
-
-impl Background {
-    /// Returns the RGB24 background for this frame. Blur needs the frame and the person `mask`
-    /// (255 = person) so it can keep the person out of the blurred background.
-    pub fn render<'a>(&'a mut self, frame: &[u8], mask: &[u8], w: u32, h: u32) -> Result<&'a [u8]> {
-        match self {
-            Background::Blur(b) => b.render(frame, mask, w, h),
-            Background::Image(img) => Ok(img),
-        }
-    }
 }
 
 /// Background blur that keeps the person out of it (no halo).
@@ -170,7 +137,8 @@ impl Blur {
         }
     }
 
-    fn render(&mut self, frame: &[u8], mask: &[u8], w: u32, h: u32) -> Result<&[u8]> {
+    /// Returns the blurred real background (RGB24, full resolution), with the person removed.
+    pub fn render(&mut self, frame: &[u8], mask: &[u8], w: u32, h: u32) -> Result<&[u8]> {
         let down = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Box));
         let src = ImageRef::new(w, h, frame, PixelType::U8x3)?;
         self.resizer.resize(&src, &mut self.small, &down)?;
@@ -329,61 +297,76 @@ pub fn load_background_image(path: &Path, w: u32, h: u32) -> Result<Vec<u8>> {
 
 /// What to blend the camera frame over.
 pub struct Layers<'a> {
-    /// RGB24 background, full resolution.
+    /// New RGB24 background, full resolution.
     pub bg: &'a [u8],
     /// Person alpha, 255 = person.
     pub mask: &'a [u8],
-    /// Optional RGB24 foreground colour estimate (background removed), used instead of the camera
-    /// frame where the mask is partial so the real background doesn't show through soft edges.
-    pub edge_fg: Option<&'a [u8]>,
+    /// Estimate of the *real* background behind the person (see [`Blur`]). Where the mask is
+    /// partial, the camera pixel is a mix of person and real background; with this estimate the
+    /// real background's share is swapped for the new background, keeping the sharp camera
+    /// pixel without a fringe of the old background. `None`: plain alpha blending.
+    pub real_bg: Option<&'a [u8]>,
+}
+
+/// Composites one channel of one pixel. `i` camera, `n` new background, `e` estimated real
+/// background, `a` alpha (255 = person).
+///
+/// The camera sees `i = a*F + (1-a)*B` (person colour F, real background B). We want
+/// `a*F + (1-a)*N = i + (1-a)*(N - B)`. B is only known approximately: right at the outer edge
+/// (small alpha) the pixel is mostly background, so `i` itself is the best estimate; further in,
+/// the background is hidden and the smooth estimate `e` is used: `B ~ i + a*(e - i)`.
+#[inline(always)]
+fn matte(i: u8, n: u8, e: u8, a: u8) -> i32 {
+    let (i, n, e, a) = (i as i32, n as i32, e as i32, a as i32);
+    let b = i + a * (e - i) / 255;
+    (i + (255 - a) * (n - b) / 255).clamp(0, 255)
+}
+
+/// Plain alpha blend of one channel.
+#[inline(always)]
+fn blend(f: u8, b: u8, a: u8) -> i32 {
+    let (f, b, a) = (f as u32, b as u32, a as u32);
+    ((f * a + b * (255 - a) + 127) / 255) as i32
 }
 
 /// Blends `fg` over the background layers and writes packed YUYV (BT.601, limited range).
 /// With `layers = None` the frame is converted unchanged. Width must be even.
 pub fn composite_to_yuyv(fg: &[u8], layers: Option<&Layers<'_>>, out: &mut [u8]) {
     #[inline(always)]
-    fn blend(f: u8, b: u8, m: u8) -> i32 {
-        let (f, b, m) = (f as u32, b as u32, m as u32);
-        ((f * m + b * (255 - m) + 127) / 255) as i32
-    }
-    #[inline(always)]
-    fn px(f: &[u8; 6], e: &[u8; 6], b: &[u8; 6], m: u8, o: usize) -> [i32; 3] {
-        // Fully opaque: the camera pixel (sharpest). Partial: the edge foreground estimate.
-        let src = if m == 255 { f } else { e };
-        [
-            blend(src[o], b[o], m),
-            blend(src[o + 1], b[o + 1], m),
-            blend(src[o + 2], b[o + 2], m),
-        ]
+    fn px(f: &[u8; 6], n: &[u8; 6], e: Option<&[u8; 6]>, a: u8, o: usize) -> [i32; 3] {
+        match (a, e) {
+            (255, _) => [f[o], f[o + 1], f[o + 2]].map(i32::from),
+            (0, _) => [n[o], n[o + 1], n[o + 2]].map(i32::from),
+            (_, Some(e)) => std::array::from_fn(|c| matte(f[o + c], n[o + c], e[o + c], a)),
+            (_, None) => std::array::from_fn(|c| blend(f[o + c], n[o + c], a)),
+        }
     }
 
     let pairs = fg.len() / 6;
     let out = &mut out[..pairs * 4];
     let fg6 = fg.as_chunks::<6>().0;
-    match layers {
-        None => {
-            for (o, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(fg6) {
-                write_yuyv(
-                    o,
-                    [p[0], p[1], p[2]].map(i32::from),
-                    [p[3], p[4], p[5]].map(i32::from),
-                );
-            }
+    let Some(l) = layers else {
+        for (o, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(fg6) {
+            write_yuyv(
+                o,
+                [p[0], p[1], p[2]].map(i32::from),
+                [p[3], p[4], p[5]].map(i32::from),
+            );
         }
-        Some(l) => {
-            let edge = l.edge_fg.unwrap_or(fg).as_chunks::<6>().0;
-            for ((((o, f), e), b), m) in out
-                .as_chunks_mut::<4>()
-                .0
-                .iter_mut()
-                .zip(fg6)
-                .zip(edge)
-                .zip(l.bg.as_chunks::<6>().0)
-                .zip(l.mask.as_chunks::<2>().0)
-            {
-                write_yuyv(o, px(f, e, b, m[0], 0), px(f, e, b, m[1], 3));
-            }
-        }
+        return;
+    };
+    let bg6 = l.bg.as_chunks::<6>().0;
+    let est6 = l.real_bg.map(|e| e.as_chunks::<6>().0);
+    for (k, ((o, f), m)) in out
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(fg6)
+        .zip(l.mask.as_chunks::<2>().0)
+        .enumerate()
+    {
+        let (n, e) = (&bg6[k], est6.map(|e| &e[k]));
+        write_yuyv(o, px(f, n, e, m[0], 0), px(f, n, e, m[1], 3));
     }
 }
 
@@ -422,7 +405,7 @@ mod tests {
         let layers = Layers {
             bg: &bg,
             mask: &[255, 0],
-            edge_fg: None,
+            real_bg: None,
         };
         composite_to_yuyv(&fg, Some(&layers), &mut out);
         assert_eq!((out[0], out[2]), (235, 16));
@@ -448,6 +431,21 @@ mod tests {
             let v = bg[(y * w as usize + x) * 3];
             assert!((97..=103).contains(&v), "x={x}: {v}");
         }
+    }
+
+    #[test]
+    fn matte_endpoints_and_background_swap() {
+        // Transparent: new background. Opaque: camera pixel.
+        assert_eq!(matte(90, 200, 30, 0), 200);
+        assert_eq!(matte(90, 200, 30, 255), 90);
+        // Partial over a background that matches the estimate: swapping in a brighter new
+        // background brightens the pixel, and a darker one darkens it (no old-background fringe).
+        let i = 100; // camera: half person, half real background ~ estimate 60
+        assert!(matte(i, 255, 60, 128) > i as i32);
+        assert!(matte(i, 0, 60, 128) < i as i32);
+        // New background equal to the estimate: stays close to the camera pixel (the estimate
+        // is trusted only partly at alpha 0.5, hence not exact).
+        assert!((matte(i, 60, 60, 128) - i as i32).abs() <= 10);
     }
 
     #[test]

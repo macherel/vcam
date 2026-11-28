@@ -10,7 +10,8 @@
 //! - **Robust Video Matting** (`models/rvm_mobilenetv3_fp32.onnx`, see
 //!   `scripts/fetch-rvm.sh`): a real matting model with recurrent state, so it uses previous
 //!   frames to stay stable. Inputs `src [1,3,H,W]`, recurrent states `r1i..r4i`, and
-//!   `downsample_ratio`; outputs alpha `pha [1,1,H,W]` and the next states `r1o..r4o`. Much
+//!   `downsample_ratio`; outputs alpha `pha [1,1,H,W]` and the next states `r1o..r4o` (its
+//!   foreground estimate `fgr` is not used: the compositor keeps the sharper camera pixels). Much
 //!   better edges (hair, neck, ears) and background/chair separation, at a higher CPU cost.
 
 use std::path::Path;
@@ -125,18 +126,7 @@ impl Segmenter {
 
     /// Runs the model on a full-size RGB24 frame and writes the `width * height` person
     /// alpha/probability (0..1) into `mask`.
-    ///
-    /// RVM also estimates the person's colours with the background removed; that goes into `fgr`
-    /// as RGB24 at mask resolution (left empty for other models). Blending with it instead of the
-    /// raw frame where alpha is partial keeps background colours out of the soft edges.
-    pub fn run(
-        &mut self,
-        rgb: &[u8],
-        w: u32,
-        h: u32,
-        mask: &mut [f32],
-        fgr: &mut Vec<u8>,
-    ) -> Result<()> {
+    pub fn run(&mut self, rgb: &[u8], w: u32, h: u32, mask: &mut [f32]) -> Result<()> {
         let src = ImageRef::new(w, h, rgb, PixelType::U8x3)?;
         self.resizer.resize(
             &src,
@@ -158,7 +148,6 @@ impl Segmenter {
 
         match self.kind {
             ModelKind::Selfie => {
-                fgr.clear();
                 let outputs = self.session.run(ort::inputs![src])?;
                 copy_mask(outputs[0].try_extract_tensor::<f32>()?.1, mask)
             }
@@ -179,17 +168,6 @@ impl Segmenter {
                     state.0 = dims;
                     state.1.clear();
                     state.1.extend_from_slice(data);
-                }
-                // Planar f32 [1,3,H,W] -> interleaved RGB24.
-                let planes = outputs["fgr"].try_extract_tensor::<f32>()?.1;
-                if planes.len() != n * 3 {
-                    bail!("fgr has {} values, expected {}", planes.len(), n * 3);
-                }
-                let (r, rest) = planes.split_at(n);
-                let (g, b) = rest.split_at(n);
-                fgr.resize(n * 3, 0);
-                for (i, px) in fgr.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-                    *px = [r[i], g[i], b[i]].map(|c| (c * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
                 }
                 copy_mask(outputs["pha"].try_extract_tensor::<f32>()?.1, mask)
             }
