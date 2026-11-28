@@ -512,6 +512,9 @@ fn main() -> Result<()> {
         camera_cfg,
         output_cfg,
         camera_retry_at: None,
+        readers: None,
+        idle_since: None,
+        last_placeholder: Instant::now(),
         active: None,
         loading: None,
         in_flight: false,
@@ -527,6 +530,8 @@ fn main() -> Result<()> {
         engine.activate(seg, path)?;
     }
     engine.update_playback();
+    engine.watch_readers();
+    engine.shared.update_status(|st| st.camera_active = true);
 
     log::info!("running ({mode:?}), press Ctrl+C to stop");
     install_signal_handlers();
@@ -550,7 +555,7 @@ fn main() -> Result<()> {
                     engine.handle_device_request(req);
                 }
             },
-            default(Duration::from_millis(500)) => engine.retry_camera(),
+            default(Duration::from_millis(100)) => engine.manage_camera(),
         }
     }
     // Ctrl+C / SIGTERM: drop everything in order, so the camera gets its original settings back,
@@ -559,6 +564,9 @@ fn main() -> Result<()> {
     drop(engine);
     Ok(())
 }
+
+/// How long the camera stays on after the last app stops reading the virtual camera.
+const IDLE_GRACE: Duration = Duration::from_secs(3);
 
 /// Set by SIGINT/SIGTERM.
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -695,6 +703,11 @@ struct Engine {
     camera_cfg: CameraSettings,
     output_cfg: OutputSettings,
     camera_retry_at: Option<Instant>,
+    /// Apps reading the virtual camera (`None`: not reported, camera always on).
+    readers: Option<u32>,
+    /// When the last reader left (the camera closes after `IDLE_GRACE`).
+    idle_since: Option<Instant>,
+    last_placeholder: Instant,
     active: Option<ActiveModel>,
     /// A model being loaded on a background thread (the active one keeps running meanwhile).
     loading: Option<(ModelChoice, PathBuf, Receiver<Result<segment::Segmenter>>)>,
@@ -716,6 +729,10 @@ struct Engine {
 impl Engine {
     /// Renders and outputs one camera frame. Returns `false` once `--dump` is done.
     fn process_frame(&mut self, frame: capture::Frame) -> Result<bool> {
+        self.manage_camera();
+        if self.capture.is_none() {
+            return Ok(true); // the camera was just turned off
+        }
         self.sync_settings();
         self.poll_model_switch()?;
         if (frame.width, frame.height) != (self.width, self.height) {
@@ -818,26 +835,119 @@ impl Engine {
         self.shared.update_status(|st| {
             st.last_error = Some(msg);
             st.fps = 0.0;
+            st.camera_active = false;
         });
     }
 
-    /// Reopens a lost camera (e.g. unplugged and plugged back in).
-    fn retry_camera(&mut self) {
-        if self.capture.is_some() || self.camera_retry_at.is_none_or(|t| Instant::now() < t) {
-            return;
+    /// Starts reader tracking on a (newly opened) virtual camera.
+    fn watch_readers(&mut self) {
+        self.readers = match &mut self.sink {
+            Some(Sink::Camera(cam)) => {
+                if cam.watch_readers() {
+                    Some(cam.poll_readers().unwrap_or(0))
+                } else {
+                    log::info!(
+                        "this v4l2loopback doesn't report its readers: the camera stays on all \
+                         the time"
+                    );
+                    None
+                }
+            }
+            _ => None, // --dump
+        };
+        let readers = self.readers;
+        self.shared.update_status(|st| st.readers = readers);
+    }
+
+    /// Whether the real camera should be running: while an app reads the virtual camera, or the
+    /// web UI preview is open (someone is looking). Always when readers aren't reported.
+    fn camera_wanted(&self) -> bool {
+        match (&self.sink, self.readers) {
+            (Some(Sink::Camera(_)), Some(n)) => n > 0 || self.shared.preview_wanted(),
+            _ => true,
         }
-        match start_camera(&self.camera_cfg, self.width, self.height) {
-            Ok(c) => {
-                log::info!("camera {} is back", self.camera_cfg.device);
-                let status = camera_status(&self.camera_cfg, &c.info);
-                self.capture = Some(c);
-                self.camera_retry_at = None;
+    }
+
+    /// Opens the camera when someone watches, closes it (after a grace period, as apps sometimes
+    /// restart their stream) when nobody does, and keeps the virtual camera fed while it's off so
+    /// that apps still list it. Called every frame and at least every 100 ms.
+    fn manage_camera(&mut self) {
+        if let Some(Sink::Camera(cam)) = &self.sink
+            && let Some(n) = cam.poll_readers()
+            && Some(n) != self.readers
+        {
+            log::info!("virtual camera readers: {n}");
+            self.readers = Some(n);
+            self.shared.update_status(|st| st.readers = Some(n));
+        }
+        let now = Instant::now();
+        if self.camera_wanted() {
+            self.idle_since = None;
+            if self.capture.is_none() && self.camera_retry_at.is_none_or(|t| now >= t) {
+                self.open_camera();
+            }
+        } else if self.capture.is_some() {
+            let since = *self.idle_since.get_or_insert(now);
+            if now.duration_since(since) >= IDLE_GRACE {
+                log::info!("no app is using the virtual camera: turning the camera off");
+                let _ = self.drain();
+                self.capture = None;
+                self.idle_since = None;
                 self.shared.update_status(|st| {
-                    st.camera = status;
-                    st.last_error = None;
+                    st.camera_active = false;
+                    st.fps = 0.0;
                 });
             }
-            Err(_) => self.camera_retry_at = Some(Instant::now() + Duration::from_secs(2)),
+        }
+        if self.capture.is_none() {
+            self.feed_placeholder(now);
+        }
+    }
+
+    fn open_camera(&mut self) {
+        match start_camera(&self.camera_cfg, self.width, self.height) {
+            Ok(c) => {
+                log::info!("camera on ({})", self.camera_cfg.device);
+                let status = camera_status(&self.camera_cfg, &c.info);
+                self.capture = Some(c);
+                let was_retrying = self.camera_retry_at.take().is_some();
+                self.shared.update_status(|st| {
+                    st.camera = status;
+                    st.camera_active = true;
+                    if was_retrying {
+                        st.last_error = None;
+                    }
+                });
+            }
+            Err(e) => {
+                let msg = format!("camera {} can't be opened: {e:#}", self.camera_cfg.device);
+                if self.camera_retry_at.is_none() {
+                    log::error!("{msg}; retrying");
+                }
+                self.camera_retry_at = Some(Instant::now() + Duration::from_secs(2));
+                self.shared.update_status(|st| st.last_error = Some(msg));
+            }
+        }
+    }
+
+    /// While the camera is off: a dark frame 10 times a second, so the virtual camera stays
+    /// listed by apps (with exclusive_caps, v4l2loopback only shows it while it's fed).
+    fn feed_placeholder(&mut self, now: Instant) {
+        if now.duration_since(self.last_placeholder) < Duration::from_millis(100) {
+            return;
+        }
+        self.last_placeholder = now;
+        let Some(sink @ Sink::Camera(_)) = &mut self.sink else {
+            return;
+        };
+        let res = (|| -> Result<()> {
+            for px in sink.next_frame()?.as_chunks_mut::<4>().0 {
+                *px = [16, 128, 16, 128]; // black in YUYV
+            }
+            sink.submit().map(|_| ())
+        })();
+        if let Err(e) = res {
+            log::warn!("feeding the virtual camera failed: {e:#}");
         }
     }
 
@@ -877,6 +987,7 @@ impl Engine {
             self.sink = None;
             self.sink = Some(open_sink(&output, self.fps, self.dump.as_ref())?);
             self.output_cfg = output;
+            self.watch_readers();
             let status = output_status(&self.output_cfg, self.dump.is_some());
             self.shared.update_status(|st| st.output = status);
             if size_changed {

@@ -352,6 +352,12 @@ pub struct Status {
     pub last_error: Option<String>,
     /// Where changes are saved, `null` when saving is disabled (`--no-save`).
     pub settings_file: Option<String>,
+    /// How many apps are reading the virtual camera, `null` if the driver doesn't report it
+    /// (then the camera stays on).
+    pub readers: Option<u32>,
+    /// Whether the real camera is open. It is only used while an app reads the virtual camera
+    /// (or the web UI preview is open); otherwise vcam feeds a placeholder and the camera is off.
+    pub camera_active: bool,
     /// Whether video backgrounds can be used (they need ffmpeg).
     pub video_backgrounds: bool,
     /// Width / height of the maneki-neko artwork (to draw its outline in a UI).

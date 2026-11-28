@@ -21,6 +21,8 @@ pub struct VirtualCam {
     free: Vec<u32>,
     current: Option<u32>,
     frame_size: usize,
+    /// The client-usage event type the driver accepted, once subscribed.
+    usage_event: Option<u32>,
 }
 
 struct MappedBuffer {
@@ -113,6 +115,7 @@ impl VirtualCam {
             free: Vec::new(),
             current: None,
             frame_size,
+            usage_event: None,
         };
         for index in 0..req.count {
             let mut buf = sys::Buffer::new(index);
@@ -194,6 +197,48 @@ impl VirtualCam {
     }
 }
 
+impl VirtualCam {
+    /// Asks v4l2loopback to report how many apps are reading this device ("client usage"
+    /// events). Returns `false` if the driver doesn't support it.
+    ///
+    /// The event's type differs between versions: upstream uses PRIVATE_START + 0x08E00000 + 1,
+    /// while e.g. Ubuntu's 0.12.7 build uses PRIVATE_START itself; both are tried.
+    pub fn watch_readers(&mut self) -> bool {
+        for ty in sys::EVENT_CLIENT_USAGE_TYPES {
+            let mut sub: sys::EventSubscription = unsafe { mem::zeroed() };
+            sub.type_ = ty;
+            sub.flags = sys::EVENT_SUB_FL_SEND_INITIAL; // also send the current count right away
+            if sys::ioctl(&self.fd, sys::VIDIOC_SUBSCRIBE_EVENT, &mut sub).is_ok() {
+                self.usage_event = Some(ty);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The latest reader count reported since the last call, if any (never blocks).
+    pub fn poll_readers(&self) -> Option<u32> {
+        let mut latest = None;
+        loop {
+            let mut pfd = libc::pollfd {
+                fd: self.fd.as_raw_fd(),
+                events: libc::POLLPRI,
+                revents: 0,
+            };
+            if unsafe { libc::poll(&mut pfd, 1, 0) } <= 0 || pfd.revents & libc::POLLPRI == 0 {
+                return latest;
+            }
+            let mut ev: sys::Event = unsafe { mem::zeroed() };
+            if sys::ioctl(&self.fd, sys::VIDIOC_DQEVENT, &mut ev).is_err() {
+                return latest;
+            }
+            if Some(ev.type_) == self.usage_event {
+                latest = Some(u32::from_ne_bytes(ev.data[..4].try_into().unwrap()));
+            }
+        }
+    }
+}
+
 impl Drop for VirtualCam {
     fn drop(&mut self) {
         let mut ty = sys::BUF_TYPE_VIDEO_OUTPUT as libc::c_int;
@@ -233,6 +278,34 @@ mod sys {
     pub const VIDIOC_STREAMON: u64 = iow(18, size_of::<libc::c_int>());
     pub const VIDIOC_STREAMOFF: u64 = iow(19, size_of::<libc::c_int>());
     pub const VIDIOC_S_PARM: u64 = iowr(22, size_of::<StreamParm>());
+    pub const VIDIOC_DQEVENT: u64 = ior(89, size_of::<Event>());
+    pub const VIDIOC_SUBSCRIBE_EVENT: u64 = iow(90, size_of::<EventSubscription>());
+
+    /// v4l2loopback's "client usage" event type, carrying the number of readers as a u32:
+    /// upstream (V4L2_EVENT_PRIVATE_START + 0x08E00000 + 1), then older builds (PRIVATE_START).
+    pub const EVENT_CLIENT_USAGE_TYPES: [u32; 2] = [0x0800_0000 + 0x08E0_0000 + 1, 0x0800_0000];
+    pub const EVENT_SUB_FL_SEND_INITIAL: u32 = 1;
+
+    #[repr(C)]
+    pub struct EventSubscription {
+        pub type_: u32,
+        pub id: u32,
+        pub flags: u32,
+        pub reserved: [u32; 5],
+    }
+
+    /// `struct v4l2_event` (the 64-byte payload union is 8-byte aligned).
+    #[repr(C)]
+    pub struct Event {
+        pub type_: u32,
+        _pad: u32,
+        pub data: [u8; 64],
+        pub pending: u32,
+        pub sequence: u32,
+        pub timestamp: libc::timespec,
+        pub id: u32,
+        pub reserved: [u32; 8],
+    }
 
     #[repr(C)]
     pub struct Capability {
@@ -328,6 +401,8 @@ mod sys {
     const _: () = assert!(size_of::<StreamParm>() == 204);
     const _: () = assert!(size_of::<RequestBuffers>() == 20);
     const _: () = assert!(size_of::<Buffer>() == 88);
+    const _: () = assert!(size_of::<EventSubscription>() == 32);
+    const _: () = assert!(size_of::<Event>() == 136);
 
     pub fn ioctl<T>(fd: &OwnedFd, req: u64, arg: &mut T) -> io::Result<()> {
         loop {

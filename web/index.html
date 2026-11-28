@@ -230,6 +230,7 @@
       </div>
       <dl class="stats">
         <dt>Camera</dt><dd id="s-camera">–</dd>
+        <dt>In use</dt><dd id="s-use">–</dd>
         <dt>Format</dt><dd id="s-format">–</dd>
         <dt>Output</dt><dd id="s-output">–</dd>
         <dt>Model</dt><dd id="s-model">–</dd>
@@ -469,6 +470,12 @@ function renderStatus() {
   $("m-seg").textContent = config && config.mode !== "passthrough" ? status.segmentation_ms.toFixed(1) : "–";
   const c = status.camera, o = status.output;
   $("s-camera").textContent = `${c.name} (${c.device})`;
+  const n = status.readers;
+  $("s-use").textContent =
+    n === null ? "always on (the virtual camera doesn't report its viewers)"
+    : n > 0 ? `on: ${n} app${n > 1 ? "s" : ""} using the virtual camera`
+    : status.camera_active ? "on for this preview (no app is using the virtual camera)"
+    : "off: no app is using the virtual camera";
   $("s-format").textContent = `${c.format} ${c.width}×${c.height}` +
     (config && (config.camera.width !== c.width || config.camera.height !== c.height)
       ? ` (asked ${config.camera.width}×${config.camera.height})` : "");

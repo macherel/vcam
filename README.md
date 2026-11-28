@@ -188,6 +188,15 @@ camera image is scaled (and cropped to fill) to the output resolution, so the tw
 - **Output changes** (virtual camera device or resolution) reopen the virtual camera.
   v4l2loopback refuses a new resolution while an app is reading it, so close the call first.
 
+**Camera only when needed.** vcam opens the real camera only while some app reads the virtual
+camera, or while the web UI's preview is open. When the last app stops, the camera, and its
+light, turn off after 3 seconds, and segmentation stops. Meanwhile vcam keeps feeding the virtual
+camera a cheap black placeholder: with `exclusive_caps=1`, v4l2loopback only lists the virtual
+camera in apps while it's fed. When an app starts reading, the camera turns back on within a
+fraction of a second. This relies on v4l2loopback's "client usage" events (Ubuntu's 0.12.7 build
+and newer upstream versions have them). Without them, or with `--dump`, the camera stays on.
+`/api/status` reports `readers` and `camera_active`.
+
 **Steady frame rate.** Many webcams lower their frame rate in low light to expose longer: brighter,
 but jerky (often 10 fps in the evening). vcam turns that off by default, which is the camera's
 `exposure_dynamic_framerate` control, so you keep 30 fps with a somewhat darker picture. The
