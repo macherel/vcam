@@ -902,6 +902,7 @@ impl Engine {
         if self.capture.is_none() {
             self.feed_placeholder(now);
         }
+        self.update_playback();
     }
 
     fn open_camera(&mut self) {
@@ -1097,10 +1098,11 @@ impl Engine {
         }
     }
 
-    /// Animated backgrounds only play while they are shown.
+    /// Animated backgrounds only play while they are shown (and video backgrounds' ffmpeg only
+    /// runs then): in image mode, while the camera is on.
     fn update_playback(&self) {
         if let Some(bg) = &self.background {
-            bg.set_playing(self.settings.mode == Mode::Image);
+            bg.set_playing(self.settings.mode == Mode::Image && self.capture.is_some());
         }
     }
 
