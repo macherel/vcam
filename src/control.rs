@@ -47,6 +47,53 @@ pub const SMOOTHING_MAX: f32 = 0.95;
 pub const WIDTH_RANGE: std::ops::RangeInclusive<u32> = 160..=3840;
 pub const HEIGHT_RANGE: std::ops::RangeInclusive<u32> = 120..=2160;
 pub const FPS_RANGE: std::ops::RangeInclusive<u32> = 1..=60;
+/// Longest `camera_idle_timeout`, in seconds.
+pub const IDLE_TIMEOUT_MAX: f32 = 600.0;
+
+/// How long the camera stays on after the last app stops reading the virtual camera: a number of
+/// seconds (0-600), or `"never"` to keep it on all the time.
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(untagged)]
+pub enum IdleTimeout {
+    #[schema(example = 3.0)]
+    Seconds(f32),
+    Never(Never),
+}
+
+/// The `"never"` of [`IdleTimeout`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Never {
+    Never,
+}
+
+impl IdleTimeout {
+    pub const NEVER: Self = Self::Never(Never::Never);
+
+    /// Whether it's a valid number of seconds (or never).
+    pub fn is_valid(self) -> bool {
+        match self {
+            Self::Seconds(s) => (0.0..=IDLE_TIMEOUT_MAX).contains(&s),
+            Self::Never(_) => true,
+        }
+    }
+
+    /// Parses `SECONDS` or `never` (command line).
+    pub fn parse(s: &str) -> Result<Self, String> {
+        let s = s.trim();
+        let t = if s.eq_ignore_ascii_case("never") {
+            Self::NEVER
+        } else {
+            Self::Seconds(s.parse().map_err(|_| "expected a number of seconds or \"never\"")?)
+        };
+        if !t.is_valid() {
+            return Err(format!(
+                "expected a number of seconds between 0 and {IDLE_TIMEOUT_MAX}, or \"never\""
+            ));
+        }
+        Ok(t)
+    }
+}
 
 /// The real camera to read from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -150,6 +197,10 @@ pub struct Settings {
     pub smoothing: f32,
     /// Active segmentation model, `null` when segmentation is unavailable.
     pub model: Option<ModelChoice>,
+    /// Seconds the camera stays on after the last app stops reading the virtual camera (covers
+    /// apps that briefly close and reopen their stream), 0-600: 0 turns it off right away,
+    /// `"never"` keeps it on all the time.
+    pub camera_idle_timeout: IdleTimeout,
     /// Whether a background is set (required for `mode: image`).
     pub has_background_image: bool,
     /// What kind of background is set, `null` if none.
@@ -170,6 +221,7 @@ pub struct SettingsPatch {
     #[schema(minimum = 0.0, maximum = 0.95)]
     pub smoothing: Option<f32>,
     pub model: Option<ModelChoice>,
+    pub camera_idle_timeout: Option<IdleTimeout>,
     /// Switches/reconfigures the camera. Applied before answering; on failure the previous
     /// camera keeps running and the request fails with 409.
     pub camera: Option<CameraPatch>,
@@ -228,6 +280,15 @@ impl Settings {
                 )));
             }
             s.smoothing = v;
+        }
+        if let Some(v) = patch.camera_idle_timeout {
+            if !v.is_valid() {
+                return Err(PatchError::Invalid(format!(
+                    "camera_idle_timeout must be between 0 and {IDLE_TIMEOUT_MAX} seconds, or \
+                     \"never\""
+                )));
+            }
+            s.camera_idle_timeout = v;
         }
         if let Some(m) = patch.model {
             if !available.contains(&m) {
@@ -595,6 +656,7 @@ pub(crate) mod tests {
             blur_radius: 6,
             smoothing: 0.5,
             model: Some(ModelChoice::Rvm),
+            camera_idle_timeout: IdleTimeout::Seconds(3.0),
             has_background_image: false,
             background_kind: None,
             camera: CameraSettings {
@@ -648,6 +710,18 @@ pub(crate) mod tests {
             },
             SettingsPatch {
                 smoothing: Some(-0.1),
+                ..Default::default()
+            },
+            SettingsPatch {
+                camera_idle_timeout: Some(IdleTimeout::Seconds(-1.0)),
+                ..Default::default()
+            },
+            SettingsPatch {
+                camera_idle_timeout: Some(IdleTimeout::Seconds(601.0)),
+                ..Default::default()
+            },
+            SettingsPatch {
+                camera_idle_timeout: Some(IdleTimeout::Seconds(f32::NAN)),
                 ..Default::default()
             },
         ] {

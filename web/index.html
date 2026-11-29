@@ -356,6 +356,12 @@
         instead of slowing down to brighten it.</p>
     </div>
     <div class="field">
+      <label class="sub" for="cam-idle">Turn the camera off</label>
+      <select id="cam-idle"></select>
+      <p class="hint">After the last app stops using the virtual camera. A short delay avoids
+        turning the camera off and on when an app briefly restarts its stream.</p>
+    </div>
+    <div class="field">
       <label for="out-device">Virtual camera</label>
       <select id="out-device"></select>
     </div>
@@ -494,6 +500,7 @@ function renderStatus() {
   $("s-use").textContent =
     n === null ? "always on (the virtual camera doesn't report its viewers)"
     : n > 0 ? `on: ${n} app${n > 1 ? "s" : ""} using the virtual camera`
+    : config && config.camera_idle_timeout === "never" ? "always on (set to never turn off)"
     : status.camera_active ? "on for this preview (no app is using the virtual camera)"
     : "off: no app is using the virtual camera";
   $("s-format").textContent = `${c.format} ${c.width}×${c.height}` +
@@ -854,8 +861,18 @@ function fill(select, options) {
 }
 
 function currentDevices() {
-  return devForm || { camera: { ...config.camera }, output: { ...config.output } };
+  return devForm || {
+    camera: { ...config.camera },
+    output: { ...config.output },
+    camera_idle_timeout: config.camera_idle_timeout,
+  };
 }
+
+const IDLE_CHOICES = [0, 1, 3, 5, 10, 30, 60, 300, 600, "never"];
+const idleText = (s) => s === "never" ? "Never (keep it on)"
+  : s === 0 ? "Right away"
+  : s < 60 ? `After ${s} second${s === 1 ? "" : "s"}`
+  : `After ${+(s / 60).toFixed(1)} minute${s === 60 ? "" : "s"}`;
 
 function renderDevices() {
   if (!config) return;
@@ -923,6 +940,11 @@ function renderDevices() {
   }
   fill($("out-size"), outSizes);
 
+  const idle = d.camera_idle_timeout;
+  const idleOpts = IDLE_CHOICES.map((t) => option(t, idleText(t), t === idle));
+  if (!IDLE_CHOICES.includes(idle)) idleOpts.unshift(option(idle, idleText(idle), true));
+  fill($("cam-idle"), idleOpts);
+
   $("dev-apply").disabled = !devForm;
   $("dev-reset").hidden = !devForm;
 }
@@ -951,11 +973,17 @@ function onDeviceInput(e) {
   }
   const rates = frameRates(modes, camera.width, camera.height);
   if (rates && !rates.includes(camera.fps)) camera.fps = rates[0]; // keep the rate if offered, else the highest
-  devForm = { camera, output: { device: $("out-device").value, width: ow, height: oh } };
-  if (JSON.stringify(devForm) === JSON.stringify({ camera: config.camera, output: config.output })) devForm = null;
+  devForm = {
+    camera,
+    output: { device: $("out-device").value, width: ow, height: oh },
+    camera_idle_timeout: $("cam-idle").value === "never" ? "never" : Number($("cam-idle").value),
+  };
+  if (JSON.stringify(devForm) === JSON.stringify({
+    camera: config.camera, output: config.output, camera_idle_timeout: config.camera_idle_timeout,
+  })) devForm = null;
   renderDevices();
 }
-for (const id of ["cam-device", "cam-format", "cam-size", "cam-fps", "cam-steady", "out-device", "out-size"]) {
+for (const id of ["cam-device", "cam-format", "cam-size", "cam-fps", "cam-steady", "cam-idle", "out-device", "out-size"]) {
   $(id).addEventListener("change", onDeviceInput);
 }
 

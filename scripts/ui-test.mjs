@@ -236,6 +236,17 @@ try {
     check(st2.camera.width === 1280 && (await api("/api/config")).camera.format === "auto", "back to Auto 1280x720");
   }
 
+  // 9. Devices card: when the camera turns off once no app uses it.
+  check((await options("cam-idle")).includes("never"), "the camera-off menu offers Never");
+  for (const [v, want] of [["never", "never"], ["10", 10], ["3", 3]]) {
+    await setSelect("cam-idle", v);
+    await sleep(100);
+    check(!(await evaluate(`document.getElementById("dev-apply").disabled`)), `choosing ${v} enables Apply`);
+    await click("#dev-apply");
+    await sleep(1000);
+    check((await api("/api/config")).camera_idle_timeout === want, `Apply saves camera_idle_timeout = ${v}`);
+  }
+
   check(consoleErrors.length === 0, `no JavaScript errors${consoleErrors.length ? ": " + consoleErrors.join("; ") : ""}`);
 } catch (e) {
   console.log("FAIL exception:", e.message);

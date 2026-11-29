@@ -4,7 +4,8 @@
 //! Saves runtime settings (and the background image) so they survive restarts.
 //!
 //! Layout of the config directory (default `$XDG_CONFIG_HOME/vcam`, i.e. `~/.config/vcam`):
-//! - `settings.json`: mode, blur strength, smoothing, model, camera and output devices;
+//! - `settings.json`: mode, blur strength, smoothing, model, camera idle timeout, camera and
+//!   output devices;
 //! - `background`: the original uploaded image, animation or video file (re-fitted to the output
 //!   size at startup).
 //!
@@ -20,8 +21,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::control::{
-    BLUR_RADIUS_RANGE, CameraSettings, FPS_RANGE, HEIGHT_RANGE, Mode, ModelChoice, OutputSettings,
-    SMOOTHING_MAX, Settings, WIDTH_RANGE,
+    BLUR_RADIUS_RANGE, CameraSettings, FPS_RANGE, HEIGHT_RANGE, IdleTimeout, Mode, ModelChoice,
+    OutputSettings, SMOOTHING_MAX, Settings, WIDTH_RANGE,
 };
 use crate::overlay::{OverlaySettings, SIZE_RANGE};
 
@@ -36,6 +37,7 @@ pub struct Saved {
     pub blur_radius: Option<u32>,
     pub smoothing: Option<f32>,
     pub model: Option<ModelChoice>,
+    pub camera_idle_timeout: Option<IdleTimeout>,
     pub camera: Option<CameraSettings>,
     pub output: Option<OutputSettings>,
     pub overlay: Option<OverlaySettings>,
@@ -63,6 +65,16 @@ impl Saved {
                 self.smoothing
             );
             self.smoothing = None;
+        }
+        if self
+            .camera_idle_timeout
+            .is_some_and(|t| !t.is_valid())
+        {
+            log::warn!(
+                "ignoring saved camera_idle_timeout {:?} (out of range)",
+                self.camera_idle_timeout
+            );
+            self.camera_idle_timeout = None;
         }
         let size_ok = |w: u32, h: u32| {
             WIDTH_RANGE.contains(&w)
@@ -140,6 +152,7 @@ impl Store {
             blur_radius: Some(s.blur_radius),
             smoothing: Some(s.smoothing),
             model: s.model,
+            camera_idle_timeout: Some(s.camera_idle_timeout),
             camera: Some(s.camera.clone()),
             output: Some(s.output.clone()),
             overlay: Some(s.overlay.clone()),
@@ -273,6 +286,7 @@ mod tests {
                 blur_radius: Some(12),
                 smoothing: Some(0.3),
                 model: Some(ModelChoice::Mediapipe),
+                camera_idle_timeout: Some(IdleTimeout::Seconds(3.0)),
                 camera: Some(settings().camera),
                 output: Some(settings().output),
                 overlay: Some(settings().overlay),
@@ -301,6 +315,7 @@ mod tests {
         fs::write(
             store.settings_path(),
             r#"{"mode":"blur","blur_radius":999,"smoothing":0.2,"future_field":1,
+                "camera_idle_timeout":-5,
                 "camera":{"device":"/dev/video0","format":"auto","width":1280,"height":720,"fps":99},
                 "output":{"device":"/dev/video10","width":1920,"height":1080}}"#,
         )
@@ -309,6 +324,7 @@ mod tests {
         assert_eq!(saved.mode, Some(Mode::Blur));
         assert_eq!(saved.blur_radius, None);
         assert_eq!(saved.smoothing, Some(0.2));
+        assert_eq!(saved.camera_idle_timeout, None);
         assert_eq!(saved.camera, None); // fps 99 is out of range
         assert_eq!(saved.output.unwrap().width, 1920);
 

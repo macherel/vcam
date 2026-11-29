@@ -25,8 +25,8 @@ use ort::environment::Environment;
 
 use background::{Background, VideoFile};
 use control::{
-    CameraSettings, CameraStatus, Mode, ModelChoice, ModelStatus, OutputSettings, OutputStatus,
-    Settings, Shared, Status,
+    CameraSettings, CameraStatus, IdleTimeout, Mode, ModelChoice, ModelStatus, OutputSettings,
+    OutputStatus, Settings, Shared, Status,
 };
 use effects::{Blur, MaskRefiner};
 
@@ -101,10 +101,10 @@ struct Args {
     smoothing: f32,
 
     /// How long the camera stays on after the last app stops reading the virtual camera, in
-    /// seconds (it covers apps that briefly close and reopen their stream). 0 turns it off right
-    /// away.
-    #[arg(long, value_name = "SECONDS", default_value_t = 3.0, value_parser = parse_seconds)]
-    camera_idle_timeout: f64,
+    /// seconds, 0-600 (it covers apps that briefly close and reopen their stream). 0 turns it off
+    /// right away, "never" keeps it on all the time. Default: the saved setting, else 3.
+    #[arg(long, value_name = "SECONDS|never", default_value = "3", value_parser = IdleTimeout::parse)]
+    camera_idle_timeout: IdleTimeout,
 
     /// Address of the web UI and REST API. Keep it on 127.0.0.1: the API has no authentication.
     #[arg(long, default_value = "127.0.0.1:8137")]
@@ -167,14 +167,6 @@ fn default_model_size(cam_w: u32, cam_h: u32) -> (u32, u32) {
 /// The command-line value if it was typed, else the saved one, else the command-line default.
 fn prefer<T>(typed: bool, cli: T, saved: Option<T>) -> T {
     if typed { cli } else { saved.unwrap_or(cli) }
-}
-
-fn parse_seconds(s: &str) -> Result<f64, String> {
-    let v: f64 = s.trim().parse().map_err(|_| "expected a number of seconds")?;
-    if !v.is_finite() || !(0.0..=86400.0).contains(&v) {
-        return Err("expected a number of seconds between 0 and 86400".into());
-    }
-    Ok(v)
 }
 
 fn parse_size(s: &str) -> Result<(u32, u32), String> {
@@ -299,6 +291,11 @@ fn main() -> Result<()> {
     let mode_was_saved = !typed("mode") && saved.mode.is_some();
     let blur_radius = prefer(typed("blur_radius"), args.blur_radius, saved.blur_radius);
     let smoothing = prefer(typed("smoothing"), args.smoothing, saved.smoothing);
+    let camera_idle_timeout = prefer(
+        typed("camera_idle_timeout"),
+        args.camera_idle_timeout,
+        saved.camera_idle_timeout,
+    );
 
     // Devices: the command line, then saved settings. If the saved devices can't be opened (e.g. a
     // USB camera that isn't plugged in), fall back to the command-line/default ones.
@@ -488,6 +485,7 @@ fn main() -> Result<()> {
         blur_radius,
         smoothing: smoothing.clamp(0.0, control::SMOOTHING_MAX),
         model: initial.as_ref().map(|(s, _)| choice_of(s.kind)),
+        camera_idle_timeout,
         has_background_image: background.is_some(),
         background_kind: background.as_ref().map(|b| b.kind),
         camera: camera_cfg.clone(),
@@ -527,7 +525,6 @@ fn main() -> Result<()> {
         output_cfg,
         camera_retry_at: None,
         readers: None,
-        idle_grace: Duration::from_secs_f64(args.camera_idle_timeout),
         idle_since: None,
         last_placeholder: Instant::now(),
         active: None,
@@ -717,9 +714,7 @@ struct Engine {
     camera_retry_at: Option<Instant>,
     /// Apps reading the virtual camera (`None`: not reported, camera always on).
     readers: Option<u32>,
-    /// How long the camera stays on after the last reader leaves (`--camera-idle-timeout`).
-    idle_grace: Duration,
-    /// When the last reader left (the camera closes after `idle_grace`).
+    /// When the last reader left (the camera closes after `settings.camera_idle_timeout`).
     idle_since: Option<Instant>,
     last_placeholder: Instant,
     active: Option<ActiveModel>,
@@ -874,10 +869,15 @@ impl Engine {
     }
 
     /// Whether the real camera should be running: while an app reads the virtual camera, or the
-    /// web UI preview is open (someone is looking). Always when readers aren't reported.
+    /// web UI preview is open (someone is looking). Always when readers aren't reported, or when
+    /// the camera is set to never turn off.
     fn camera_wanted(&self) -> bool {
         match (&self.sink, self.readers) {
-            (Some(Sink::Camera(_)), Some(n)) => n > 0 || self.shared.preview_wanted(),
+            (Some(Sink::Camera(_)), Some(n)) => {
+                n > 0
+                    || self.shared.preview_wanted()
+                    || self.settings.camera_idle_timeout == IdleTimeout::NEVER
+            }
             _ => true,
         }
     }
@@ -886,6 +886,8 @@ impl Engine {
     /// restart their stream) when nobody does, and keeps the virtual camera fed while it's off so
     /// that apps still list it. Called every frame and at least every 100 ms.
     fn manage_camera(&mut self) {
+        // Settings are otherwise applied per frame, and there are none while the camera is off.
+        self.sync_settings();
         if let Some(Sink::Camera(cam)) = &self.sink
             && let Some(n) = cam.poll_readers()
             && Some(n) != self.readers
@@ -902,7 +904,11 @@ impl Engine {
             }
         } else if self.capture.is_some() {
             let since = *self.idle_since.get_or_insert(now);
-            if now.duration_since(since) >= self.idle_grace {
+            let grace = match self.settings.camera_idle_timeout {
+                IdleTimeout::Seconds(s) => Duration::from_secs_f32(s),
+                IdleTimeout::Never(_) => Duration::MAX, // not reached: the camera is wanted
+            };
+            if now.duration_since(since) >= grace {
                 log::info!("no app is using the virtual camera: turning the camera off");
                 let _ = self.drain();
                 self.capture = None;
