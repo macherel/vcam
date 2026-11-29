@@ -8,6 +8,7 @@ mod capture;
 mod control;
 mod effects;
 mod output;
+mod nekos;
 mod overlay;
 mod persist;
 mod segment;
@@ -499,11 +500,16 @@ fn main() -> Result<()> {
         model: initial.as_ref().map(|(s, p)| model_status(s, p)),
         available_models: files.available(),
         video_backgrounds: background::ffmpeg_available(),
-        overlay_aspect: overlay::ASPECT,
-        overlay_styles: overlay::NekoStyle::ALL.to_vec(),
         ..Default::default()
     };
-    let (shared, device_rx) = Shared::new(settings, background, status, store);
+    // User maneki-neko images are read from the config directory even with --no-save.
+    let nekos = nekos::Library::new(
+        args.config_dir
+            .clone()
+            .or_else(persist::Store::default_dir)
+            .map(|d| d.join(nekos::FOLDER)),
+    );
+    let (shared, device_rx) = Shared::new(settings, background, status, store, nekos.clone());
     if !args.no_http {
         api::serve(args.http, shared.clone())?;
     }
@@ -535,7 +541,7 @@ fn main() -> Result<()> {
         background: shared.background(),
         seen_generation: shared.generation(),
         stats: Stats::default(),
-        overlay: overlay::Overlay::new(),
+        overlay: overlay::Overlay::new(nekos),
         bg_scratch: Vec::new(),
     };
     if let Some((seg, path)) = initial {

@@ -17,7 +17,8 @@ use utoipa::ToSchema;
 
 use crate::background::{Background, BackgroundKind};
 use crate::capture::InputFormat;
-use crate::overlay::{NekoStyle, OverlaySettings, SIZE_RANGE};
+use crate::nekos::Library;
+use crate::overlay::{OverlaySettings, SIZE_RANGE};
 use crate::persist::Store;
 
 /// Background effect.
@@ -243,7 +244,8 @@ pub struct OverlayPatch {
     #[schema(minimum = 0.05, maximum = 1.0)]
     pub size: Option<f32>,
     pub wave: Option<bool>,
-    pub style: Option<NekoStyle>,
+    /// A built-in style or the file name of a user image (see `GET /api/nekos`).
+    pub style: Option<String>,
 }
 
 /// Why a settings change was rejected.
@@ -363,7 +365,9 @@ impl Settings {
             ov.y = o.y.unwrap_or(ov.y);
             ov.size = o.size.unwrap_or(ov.size);
             ov.wave = o.wave.unwrap_or(ov.wave);
-            ov.style = o.style.unwrap_or(ov.style);
+            if let Some(st) = &o.style {
+                ov.style = st.clone();
+            }
         }
         Ok(s)
     }
@@ -421,10 +425,6 @@ pub struct Status {
     pub camera_active: bool,
     /// Whether video backgrounds can be used (they need ffmpeg).
     pub video_backgrounds: bool,
-    /// Width / height of the maneki-neko artwork (to draw its outline in a UI).
-    pub overlay_aspect: f32,
-    /// Available maneki-neko styles (artwork at `/nekos/<style>.svg`).
-    pub overlay_styles: Vec<NekoStyle>,
 }
 
 /// The camera actually in use (the camera may not support the exact requested size).
@@ -481,6 +481,8 @@ pub struct Shared {
     preview_until_ms: AtomicU64,
     /// Where settings are saved (None: not saved).
     store: Option<Store>,
+    /// Maneki-neko artwork (built-in and the user's).
+    pub nekos: Library,
 }
 
 impl Shared {
@@ -489,6 +491,7 @@ impl Shared {
         background: Option<Background>,
         mut status: Status,
         store: Option<Store>,
+        nekos: Library,
     ) -> (Arc<Self>, crossbeam_channel::Receiver<DeviceRequest>) {
         status.settings_file = store
             .as_ref()
@@ -508,6 +511,7 @@ impl Shared {
             preview: Mutex::new(None),
             preview_until_ms: AtomicU64::new(0),
             store,
+            nekos,
         });
         (shared, device_rx)
     }
@@ -887,6 +891,7 @@ pub(crate) mod tests {
             None,
             Status::default(),
             None,
+            Library::new(None),
         );
         let g = shared.generation();
         let s = shared.set_background(None, None);

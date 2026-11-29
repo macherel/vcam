@@ -35,7 +35,8 @@ use crate::control::{
     OutputSettings, OutputStatus, OverlayPatch, PatchError, Settings, SettingsPatch, Shared,
     Status,
 };
-use crate::overlay::{NekoStyle, OverlaySettings};
+use crate::nekos::{self, NekoInfo, NekoList};
+use crate::overlay::OverlaySettings;
 
 /// Largest accepted background image upload.
 const MAX_UPLOAD: usize = 300 * 1024 * 1024;
@@ -59,7 +60,10 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         get_background,
         delete_background,
         get_preview,
-        get_devices
+        get_devices,
+        get_nekos,
+        add_neko,
+        delete_neko
     ),
     components(schemas(
         Settings,
@@ -77,7 +81,8 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         OutputPatch,
         OverlaySettings,
         OverlayPatch,
-        NekoStyle,
+        NekoInfo,
+        NekoList,
         InputFormat,
         DeviceList,
         CameraDevice,
@@ -107,11 +112,10 @@ fn error(status: StatusCode, msg: impl Into<String>) -> Response {
 
 /// Builds the router (separate from [`serve`] so tests can drive it directly).
 pub fn router(shared: Arc<Shared>) -> Router {
-    // Maneki-neko artwork, e.g. /nekos/kuro.svg.
+    // Built-in maneki-neko artwork, e.g. /nekos/kuro.svg.
     let svg = |axum::extract::Path(file): axum::extract::Path<String>| async move {
-        let style = file.strip_suffix(".svg").and_then(NekoStyle::from_name);
-        match style {
-            Some(st) => (
+        match file.strip_suffix(".svg").and_then(nekos::builtin_svg) {
+            Some(svg) => (
                 [
                     (
                         header::CONTENT_TYPE,
@@ -122,7 +126,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
                         HeaderValue::from_static("max-age=86400"),
                     ),
                 ],
-                st.svg(),
+                svg,
             )
                 .into_response(),
             None => error(StatusCode::NOT_FOUND, "no such maneki-neko style"),
@@ -139,10 +143,18 @@ pub fn router(shared: Arc<Shared>) -> Router {
                 .layer(DefaultBodyLimit::max(MAX_UPLOAD)),
         )
         .route("/preview", get(get_preview))
-        .route("/devices", get(get_devices));
+        .route("/devices", get(get_devices))
+        .route(
+            "/nekos",
+            get(get_nekos)
+                .post(add_neko)
+                .layer(DefaultBodyLimit::max(21 * 1024 * 1024)),
+        )
+        .route("/nekos/{id}", axum::routing::delete(delete_neko));
     Router::new()
         .route("/", get(|| async { Html(INDEX_HTML) }))
         .route("/nekos/{file}", get(svg))
+        .route("/nekos/custom/{file}", get(custom_neko))
         .nest("/api", api)
         .merge(SwaggerUi::new("/docs").url("/api/openapi.json", ApiDoc::openapi()))
         .with_state(shared)
@@ -177,6 +189,141 @@ pub fn serve(addr: SocketAddr, shared: Arc<Shared>) -> Result<()> {
             });
         })?;
     Ok(())
+}
+
+/// Maneki-neko styles: the built-in ones, then the image files in the user's folder
+/// (`<config dir>/nekos`: SVG, PNG, JPEG, WebP or GIF), read again on every call. Use an `id` as
+/// `overlay.style` in `PATCH /api/config`.
+#[utoipa::path(
+    get,
+    path = "/api/nekos",
+    tag = "config",
+    responses((status = 200, description = "Available styles", body = NekoList))
+)]
+async fn get_nekos(State(shared): State<Arc<Shared>>) -> Response {
+    let lib = shared.nekos.clone();
+    match tokio::task::spawn_blocking(move || lib.list()).await {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Query of `POST /api/nekos`.
+#[derive(serde::Deserialize, utoipa::IntoParams)]
+struct AddNekoQuery {
+    /// The image's file name; the style is named after it (made unique, with the extension of the
+    /// actual format).
+    name: Option<String>,
+}
+
+/// Adds a maneki-neko image (SVG, PNG, JPEG, WebP or GIF, at most 20 MB) to the user's folder.
+/// The raw file is the request body. Answers with the new style; use its `id` as
+/// `overlay.style`.
+#[utoipa::path(
+    post,
+    path = "/api/nekos",
+    tag = "config",
+    params(AddNekoQuery),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream"),
+    responses(
+        (status = 201, description = "Added", body = NekoInfo),
+        (status = 400, description = "Not a usable image", body = ApiError)
+    )
+)]
+async fn add_neko(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Query(q): axum::extract::Query<AddNekoQuery>,
+    body: Bytes,
+) -> Response {
+    let lib = shared.nekos.clone();
+    let name = q.name.unwrap_or_default();
+    match tokio::task::spawn_blocking(move || lib.add(&name, body.to_vec())).await {
+        Ok(Ok(info)) => {
+            log::info!("added maneki-neko {:?}", info.id);
+            (StatusCode::CREATED, Json(info)).into_response()
+        }
+        Ok(Err(e)) => error(StatusCode::BAD_REQUEST, e),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Deletes a maneki-neko image from the user's folder. If it was the one shown, the cat goes
+/// back to the default style.
+#[utoipa::path(
+    delete,
+    path = "/api/nekos/{id}",
+    tag = "config",
+    params(("id" = String, Path, description = "The style's id (the image's file name)")),
+    responses(
+        (status = 200, description = "Deleted; the updated configuration", body = Settings),
+        (status = 400, description = "A built-in style", body = ApiError),
+        (status = 404, description = "No such image", body = ApiError)
+    )
+)]
+async fn delete_neko(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    let lib = shared.nekos.clone();
+    let target = id.clone();
+    match tokio::task::spawn_blocking(move || lib.remove(&target)).await {
+        Ok(Ok(())) => log::info!("deleted maneki-neko {id:?}"),
+        Ok(Err(nekos::RemoveError::BuiltIn)) => {
+            return error(StatusCode::BAD_REQUEST, "built-in styles can't be deleted");
+        }
+        Ok(Err(nekos::RemoveError::NotFound)) => {
+            return error(StatusCode::NOT_FOUND, "no such maneki-neko image");
+        }
+        Ok(Err(nekos::RemoveError::Io(e))) => return error(StatusCode::CONFLICT, e),
+        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+    if shared.settings().overlay.style == id {
+        let patch = SettingsPatch {
+            overlay: Some(OverlayPatch {
+                style: Some(nekos::DEFAULT_STYLE.into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        if let Err(e) = shared.update_settings(&patch) {
+            return patch_error(e);
+        }
+    }
+    Json(shared.settings()).into_response()
+}
+
+/// A user's maneki-neko image, as is. SVGs are sandboxed (no scripts, no external loads).
+async fn custom_neko(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Path(file): axum::extract::Path<String>,
+) -> Response {
+    let Some(path) = shared.nekos.custom_path(&file) else {
+        return error(StatusCode::NOT_FOUND, "no such maneki-neko image");
+    };
+    match tokio::task::spawn_blocking(move || std::fs::read(path)).await {
+        Ok(Ok(bytes)) => (
+            [
+                (
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static(nekos::content_type(&file)),
+                ),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+                (
+                    header::X_CONTENT_TYPE_OPTIONS,
+                    HeaderValue::from_static("nosniff"),
+                ),
+                (
+                    header::CONTENT_SECURITY_POLICY,
+                    HeaderValue::from_static(
+                        "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
+                    ),
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        _ => error(StatusCode::NOT_FOUND, "no such maneki-neko image"),
+    }
 }
 
 /// Instance information: camera, output, model, frame rate and timings.
@@ -236,6 +383,17 @@ async fn patch_config(
     };
     // Device changes are applied by the video loop first (with rollback on failure); the rest of
     // the patch is committed only if that worked.
+    if let Some(style) = patch.overlay.as_ref().and_then(|o| o.style.as_ref())
+        && !shared.nekos.exists(style)
+    {
+        let folder = shared.nekos.dir().map_or("the config directory's nekos folder".into(), |d| {
+            d.display().to_string()
+        });
+        return error(
+            StatusCode::CONFLICT,
+            format!("no maneki-neko named {style:?} (built-in styles, or image files in {folder})"),
+        );
+    }
     let _guard = shared.device_lock.lock().await;
     let current = shared.settings();
     let wanted = match current.patched(&patch, &shared.available_models) {
@@ -493,6 +651,7 @@ mod tests {
                 ..Default::default()
             },
             store,
+            crate::nekos::Library::new(None),
         );
         // Stand-in for the video loop: accepts device changes, except opening /dev/zero.
         std::thread::spawn(move || {

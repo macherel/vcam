@@ -1,0 +1,680 @@
+//! Maneki-neko artwork: the built-in styles, plus the user's own images in `<config dir>/nekos/`.
+//!
+//! A style is named by an id: the built-in names (`classic`, `kuro`...) or the file name of an
+//! image in the folder (`my-cat.png`). User images can be SVG, PNG, JPEG, WebP or GIF; animated
+//! GIF, WebP and PNG (APNG) play in a loop. The folder is read again each time styles are listed, so files can be added, replaced
+//! or removed while vcam runs.
+//!
+//! The paw beckons when the artwork is an SVG with the same "paw rig" as the built-in cats: a
+//! group `<g id="paw" transform="rotate(0 X Y)">` holding the raised paw, rotated around (X, Y).
+
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use resvg::usvg;
+use serde::Serialize;
+use utoipa::ToSchema;
+
+/// The built-in styles: id, display name, artwork. All original art in `web/nekos/`.
+const BUILTIN: [(&str, &str, &str); 6] = [
+    ("classic", "Classic", include_str!("../web/nekos/classic.svg")),
+    ("kuro", "Kuro", include_str!("../web/nekos/kuro.svg")),
+    ("kin", "Kin", include_str!("../web/nekos/kin.svg")),
+    ("sakura", "Sakura", include_str!("../web/nekos/sakura.svg")),
+    ("chibi", "Chibi", include_str!("../web/nekos/chibi.svg")),
+    ("neon", "Neon", include_str!("../web/nekos/neon.svg")),
+];
+
+pub const DEFAULT_STYLE: &str = "classic";
+/// Name of the user's folder inside the config directory.
+pub const FOLDER: &str = "nekos";
+/// User images larger than this are ignored (they're drawn at a few hundred pixels anyway).
+const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
+/// Largest accepted width or height of a user bitmap.
+const MAX_SIDE: u32 = 4096;
+/// Limits for animations: frames, and their total decoded size (at their own size).
+const MAX_FRAMES: usize = 300;
+const MAX_ANIMATION_BYTES: usize = 256 * 1024 * 1024;
+const EXTENSIONS: [&str; 6] = ["svg", "png", "jpg", "jpeg", "webp", "gif"];
+
+/// The SVG of a built-in style.
+pub fn builtin_svg(id: &str) -> Option<&'static str> {
+    BUILTIN.iter().find(|b| b.0 == id).map(|b| b.2)
+}
+
+/// A style that can be chosen.
+#[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
+pub struct NekoInfo {
+    /// Value for `overlay.style`: a built-in name, or the file name of a user image.
+    #[schema(example = "classic")]
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Where the artwork is served (user images carry a version, so edits show up).
+    #[schema(example = "/nekos/classic.svg")]
+    pub url: String,
+    /// Width / height of the artwork.
+    pub aspect: f32,
+    /// Whether the paw can beckon (built-in styles, and SVGs with the paw rig).
+    pub waves: bool,
+    /// Whether it's an animation (GIF, WebP or PNG), which plays in a loop.
+    pub animated: bool,
+    /// Whether it comes from the user's folder.
+    pub custom: bool,
+}
+
+/// The available styles and where users can add their own.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct NekoList {
+    /// The folder read for user images (`<config dir>/nekos`), `null` if there is no config
+    /// directory. It may not exist yet.
+    pub folder: Option<String>,
+    pub styles: Vec<NekoInfo>,
+}
+
+/// Loaded artwork, ready to render.
+pub enum Art {
+    Svg { text: String, paw: Option<PawRig> },
+    /// Straight (not premultiplied) RGBA.
+    Raster(image::RgbaImage),
+    /// Frames (straight RGBA, all the same size) with how long each is shown.
+    Animated(Vec<(image::RgbaImage, Duration)>),
+}
+
+/// What a listing shows about artwork.
+struct Shape {
+    aspect: f32,
+    waves: bool,
+    animated: bool,
+}
+
+/// Where the paw's rotation is written in an SVG, so frames can rotate it.
+pub struct PawRig {
+    /// Byte range of the `transform="..."` attribute to replace.
+    range: std::ops::Range<usize>,
+    cx: f32,
+    cy: f32,
+}
+
+impl Art {
+    /// The SVG with the paw rotated by `degrees` (the text as is without a paw rig).
+    pub fn svg_with_paw(&self, degrees: f32) -> Option<String> {
+        let Art::Svg { text, paw } = self else {
+            return None;
+        };
+        Some(match paw {
+            Some(p) => format!(
+                "{}transform=\"rotate({degrees:.2} {} {})\"{}",
+                &text[..p.range.start],
+                p.cx,
+                p.cy,
+                &text[p.range.end..]
+            ),
+            None => text.clone(),
+        })
+    }
+}
+
+/// Finds `<... id="paw" ... transform="rotate(0 X Y)" ...>` (the first such tag: `id="paw"` may
+/// also appear in comments).
+fn find_paw_rig(svg: &str) -> Option<PawRig> {
+    svg.match_indices(r#"id="paw""#)
+        .find_map(|(id, _)| paw_rig_at(svg, id))
+}
+
+fn paw_rig_at(svg: &str, id: usize) -> Option<PawRig> {
+    let tag_start = svg[..id].rfind('<')?;
+    let tag_end = id + svg[id..].find('>')?;
+    let tag = &svg[tag_start..tag_end];
+    let attr = tag.find("transform=\"")?;
+    let value_start = attr + "transform=\"".len();
+    let value_len = tag[value_start..].find('"')?;
+    let value = tag[value_start..value_start + value_len].trim();
+    let args = value.strip_prefix("rotate(")?.strip_suffix(')')?;
+    let nums: Vec<f32> = args
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse().ok())
+        .collect::<Option<_>>()?;
+    let [angle, cx, cy] = nums[..] else {
+        return None;
+    };
+    (angle == 0.0).then(|| PawRig {
+        range: tag_start + attr..tag_start + value_start + value_len + 1,
+        cx,
+        cy,
+    })
+}
+
+fn svg_options(dir: Option<&Path>) -> usvg::Options<'static> {
+    usvg::Options {
+        // Lets a user SVG reference images next to it.
+        resources_dir: dir.map(Path::to_path_buf),
+        ..Default::default()
+    }
+}
+
+/// The built-in styles and the user's folder.
+#[derive(Clone, Debug)]
+pub struct Library {
+    dir: Option<PathBuf>,
+}
+
+impl Library {
+    /// `dir` is the user's folder (`<config dir>/nekos`), if any.
+    pub fn new(dir: Option<PathBuf>) -> Self {
+        Self { dir }
+    }
+
+    pub fn dir(&self) -> Option<&Path> {
+        self.dir.as_deref()
+    }
+
+    /// The file of a user style, if `id` is a valid image file name (the file may not exist).
+    pub fn custom_path(&self, id: &str) -> Option<PathBuf> {
+        let dir = self.dir.as_ref()?;
+        let valid_name = !id.is_empty()
+            && id.len() <= 255
+            && !id.starts_with('.')
+            && !id.contains(['/', '\\', '\0']);
+        (valid_name && extension(id).is_some()).then(|| dir.join(id))
+    }
+
+    /// Whether `id` names a built-in style or an existing user image.
+    pub fn exists(&self, id: &str) -> bool {
+        builtin_svg(id).is_some() || self.custom_path(id).is_some_and(|p| p.is_file())
+    }
+
+    /// When a user image was last changed (`None` for built-ins and missing files).
+    pub fn modified(&self, id: &str) -> Option<SystemTime> {
+        let p = self.custom_path(id)?;
+        std::fs::metadata(p).and_then(|m| m.modified()).ok()
+    }
+
+    /// Built-in styles first, then the user's images by name. Unusable files are skipped (and
+    /// logged).
+    pub fn list(&self) -> NekoList {
+        let mut styles: Vec<NekoInfo> = BUILTIN
+            .iter()
+            .map(|(id, name, _)| NekoInfo {
+                id: (*id).into(),
+                name: (*name).into(),
+                url: format!("/nekos/{id}.svg"),
+                aspect: 230.0 / 250.0,
+                waves: true,
+                animated: false,
+                custom: false,
+            })
+            .collect();
+        let mut custom = Vec::new();
+        if let Some(dir) = &self.dir
+            && let Ok(entries) = std::fs::read_dir(dir)
+        {
+            for entry in entries.flatten() {
+                let Some(id) = entry.file_name().to_str().map(String::from) else {
+                    continue;
+                };
+                if self.custom_path(&id).is_none() || !entry.path().is_file() {
+                    continue;
+                }
+                // Only what's needed to list it: animations aren't decoded here.
+                match self.probe(&id) {
+                    Ok(shape) => custom.push(self.info(&id, &shape)),
+                    Err(e) => log::warn!("maneki-neko {}: {e}", entry.path().display()),
+                }
+            }
+        }
+        custom.sort_by_key(|n| n.name.to_lowercase());
+        styles.extend(custom);
+        NekoList {
+            folder: self.dir.as_ref().map(|d| d.display().to_string()),
+            styles,
+        }
+    }
+
+    fn shape(&self, art: &Art) -> Shape {
+        let ratio = |img: &image::RgbaImage| img.width() as f32 / img.height() as f32;
+        match art {
+            Art::Svg { text, paw } => {
+                let size = usvg::Tree::from_str(text, &svg_options(self.dir()))
+                    .map(|t| t.size())
+                    .ok();
+                Shape {
+                    aspect: size.map_or(1.0, |s| s.width() / s.height()),
+                    waves: paw.is_some(),
+                    animated: false,
+                }
+            }
+            Art::Raster(img) => Shape {
+                aspect: ratio(img),
+                waves: false,
+                animated: false,
+            },
+            Art::Animated(frames) => Shape {
+                aspect: ratio(&frames[0].0),
+                waves: false,
+                animated: true,
+            },
+        }
+    }
+
+    /// A user image's shape, without decoding all of an animation.
+    fn probe(&self, id: &str) -> Result<Shape, String> {
+        let (bytes, svg) = self.read_custom(id)?;
+        if svg {
+            return Ok(self.shape(&self.decode(bytes, true)?));
+        }
+        let (format, w, h) = raster_size(&bytes)?;
+        let animated = animation_frames(&bytes, format)?.is_some_and(|f| f.take(2).count() > 1);
+        Ok(Shape {
+            aspect: w as f32 / h as f32,
+            waves: false,
+            animated,
+        })
+    }
+
+    fn info(&self, id: &str, shape: &Shape) -> NekoInfo {
+        let Shape {
+            aspect,
+            waves,
+            animated,
+        } = *shape;
+        let version = self
+            .modified(id)
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis());
+        let name = Path::new(id)
+            .file_stem()
+            .map_or(id.into(), |s| s.to_string_lossy().into_owned());
+        NekoInfo {
+            id: id.into(),
+            name,
+            url: format!("/nekos/custom/{}?v={version}", url_escape(id)),
+            aspect,
+            waves,
+            animated,
+            custom: true,
+        }
+    }
+
+    /// Loads (and validates) a style's artwork.
+    pub fn load(&self, id: &str) -> Result<Art, String> {
+        if let Some(svg) = builtin_svg(id) {
+            return Ok(Art::Svg {
+                text: svg.into(),
+                paw: find_paw_rig(svg),
+            });
+        }
+        let (bytes, svg) = self.read_custom(id)?;
+        self.decode(bytes, svg)
+    }
+
+    /// A user image's bytes, and whether it's an SVG.
+    fn read_custom(&self, id: &str) -> Result<(Vec<u8>, bool), String> {
+        let path = self
+            .custom_path(id)
+            .ok_or_else(|| format!("no maneki-neko named {id:?}"))?;
+        let meta = std::fs::metadata(&path).map_err(|e| format!("can't read it: {e}"))?;
+        if meta.len() > MAX_FILE_BYTES {
+            return Err(format!(
+                "too large ({} MB, at most {} MB)",
+                meta.len() / 1_000_000,
+                MAX_FILE_BYTES / 1_000_000
+            ));
+        }
+        let bytes = std::fs::read(&path).map_err(|e| format!("can't read it: {e}"))?;
+        Ok((bytes, extension(id) == Some("svg")))
+    }
+
+    /// Decodes and validates artwork.
+    fn decode(&self, bytes: Vec<u8>, svg: bool) -> Result<Art, String> {
+        if svg {
+            let text = String::from_utf8(bytes).map_err(|_| "not a UTF-8 SVG file".to_string())?;
+            let tree = usvg::Tree::from_str(&text, &svg_options(self.dir()))
+                .map_err(|e| format!("not a valid SVG: {e}"))?;
+            if tree.size().width() <= 0.0 || tree.size().height() <= 0.0 {
+                return Err("the SVG has no size".into());
+            }
+            let paw = find_paw_rig(&text);
+            return Ok(Art::Svg { text, paw });
+        }
+        let (format, _, _) = raster_size(&bytes)?;
+        let bad = |e: image::ImageError| format!("not a supported image: {e}");
+        if let Some(frames) = animation_frames(&bytes, format)? {
+            let mut out = Vec::new();
+            let mut total = 0;
+            for frame in frames {
+                let frame = frame.map_err(bad)?;
+                let (num, den) = frame.delay().numer_denom_ms();
+                // Like browsers: very short delays (0 or 10 ms) mean 100 ms.
+                let ms = num.checked_div(den).unwrap_or(100);
+                let delay = Duration::from_millis(if ms < 20 { 100 } else { ms as u64 });
+                let img = frame.into_buffer();
+                total += img.as_raw().len();
+                if out.len() >= MAX_FRAMES || total > MAX_ANIMATION_BYTES {
+                    return Err(format!(
+                        "animation too long or too large (at most {MAX_FRAMES} frames, {} MB \
+                         decoded)",
+                        MAX_ANIMATION_BYTES / 1024 / 1024
+                    ));
+                }
+                out.push((img, delay));
+            }
+            match out.len() {
+                0 => return Err("the animation has no frames".into()),
+                1 => return Ok(Art::Raster(out.pop().unwrap().0)),
+                _ => return Ok(Art::Animated(out)),
+            }
+        }
+        let img = image::load_from_memory_with_format(&bytes, format).map_err(bad)?;
+        Ok(Art::Raster(img.to_rgba8()))
+    }
+
+    /// Adds an uploaded image to the folder (created if needed) under a free name based on
+    /// `name`, after checking that it can be drawn. Returns the new style.
+    pub fn add(&self, name: &str, bytes: Vec<u8>) -> Result<NekoInfo, String> {
+        let dir = self
+            .dir
+            .as_ref()
+            .ok_or("there is no config directory to keep the image in")?;
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Err(format!(
+                "too large (at most {} MB)",
+                MAX_FILE_BYTES / 1_000_000
+            ));
+        }
+        let svg = sniff_svg(&bytes);
+        let ext = if svg {
+            "svg"
+        } else {
+            match image::guess_format(&bytes) {
+                Ok(image::ImageFormat::Png) => "png",
+                Ok(image::ImageFormat::Jpeg) => "jpg",
+                Ok(image::ImageFormat::WebP) => "webp",
+                Ok(image::ImageFormat::Gif) => "gif",
+                _ => return Err("not an SVG, PNG, JPEG, WebP or GIF image".into()),
+            }
+        };
+        let art = self.decode(bytes.clone(), svg)?;
+        let shape = self.shape(&art);
+        // A clean file name: the uploaded name's stem, with the extension of the actual format.
+        let stem: String = Path::new(name)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .chars()
+            .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c })
+            .collect();
+        let stem = stem.trim().trim_start_matches('.').chars().take(100).collect::<String>();
+        let stem = if stem.is_empty() { "neko".to_string() } else { stem };
+        let same_ext = extension(name).is_some_and(|e| e == ext || (e == "jpeg" && ext == "jpg"));
+        let ext = if same_ext {
+            Path::new(name).extension().unwrap().to_string_lossy().into_owned()
+        } else {
+            ext.to_string()
+        };
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|e| format!("can't create {}: {e}", dir.display()))?;
+        // Never overwrite: "cat.png", then "cat (2).png"...
+        for n in 1..1000 {
+            let id = if n == 1 {
+                format!("{stem}.{ext}")
+            } else {
+                format!("{stem} ({n}).{ext}")
+            };
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(dir.join(&id));
+            match file {
+                Ok(mut f) => {
+                    use std::io::Write;
+                    if let Err(e) = f.write_all(&bytes).and_then(|_| f.sync_all()) {
+                        let _ = std::fs::remove_file(dir.join(&id));
+                        return Err(format!("can't save it: {e}"));
+                    }
+                    return Ok(self.info(&id, &shape));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("can't save it: {e}")),
+            }
+        }
+        Err("too many files with that name".into())
+    }
+
+    /// Deletes a user image. Built-in styles can't be removed.
+    pub fn remove(&self, id: &str) -> Result<(), RemoveError> {
+        if builtin_svg(id).is_some() {
+            return Err(RemoveError::BuiltIn);
+        }
+        let path = self.custom_path(id).ok_or(RemoveError::NotFound)?;
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(RemoveError::NotFound),
+            Err(e) => Err(RemoveError::Io(e.to_string())),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum RemoveError {
+    BuiltIn,
+    NotFound,
+    Io(String),
+}
+
+/// Whether the bytes look like an SVG document (XML text with an `<svg` element).
+fn sniff_svg(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(4096)];
+    let text = String::from_utf8_lossy(head);
+    let t = text.trim_start_matches('\u{feff}').trim_start();
+    t.starts_with('<') && text.contains("<svg")
+}
+
+/// A bitmap's format and size, checked against the limits.
+fn raster_size(bytes: &[u8]) -> Result<(image::ImageFormat, u32, u32), String> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let format = reader
+        .format()
+        .ok_or("not a supported image (SVG, PNG, JPEG, WebP or GIF)")?;
+    let (w, h) = reader
+        .into_dimensions()
+        .map_err(|e| format!("not a supported image: {e}"))?;
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
+        return Err(format!(
+            "{w}x{h} pixels: at most {MAX_SIDE}x{MAX_SIDE} are accepted"
+        ));
+    }
+    Ok((format, w, h))
+}
+
+/// The frames of an animated GIF, WebP or PNG (APNG); `None` for other images. A GIF may
+/// still have a single frame.
+fn animation_frames(
+    bytes: &[u8],
+    format: image::ImageFormat,
+) -> Result<Option<image::Frames<'_>>, String> {
+    use image::AnimationDecoder;
+    use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
+    use std::io::Cursor;
+    let bad = |e: image::ImageError| format!("not a supported image: {e}");
+    Ok(match format {
+        image::ImageFormat::Gif => Some(GifDecoder::new(Cursor::new(bytes)).map_err(bad)?.into_frames()),
+        image::ImageFormat::WebP => {
+            let d = WebPDecoder::new(Cursor::new(bytes)).map_err(bad)?;
+            d.has_animation().then(|| d.into_frames())
+        }
+        image::ImageFormat::Png => {
+            let d = PngDecoder::new(Cursor::new(bytes)).map_err(bad)?;
+            if d.is_apng().map_err(bad)? {
+                Some(d.apng().map_err(bad)?.into_frames())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    })
+}
+
+/// The lowercase extension of a supported image file name.
+fn extension(name: &str) -> Option<&'static str> {
+    let ext = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
+    EXTENSIONS.into_iter().find(|e| *e == ext)
+}
+
+/// The content type of a user image file.
+pub fn content_type(name: &str) -> &'static str {
+    match extension(name) {
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Percent-encodes a file name for a URL path segment.
+fn url_escape(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::persist::testutil::TempDir;
+
+    pub(crate) const RIGGED: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50" width="100" height="50">
+  <rect width="60" height="50" fill="#0a0"/>
+  <g id="paw" transform="rotate(0, 80 10)"><rect x="70" y="0" width="20" height="20" fill="#a00"/></g>
+</svg>"##;
+
+    pub(crate) fn png(w: u32, h: u32) -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(w, h, image::Rgba([0, 0, 255, 255]));
+        let mut out = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    /// A 2-frame animated GIF, `w x h`: red then green, 50 ms and 200 ms.
+    pub(crate) fn gif(w: u16, h: u16) -> Vec<u8> {
+        use image::codecs::gif::{GifEncoder, Repeat};
+        use image::{Delay, Frame, Rgba, RgbaImage};
+        let mut out = Vec::new();
+        {
+            let mut enc = GifEncoder::new(&mut out);
+            enc.set_repeat(Repeat::Infinite).unwrap();
+            for (color, ms) in [([255, 0, 0, 255], 50), ([0, 255, 0, 255], 200)] {
+                let img = RgbaImage::from_pixel(w.into(), h.into(), Rgba(color));
+                enc.encode_frame(Frame::from_parts(img, 0, 0, Delay::from_numer_denom_ms(ms, 1)))
+                    .unwrap();
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn animated_gifs_keep_their_frames_and_timing() {
+        let dir = TempDir::new("nekos-gif");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let lib = Library::new(Some(dir.0.clone()));
+        let info = lib.add("dance.gif", gif(30, 10)).unwrap();
+        assert!(info.animated && !info.waves);
+        assert_eq!(info.aspect, 3.0);
+        let listed = lib.list().styles.into_iter().find(|s| s.id == "dance.gif").unwrap();
+        assert_eq!(listed, info);
+        let Ok(Art::Animated(frames)) = lib.load("dance.gif") else {
+            panic!("an animation");
+        };
+        let delays: Vec<u128> = frames.iter().map(|f| f.1.as_millis()).collect();
+        assert_eq!(delays, [50, 200]);
+        assert_eq!(frames[1].0.get_pixel(0, 0).0, [0, 255, 0, 255]);
+        // A still PNG is not animated.
+        assert!(!lib.add("still.png", png(4, 4)).unwrap().animated);
+    }
+
+    #[test]
+    fn paw_rig_is_found_and_rotated() {
+        let rig = find_paw_rig(RIGGED).unwrap();
+        assert_eq!((rig.cx, rig.cy), (80.0, 10.0));
+        let art = Art::Svg {
+            text: RIGGED.into(),
+            paw: Some(rig),
+        };
+        let turned = art.svg_with_paw(12.5).unwrap();
+        assert!(turned.contains(r#"<g id="paw" transform="rotate(12.50 80 10)">"#));
+        for (_, _, svg) in BUILTIN {
+            let rig = find_paw_rig(svg).expect("built-in styles have the paw rig");
+            assert_eq!((rig.cx, rig.cy), (70.0, 168.0));
+        }
+        assert!(find_paw_rig(r#"<svg><g id="paw"><rect/></g></svg>"#).is_none());
+        assert!(find_paw_rig(r#"<svg><g id="paw" transform="rotate(5 1 2)"/></svg>"#).is_none());
+    }
+
+    #[test]
+    fn lists_builtins_and_valid_user_images() {
+        let dir = TempDir::new("nekos");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("Rigged.svg"), RIGGED).unwrap();
+        std::fs::write(dir.0.join("plain.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"/>"#).unwrap();
+        std::fs::write(dir.0.join("blue cat.PNG"), png(40, 20)).unwrap();
+        std::fs::write(dir.0.join("broken.png"), b"not a png").unwrap();
+        std::fs::write(dir.0.join("notes.txt"), b"hello").unwrap();
+        std::fs::write(dir.0.join(".hidden.png"), png(4, 4)).unwrap();
+        let lib = Library::new(Some(dir.0.clone()));
+        let list = lib.list();
+        let ids: Vec<&str> = list.styles.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["classic", "kuro", "kin", "sakura", "chibi", "neon", "blue cat.PNG", "plain.svg", "Rigged.svg"]
+        );
+        let get = |id: &str| list.styles.iter().find(|s| s.id == id).unwrap();
+        assert!(get("Rigged.svg").waves && get("Rigged.svg").custom);
+        assert_eq!(get("Rigged.svg").aspect, 2.0);
+        assert!(!get("plain.svg").waves);
+        assert_eq!(get("plain.svg").aspect, 0.5);
+        assert_eq!(get("blue cat.PNG").aspect, 2.0);
+        assert!(get("blue cat.PNG").url.starts_with("/nekos/custom/blue%20cat.PNG?v="));
+        assert!(get("classic").waves && !get("classic").custom);
+
+        assert!(lib.exists("kuro") && lib.exists("plain.svg"));
+        assert!(!lib.exists("missing.png") && !lib.exists("../settings.json"));
+        assert!(lib.custom_path("../x.png").is_none());
+        assert!(lib.custom_path("notes.txt").is_none());
+        assert!(matches!(lib.load("blue cat.PNG"), Ok(Art::Raster(i)) if i.width() == 40));
+        assert!(lib.load("broken.png").is_err());
+        // Uploads: validated, renamed after their real format, never overwriting.
+        let added = lib.add("../evil/blue cat.jpeg", png(10, 30)).unwrap();
+        assert_eq!(added.id, "blue cat.png");
+        assert!((added.aspect - 1.0 / 3.0).abs() < 1e-6);
+        assert_eq!(lib.add("blue cat.png", png(2, 2)).unwrap().id, "blue cat (2).png");
+        assert_eq!(lib.add("", RIGGED.as_bytes().to_vec()).unwrap().id, "neko.svg");
+        assert!(lib.add("x.png", b"garbage".to_vec()).is_err());
+        assert!(lib.add("x.svg", b"<svg nope".to_vec()).is_err());
+        assert!(!dir.0.join("x.png").exists() && !dir.0.join("x.svg").exists());
+        assert_eq!(lib.remove("blue cat (2).png"), Ok(()));
+        assert_eq!(lib.remove("blue cat (2).png"), Err(RemoveError::NotFound));
+        assert_eq!(lib.remove("classic"), Err(RemoveError::BuiltIn));
+        assert_eq!(lib.remove("../settings.json"), Err(RemoveError::NotFound));
+        assert!(Library::new(None).add("a.png", png(2, 2)).is_err());
+
+        // No folder: only the built-ins.
+        assert_eq!(Library::new(None).list().styles.len(), 6);
+    }
+}

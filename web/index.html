@@ -206,6 +206,22 @@
   .picker-list [role="option"]:hover, .picker-list [role="option"].focused { background: var(--surface-2); }
   .picker-list [role="option"].focused { border-color: var(--border); }
   .picker-list [role="option"][aria-selected="true"] { border-color: var(--accent); color: var(--text); font-weight: 600; }
+  .picker-list [role="option"] { position: relative; min-width: 0; }
+  .picker-list .neko-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .picker-list img { object-fit: contain; }
+  .neko-add .plus {
+    width: 56px; height: 61px; box-sizing: border-box; display: grid; place-items: center;
+    border: 2px dashed var(--border); border-radius: 9px; font-size: 30px; line-height: 1; color: var(--muted);
+  }
+  .neko-add:hover .plus, .neko-add.focused .plus { border-color: var(--accent); color: var(--accent); }
+  .neko-del {
+    position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%;
+    background: var(--surface); box-shadow: 0 0 0 1px var(--border); color: var(--muted);
+    font: 600 15px/22px system-ui, sans-serif; cursor: pointer; opacity: 0; transition: opacity .1s;
+  }
+  [role="option"]:hover .neko-del, [role="option"].focused .neko-del, .neko-del:focus-visible { opacity: 1; }
+  .neko-del:hover { background: var(--danger); color: #fff; box-shadow: none; }
+  @media (hover: none) { .neko-del { opacity: 1; } }
   .check { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 10px; }
   .save-hint { border-top: 1px solid var(--border); padding-top: 12px; margin: 22px 0 0; overflow-wrap: anywhere; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -314,6 +330,8 @@
               <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
             </svg>
           </button>
+          <input type="file" id="neko-file" class="sr-only" tabindex="-1" aria-hidden="true"
+                 accept="image/svg+xml,image/png,image/jpeg,image/webp,image/gif,.svg">
           <ul class="picker-list" id="neko-picker-list" role="listbox" aria-label="Maneki-neko style"
               tabindex="-1" hidden></ul>
         </div>
@@ -326,6 +344,7 @@
       <label class="sub" for="neko-size" style="display:flex;justify-content:space-between;margin-top:12px">Size <span class="value" id="neko-size-value"></span></label>
       <input type="range" id="neko-size" min="0.05" max="1" step="0.01">
       <p class="hint">It sits in the background, behind you. Drag it in the preview to move it; drag its corner to resize.</p>
+      <p class="hint" id="neko-folder-hint" hidden></p>
     </div>
 
     <p class="hint save-hint" id="save-hint"></p>
@@ -452,9 +471,13 @@ function render() {
   const ov = config.overlay;
   setPressed("neko", ov.enabled ? "on" : "off");
   renderNekoStyle(ov.style);
-  $("neko-box").style.setProperty("--neko-img", `url(/nekos/${ov.style}.svg)`);
+  const art = nekoInfo(ov.style);
+  $("neko-box").style.setProperty("--neko-img", art ? `url("${art.url}")` : "none");
   $("neko-wave").checked = ov.wave;
-  $("neko-wave").disabled = !ov.enabled;
+  $("neko-wave").disabled = !ov.enabled || (art && !art.waves);
+  $("neko-wave").parentElement.title = !art || art.waves ? ""
+    : art.animated ? "An animation plays in a loop on its own"
+    : "Only the built-in cats and SVGs with a paw rig can beckon";
   if (!dragging) $("neko-size").value = ov.size;
   $("neko-size").disabled = !ov.enabled;
   $("neko-size-value").textContent = `${Math.round($("neko-size").value * 100)}% of the height`;
@@ -628,7 +651,7 @@ function imageRect() {
 /// Same clamping as the server: the cat stays fully inside the frame.
 function clampNeko(o) {
   const r = imageRect();
-  const aspect = status ? status.overlay_aspect : 0.92;
+  const aspect = nekoAspect();
   const size = Math.min(1, Math.max(0.05, o.size));
   const wFrac = Math.min(1, (size * r.height * aspect) / r.width);
   return {
@@ -679,7 +702,7 @@ $("neko-box").addEventListener("pointermove", (e) => {
   const s = nekoDrag.start;
   const o = nekoDrag.mode === "move"
     ? { ...s, x: s.x + dx, y: s.y + dy }
-    : { ...s, size: s.size + Math.max(dy, (dx * r.width) / (r.height * (status ? status.overlay_aspect : 0.92))) };
+    : { ...s, size: s.size + Math.max(dy, (dx * r.width) / (r.height * nekoAspect())) };
   config.overlay = { ...config.overlay, ...clampNeko(o) };
   placeNekoBox(config.overlay);
   $("neko-size").value = config.overlay.size;
@@ -713,6 +736,24 @@ const NEKO_DESCRIPTIONS = {
   classic: "white calico", kuro: "black cat, gold lines", kin: "all gold",
   sakura: "pink, cherry blossom", chibi: "round, big eyes", neon: "glowing outlines",
 };
+// Styles from /api/nekos: the built-in cats, then the images in the user's folder.
+let nekos = { folder: null, styles: Object.keys(NEKO_LABELS).map((id) => ({
+  id, name: NEKO_LABELS[id], url: `/nekos/${id}.svg`, aspect: 230 / 250, waves: true, custom: false,
+})) };
+const nekoInfo = (id) => nekos.styles.find((n) => n.id === id);
+const nekoAspect = () => (config && nekoInfo(config.overlay.style)?.aspect) || 230 / 250;
+
+async function loadNekos() {
+  try { nekos = await api("GET", "/nekos"); } catch { return; }
+  const hint = $("neko-folder-hint");
+  hint.hidden = !nekos.folder;
+  if (nekos.folder) {
+    hint.textContent = `Add your own cats with "+" in the list (SVG, PNG, JPEG, WebP or GIF), ` +
+      `or put image files in ${nekos.folder}.`;
+  }
+  render();
+}
+
 const picker = {
   button: $("neko-picker-button"),
   list: $("neko-picker-list"),
@@ -720,25 +761,56 @@ const picker = {
   get options() { return [...this.list.querySelectorAll('[role="option"]')]; },
 };
 
+let renderedNekos = "";
 function renderNekoStyle(current) {
-  const styles = (status && status.overlay_styles) || Object.keys(NEKO_LABELS);
-  if (picker.list.childElementCount !== styles.length) {
-    picker.list.replaceChildren(...styles.map((st) => {
+  const signature = JSON.stringify(nekos);
+  if (signature !== renderedNekos) {
+    renderedNekos = signature;
+    picker.list.replaceChildren(...nekos.styles.map((n, i) => {
       const li = document.createElement("li");
       li.role = "option";
-      li.id = `neko-opt-${st}`;
-      li.dataset.value = st;
-      li.title = `${NEKO_LABELS[st] || st}: ${NEKO_DESCRIPTIONS[st] || ""}`;
+      // Built-in ids are safe in an element id; user file names may not be.
+      li.id = n.custom ? `neko-opt-custom-${i}` : `neko-opt-${n.id}`;
+      li.dataset.value = n.id;
+      li.title = n.custom ? `${n.name}: your ${n.animated ? "animation" : "image"} (${n.id})` : `${n.name}: ${NEKO_DESCRIPTIONS[n.id] || ""}`;
       const img = document.createElement("img");
-      img.src = `/nekos/${st}.svg`;
+      img.src = n.url;
       img.alt = "";
-      li.append(img, NEKO_LABELS[st] || st);
+      const name = document.createElement("span");
+      name.className = "neko-name";
+      name.textContent = n.name;
+      li.append(img, name);
+      if (n.custom) {
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "neko-del";
+        del.tabIndex = -1;
+        del.textContent = "×";
+        del.title = `Delete ${n.name}`;
+        del.setAttribute("aria-label", `Delete ${n.name}`);
+        li.append(del);
+      }
       return li;
     }));
+    if (nekos.folder) {
+      const add = document.createElement("li");
+      add.role = "option";
+      add.id = "neko-opt-add";
+      add.className = "neko-add";
+      add.dataset.action = "add";
+      add.title = "Add your own image (SVG, PNG, JPEG, WebP or GIF)";
+      const plus = document.createElement("span");
+      plus.className = "plus";
+      plus.textContent = "+";
+      plus.setAttribute("aria-hidden", "true");
+      add.append(plus, "Add…");
+      picker.list.append(add);
+    }
   }
   for (const o of picker.options) o.setAttribute("aria-selected", String(o.dataset.value === current));
-  $("neko-picker-img").src = `/nekos/${current}.svg`;
-  picker.button.setAttribute("aria-label", `Maneki-neko style: ${NEKO_LABELS[current] || current}`);
+  const art = nekoInfo(current);
+  $("neko-picker-img").src = art ? art.url : "";
+  picker.button.setAttribute("aria-label", `Maneki-neko style: ${art ? art.name : current}`);
 }
 
 function focusOption(i) {
@@ -769,13 +841,55 @@ function chooseStyle(st) {
   patch({ overlay: { style: st, enabled: true } }); // picking a cat also shows it
 }
 
-picker.button.addEventListener("click", () => (picker.list.hidden ? openPicker() : closePicker(true)));
+// Opening the list reads the folder again, so new images show up.
+async function openPickerFresh() {
+  openPicker();
+  await loadNekos();
+  if (!picker.list.hidden) openPicker();
+}
+picker.button.addEventListener("click", () => (picker.list.hidden ? openPickerFresh() : closePicker(true)));
 picker.button.addEventListener("keydown", (e) => {
-  if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) { e.preventDefault(); openPicker(); }
+  if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) { e.preventDefault(); openPickerFresh(); }
 });
+// The "+" option and the "×" buttons on the user's own images.
+function activate(o) {
+  if (o.dataset.action === "add") $("neko-file").click();
+  else chooseStyle(o.dataset.value);
+}
+
+async function deleteNeko(id) {
+  const n = nekoInfo(id);
+  if (!n || !n.custom || !confirm(`Delete "${n.name}"? The file ${id} is removed from ${nekos.folder}.`)) return;
+  try {
+    config = await api("DELETE", `/nekos/${encodeURIComponent(id)}`);
+    toast(`Deleted ${n.name}`);
+  } catch (e) {
+    toast(e.message);
+  }
+  await loadNekos();
+  if (!picker.list.hidden) openPicker();
+}
+
+$("neko-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const n = await api("POST", `/nekos?name=${encodeURIComponent(file.name)}`, file,
+      { "content-type": file.type || "application/octet-stream" });
+    await loadNekos();
+    chooseStyle(n.id);
+    toast(`Added ${n.name}`);
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
 picker.list.addEventListener("click", (e) => {
+  const del = e.target.closest(".neko-del");
+  if (del) { deleteNeko(del.parentElement.dataset.value); return; }
   const o = e.target.closest('[role="option"]');
-  if (o) chooseStyle(o.dataset.value);
+  if (o) activate(o);
 });
 picker.list.addEventListener("keydown", (e) => {
   const cols = 3;
@@ -783,7 +897,11 @@ picker.list.addEventListener("keydown", (e) => {
   if (e.key in moves) { e.preventDefault(); focusOption(picker.focused + moves[e.key]); }
   else if (e.key === "Home") { e.preventDefault(); focusOption(0); }
   else if (e.key === "End") { e.preventDefault(); focusOption(picker.options.length - 1); }
-  else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); chooseStyle(picker.options[picker.focused].dataset.value); }
+  else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activate(picker.options[picker.focused]); }
+  else if (e.key === "Delete" || e.key === "Backspace") {
+    const o = picker.options[picker.focused];
+    if (o && o.querySelector(".neko-del")) { e.preventDefault(); deleteNeko(o.dataset.value); }
+  }
   else if (e.key === "Escape" || e.key === "Tab") { closePicker(e.key === "Escape"); }
 });
 document.addEventListener("pointerdown", (e) => {
@@ -1067,7 +1185,7 @@ function setPreview(on) {
 }
 $("preview-on").addEventListener("change", (e) => setPreview(e.target.checked));
 
-refresh().then(loadDevices);
+refresh().then(loadDevices).then(loadNekos);
 setInterval(refresh, 1000);
 setPreview(previewOn);
 </script>

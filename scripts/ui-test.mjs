@@ -114,7 +114,12 @@ try {
   await sleep(300);
   check(!(await evaluate(`document.getElementById("neko-picker-list").hidden`)), "click opens the list");
   check(await evaluate(`document.getElementById("neko-picker-button").getAttribute("aria-expanded")`) === "true", "aria-expanded=true when open");
-  check(await evaluate(`document.querySelectorAll('#neko-picker-list [role=option]').length`) === 6, "list shows six cats");
+  const nekoList = await api("/api/nekos");
+  const shown = await evaluate(`[...document.querySelectorAll('#neko-picker-list [role=option]')].map((o) => o.dataset.value || o.dataset.action)`);
+  check(JSON.stringify(shown) === JSON.stringify([...nekoList.styles.map((n) => n.id), ...(nekoList.folder ? ["add"] : [])]),
+    `list shows every cat from /api/nekos, then "+" (${shown.length} entries)`);
+  check(await evaluate(`document.querySelectorAll('#neko-picker-list .neko-del').length`) === nekoList.styles.filter((n) => n.custom).length,
+    "only the user's own images have a delete button");
   const list = await rect("#neko-picker-list");
   const card = await rect("#settings-card");
   check(list.x >= card.x - 1 && list.x + list.w <= card.x + card.w + 1, "open list stays within the settings card");
