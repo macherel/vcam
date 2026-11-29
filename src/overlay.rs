@@ -45,7 +45,8 @@ pub struct OverlaySettings {
     /// Height, as a fraction of the frame height.
     #[schema(minimum = 0.05, maximum = 1.0, example = 0.34)]
     pub size: f32,
-    /// Whether the paw beckons.
+    /// Whether the paw beckons (or, for an animated image, whether the animation plays; off
+    /// shows its first frame).
     pub wave: bool,
     /// Which cat: a built-in style or the file name of a user image (see `GET /api/nekos`).
     #[serde(default = "default_style")]
@@ -169,8 +170,8 @@ impl Overlay {
         }
         let n = self.sprites.len();
         let animation: Duration = self.sprites.iter().map(|sp| sp.delay).sum();
-        let frame = if !animation.is_zero() {
-            // An animation plays in a loop, at its own pace.
+        let frame = if !animation.is_zero() && s.wave {
+            // An animation plays in a loop, at its own pace (`wave` off: its first frame only).
             let mut t = self.start.elapsed().as_millis() % animation.as_millis().max(1);
             let mut i = 0;
             while i + 1 < n && t >= self.sprites[i].delay.as_millis() {
@@ -537,7 +538,7 @@ mod tests {
         let (w, h) = (320, 180);
         let s = OverlaySettings {
             enabled: true,
-            wave: false, // animations play regardless
+            wave: true,
             style: "dance.gif".into(),
             ..OverlaySettings::default()
         };
@@ -553,6 +554,10 @@ mod tests {
         assert_eq!(at(&mut o, 100), 200);
         assert_eq!(at(&mut o, 260), 50);
         assert_eq!(at(&mut o, 490), 200);
+        // Not "waving": the first frame only.
+        let still = OverlaySettings { wave: false, ..s.clone() };
+        o.start = Instant::now() - Duration::from_millis(100);
+        assert_eq!(o.place(w, h, &still).unwrap().0.delay.as_millis(), 50);
     }
 
     #[test]

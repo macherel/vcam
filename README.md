@@ -185,7 +185,8 @@ frame. Each style's artwork is also served at `/nekos/<style>.svg`.
 images (or Delete on the keyboard) to remove it. The images live in `~/.config/vcam/nekos/`
 (`<config dir>/nekos/` with `--config-dir`), so you can also copy files there: SVG, PNG, JPEG,
 WebP or GIF, up to 20 MB and 4096×4096 pixels. Animated GIF, WebP and PNG (APNG) play in a loop
-at their own pace (up to 300 frames). Use transparency for anything
+at their own pace (up to 300 frames); the checkbox then reads "Play the animation", and unticking
+it shows the first frame only (`"wave": false` in the API). Use transparency for anything
 that isn't the cat. They're listed after the built-in styles, by file name, each time you open
 the menu, so there's no need to restart vcam; an edited file is picked up within a couple of
 seconds. In the API, the style is the file name (`"style": "my-cat.png"`): `GET /api/nekos`
