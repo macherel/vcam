@@ -203,7 +203,7 @@ body) adds one and `DELETE /api/nekos/my-cat.png` removes it.
 While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
 - background mode (blur, image or off);
 - blur strength;
-- a background image, animated GIF or video, by uploading or dragging it in;
+- a background image, animated GIF or video, by uploading it or dropping it on the background field or on the preview;
 - the model (RVM or MediaPipe);
 - MediaPipe smoothing;
 - the devices: camera, its format, resolution and frame rate, the virtual camera, and the output

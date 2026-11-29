@@ -252,6 +252,29 @@ try {
     check((await api("/api/config")).camera_idle_timeout === want, `Apply saves camera_idle_timeout = ${v}`);
   }
 
+  // 10. Dropping an image file on the preview makes it the background.
+  {
+    const img = join(profile, "drop-bg.png");
+    // 2x2 opaque PNG.
+    writeFileSync(img, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNQaDgARAwQCgAkDgWBfAdHdAAAAABJRU5ErkJggg==", "base64"));
+    await api("/api/background", { method: "DELETE" });
+    await evaluate(`document.querySelector(".preview").scrollIntoView({ block: "center" })`);
+    await sleep(100);
+    const r = await rect(".preview");
+    const at = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    const data = { items: [], files: [img], dragOperationsMask: 1 };
+    await send("Input.dispatchDragEvent", { type: "dragEnter", ...at, data });
+    await send("Input.dispatchDragEvent", { type: "dragOver", ...at, data });
+    await sleep(100);
+    check(await evaluate(`getComputedStyle(document.querySelector(".preview .drop-target")).display === "grid"`),
+      "dragging a file over the preview shows the drop hint");
+    await send("Input.dispatchDragEvent", { type: "drop", ...at, data });
+    await sleep(1500);
+    const cfg = await api("/api/config");
+    check(cfg.has_background_image && cfg.mode === "image", "dropping it on the preview sets the background (mode image)");
+    check(!(await evaluate(`document.querySelector(".preview").classList.contains("dropping")`)), "the drop hint goes away");
+  }
+
   check(consoleErrors.length === 0, `no JavaScript errors${consoleErrors.length ? ": " + consoleErrors.join("; ") : ""}`);
 } catch (e) {
   console.log("FAIL exception:", e.message);

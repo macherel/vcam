@@ -81,6 +81,13 @@
   .preview.off img { visibility: hidden; }
   .preview.off .overlay { place-items: start center; padding-top: 16px; font-size: 13px; }
   .stack > * + * { margin-top: 20px; }
+  /* A file dragged over the preview becomes the background. */
+  .preview .drop-target {
+    position: absolute; inset: 0; z-index: 3; display: none; place-items: center; pointer-events: none;
+    border: 2px dashed var(--accent); border-radius: 10px; font-size: 15px; font-weight: 600; color: var(--text);
+    background: color-mix(in srgb, var(--accent) 18%, color-mix(in srgb, var(--surface) 60%, transparent));
+  }
+  .preview.dropping .drop-target { display: grid; }
 
   .preview {
     position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden;
@@ -251,8 +258,9 @@
           <div class="grip" id="neko-grip"></div>
         </div>
         <div id="preview-overlay" class="overlay">Waiting for frames…</div>
+        <div class="drop-target" aria-hidden="true">Drop to use as the background</div>
       </div>
-      <p class="hint" id="out-hint">This is what video apps receive from the virtual camera.</p>
+      <p class="hint" id="out-hint">This is what video apps receive from the virtual camera. Drop an image or a video on it to use it as the background.</p>
     </section>
 
     <section class="card" id="status-card" aria-labelledby="status-title">
@@ -533,7 +541,7 @@ function renderStatus() {
   $("s-output").textContent = `${o.device} ${o.width}×${o.height}`;
   $("out-hint").textContent = o.device === "dump"
     ? "Debug mode (--dump): frames go to a file, not to a virtual camera."
-    : `This is what video apps receive from the virtual camera (${o.device}).`;
+    : `This is what video apps receive from the virtual camera (${o.device}). Drop an image or a video on it to use it as the background.`;
   $("s-model").textContent = status.model
     ? `${label(status.model.choice)} · ${status.model.input_width}×${status.model.input_height}`
     : "none (passthrough only)";
@@ -626,6 +634,32 @@ drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", (e) => {
   e.preventDefault();
   drop.classList.remove("over");
+  upload(e.dataTransfer.files[0]);
+});
+// The preview takes dropped files too. Counting enter/leave keeps the hint from flickering
+// while the pointer crosses the cat box and the overlays.
+const previewBox = document.querySelector(".preview");
+let dragDepth = 0;
+const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+previewBox.addEventListener("dragenter", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth++;
+  previewBox.classList.add("dropping");
+});
+previewBox.addEventListener("dragover", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+});
+previewBox.addEventListener("dragleave", () => {
+  if (--dragDepth <= 0) { dragDepth = 0; previewBox.classList.remove("dropping"); }
+});
+previewBox.addEventListener("drop", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  previewBox.classList.remove("dropping");
   upload(e.dataTransfer.files[0]);
 });
 $("remove-bg").addEventListener("click", async () => {
