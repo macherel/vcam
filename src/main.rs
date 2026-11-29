@@ -100,6 +100,12 @@ struct Args {
     #[arg(long, default_value_t = 0.5)]
     smoothing: f32,
 
+    /// How long the camera stays on after the last app stops reading the virtual camera, in
+    /// seconds (it covers apps that briefly close and reopen their stream). 0 turns it off right
+    /// away.
+    #[arg(long, value_name = "SECONDS", default_value_t = 3.0, value_parser = parse_seconds)]
+    camera_idle_timeout: f64,
+
     /// Address of the web UI and REST API. Keep it on 127.0.0.1: the API has no authentication.
     #[arg(long, default_value = "127.0.0.1:8137")]
     http: SocketAddr,
@@ -161,6 +167,14 @@ fn default_model_size(cam_w: u32, cam_h: u32) -> (u32, u32) {
 /// The command-line value if it was typed, else the saved one, else the command-line default.
 fn prefer<T>(typed: bool, cli: T, saved: Option<T>) -> T {
     if typed { cli } else { saved.unwrap_or(cli) }
+}
+
+fn parse_seconds(s: &str) -> Result<f64, String> {
+    let v: f64 = s.trim().parse().map_err(|_| "expected a number of seconds")?;
+    if !v.is_finite() || !(0.0..=86400.0).contains(&v) {
+        return Err("expected a number of seconds between 0 and 86400".into());
+    }
+    Ok(v)
 }
 
 fn parse_size(s: &str) -> Result<(u32, u32), String> {
@@ -513,6 +527,7 @@ fn main() -> Result<()> {
         output_cfg,
         camera_retry_at: None,
         readers: None,
+        idle_grace: Duration::from_secs_f64(args.camera_idle_timeout),
         idle_since: None,
         last_placeholder: Instant::now(),
         active: None,
@@ -564,9 +579,6 @@ fn main() -> Result<()> {
     drop(engine);
     Ok(())
 }
-
-/// How long the camera stays on after the last app stops reading the virtual camera.
-const IDLE_GRACE: Duration = Duration::from_secs(3);
 
 /// Set by SIGINT/SIGTERM.
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -705,7 +717,9 @@ struct Engine {
     camera_retry_at: Option<Instant>,
     /// Apps reading the virtual camera (`None`: not reported, camera always on).
     readers: Option<u32>,
-    /// When the last reader left (the camera closes after `IDLE_GRACE`).
+    /// How long the camera stays on after the last reader leaves (`--camera-idle-timeout`).
+    idle_grace: Duration,
+    /// When the last reader left (the camera closes after `idle_grace`).
     idle_since: Option<Instant>,
     last_placeholder: Instant,
     active: Option<ActiveModel>,
@@ -888,7 +902,7 @@ impl Engine {
             }
         } else if self.capture.is_some() {
             let since = *self.idle_since.get_or_insert(now);
-            if now.duration_since(since) >= IDLE_GRACE {
+            if now.duration_since(since) >= self.idle_grace {
                 log::info!("no app is using the virtual camera: turning the camera off");
                 let _ = self.drain();
                 self.capture = None;

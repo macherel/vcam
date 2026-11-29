@@ -235,7 +235,8 @@ camera image is scaled (and cropped to fill) to the output resolution, so the tw
 
 **Camera only when needed.** vcam opens the real camera only while some app reads the virtual
 camera, or while the web UI's preview is open. When the last app stops, the camera, and its
-light, turn off after 3 seconds, and segmentation stops. Meanwhile vcam keeps feeding the virtual
+light, turn off after 3 seconds (`--camera-idle-timeout SECONDS`; the delay covers apps that
+briefly close and reopen their stream), and segmentation stops. Meanwhile vcam keeps feeding the virtual
 camera a cheap black placeholder: with `exclusive_caps=1`, v4l2loopback only lists the virtual
 camera in apps while it's fed. When an app starts reading, the camera turns back on within a
 fraction of a second. This relies on v4l2loopback's "client usage" events (Ubuntu's 0.12.7 build
