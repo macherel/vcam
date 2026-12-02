@@ -559,6 +559,7 @@ fn main() -> Result<()> {
         stats: Stats::default(),
         overlay: overlay::Overlay::new(nekos),
         bg_scratch: Vec::new(),
+        last_bg_frame: None,
     };
     if let Some((seg, path)) = initial {
         engine.activate(seg, path)?;
@@ -756,6 +757,9 @@ struct Engine {
     overlay: overlay::Overlay,
     /// Reused buffer: the new background with the maneki-neko drawn in.
     bg_scratch: Vec<u8>,
+    /// The background frame shown last (image mode), held while a newly set animated
+    /// background starts up so the blur doesn't flash in between.
+    last_bg_frame: Option<Arc<Vec<u8>>>,
 }
 
 impl Engine {
@@ -808,12 +812,17 @@ impl Engine {
                 return Ok(true);
             };
             let real_bg = self.blur.render(&prev.rgb, mask, prev.width, prev.height)?;
-            // The background's current frame (animations advance on their own thread); blur
-            // stands in until an animation has produced its first frame.
+            // The background's current frame (animations advance on their own thread). Until a
+            // new animation or video has produced its first frame, the previous background stays
+            // up; blur only stands in when there is none.
             let bg_frame = match (&self.settings.mode, &self.background) {
-                (Mode::Image, Some(b)) => b.frame().filter(|f| f.len() == real_bg.len()),
+                (Mode::Image, Some(b)) => b
+                    .frame()
+                    .or_else(|| self.last_bg_frame.clone())
+                    .filter(|f| f.len() == real_bg.len()),
                 _ => None,
             };
+            self.last_bg_frame = bg_frame.clone();
             let mut bg = bg_frame.as_deref().map_or(real_bg, |f| &f[..]);
             // The maneki-neko lives in the scene: draw it into (a copy of) the new background, so
             // the person is composited in front of it. `real_bg` stays cat-free: it's the estimate
