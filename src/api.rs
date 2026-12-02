@@ -35,7 +35,7 @@ use crate::control::{
     OutputSettings, OutputStatus, OverlayPatch, PatchError, Settings, SettingsPatch, Shared,
     Status,
 };
-use crate::live::{self, LiveBackground, LiveStatus};
+use crate::live::{self, Favorite, LiveBackground, LiveStatus};
 use crate::nekos::{self, NekoInfo, NekoList};
 use crate::overlay::OverlaySettings;
 
@@ -59,6 +59,9 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         patch_config,
         put_background,
         put_background_url,
+        get_favorites,
+        add_favorite,
+        delete_favorite,
         get_background,
         delete_background,
         get_preview,
@@ -80,6 +83,8 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         BackgroundUrl,
         LiveBackground,
         LiveStatus,
+        Favorite,
+        NewFavorite,
         CameraSettings,
         OutputSettings,
         CameraPatch,
@@ -148,6 +153,14 @@ pub fn router(shared: Arc<Shared>) -> Router {
                 .layer(DefaultBodyLimit::max(MAX_UPLOAD)),
         )
         .route("/background/url", axum::routing::put(put_background_url))
+        .route(
+            "/background/favorites",
+            get(get_favorites).post(add_favorite),
+        )
+        .route(
+            "/background/favorites/{id}",
+            axum::routing::delete(delete_favorite),
+        )
         .route("/preview", get(get_preview))
         .route("/devices", get(get_devices))
         .route(
@@ -632,6 +645,79 @@ fn background_from_url(
     set_background(shared, &fetched.bytes, refreshed)
 }
 
+/// The favorite background links.
+#[utoipa::path(
+    get,
+    path = "/api/background/favorites",
+    tag = "config",
+    responses((status = 200, description = "The favorites, oldest first", body = Vec<Favorite>))
+)]
+async fn get_favorites(State(shared): State<Arc<Shared>>) -> Response {
+    Json(shared.favorites()).into_response()
+}
+
+/// A link to keep as a favorite.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewFavorite {
+    /// Up to 80 characters; by default, a name taken from the link.
+    #[schema(example = "Grenoble Bastille")]
+    name: Option<String>,
+    /// As in `PUT /api/background/url`.
+    #[schema(example = "https://example.com/webcam/{YYYY}/{MM}/{DD}/{hh}-{mm}.jpg")]
+    url: String,
+    /// As in `PUT /api/background/url`.
+    #[schema(minimum = 1, maximum = 1440, example = 10)]
+    refresh_minutes: Option<u32>,
+}
+
+/// Keeps a link as a favorite (use it with `PUT /api/background/url`). Adding the same link
+/// and interval again renames it. At most 100 favorites.
+#[utoipa::path(
+    post,
+    path = "/api/background/favorites",
+    tag = "config",
+    request_body = NewFavorite,
+    responses(
+        (status = 200, description = "The updated favorites", body = Vec<Favorite>),
+        (status = 400, description = "Invalid link or interval, or too many favorites", body = ApiError)
+    )
+)]
+async fn add_favorite(State(shared): State<Arc<Shared>>, Json(req): Json<NewFavorite>) -> Response {
+    let name = req.name.unwrap_or_default();
+    match tokio::task::spawn_blocking(move || {
+        shared.add_favorite(&name, &req.url, req.refresh_minutes)
+    })
+    .await
+    {
+        Ok(Ok(list)) => Json(list).into_response(),
+        Ok(Err(e)) => error(StatusCode::BAD_REQUEST, e),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Removes a favorite link (the background itself is not changed).
+#[utoipa::path(
+    delete,
+    path = "/api/background/favorites/{id}",
+    tag = "config",
+    params(("id" = u32, Path, description = "The favorite's id")),
+    responses(
+        (status = 200, description = "The updated favorites", body = Vec<Favorite>),
+        (status = 404, description = "No such favorite", body = ApiError)
+    )
+)]
+async fn delete_favorite(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Path(id): axum::extract::Path<u32>,
+) -> Response {
+    match tokio::task::spawn_blocking(move || shared.remove_favorite(id)).await {
+        Ok(Some(list)) => Json(list).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, "no such favorite"),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
 /// Thumbnail of the current background (first frame for animations and videos).
 #[utoipa::path(
     get,
@@ -964,6 +1050,56 @@ mod tests {
         assert_eq!(call(&app, req).await.0, StatusCode::OK);
         assert!(shared.settings().live_background.is_none());
         assert!(shared.status().live_background.is_none());
+    }
+
+    #[tokio::test]
+    async fn favorites() {
+        let app = router(shared());
+        let json = |method: &str, uri: &str, body: &str| {
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+        let (st, body) = call(
+            &app,
+            json(
+                "POST",
+                "/api/background/favorites",
+                r#"{"url":"https://x/Cam/{hh}-{mm}.jpg","refresh_minutes":10}"#,
+            ),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(list[0]["name"], "Cam");
+        let id = list[0]["id"].as_u64().unwrap();
+        let bad = json("POST", "/api/background/favorites", r#"{"url":"ftp://x"}"#);
+        assert_eq!(call(&app, bad).await.0, StatusCode::BAD_REQUEST);
+
+        let (st, body) = call(
+            &app,
+            Request::get("/api/background/favorites")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            list
+        );
+
+        let del = |id: u64| {
+            Request::delete(format!("/api/background/favorites/{id}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        let (st, body) = call(&app, del(id)).await;
+        assert_eq!((st, &body[..]), (StatusCode::OK, &b"[]"[..]));
+        assert_eq!(call(&app, del(id)).await.0, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

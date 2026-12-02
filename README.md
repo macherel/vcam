@@ -180,6 +180,9 @@ Uploading a file, downloading a link once or removing the background stops it.
 Pictures, videos and webcam images found online belong to their owners: use only those you have
 the right to use.
 
+**Favorites.** The ☆ button next to the link keeps it, with its update interval, under a name of
+your choice; click a favorite to use it again. They're saved in `~/.config/vcam/favorites.json`.
+
 ## Maneki-neko
 
 A beckoning lucky cat (maneki-neko) can sit in a corner of the picture. Turn it on in the web UI,
@@ -250,6 +253,7 @@ The same server provides a REST API, documented with OpenAPI:
 | `GET /api/config` | Current settings |
 | `PATCH /api/config` | Change settings, e.g. `{"mode": "blur", "blur_radius": 12}` |
 | `PUT /api/background` | Upload a background: image, animated GIF/WebP/PNG, or video |
+| `GET /api/background/favorites` / `POST` / `DELETE …/{id}` | Favorite links: list, add (`{"name", "url", "refresh_minutes"}`), remove |
 | `PUT /api/background/url` | Download the background from a link, once or every few minutes: `{"url": "https://…/{hh}-{mm}.jpg", "refresh_minutes": 10}` |
 | `GET /api/background` / `DELETE` | Thumbnail of the background / remove it |
 | `GET /api/preview` | JPEG snapshot of the current output |

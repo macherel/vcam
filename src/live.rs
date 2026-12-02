@@ -56,6 +56,84 @@ impl LiveBackground {
     }
 }
 
+/// Most favorite links kept.
+pub const MAX_FAVORITES: usize = 100;
+/// Longest favorite name, in characters.
+const MAX_NAME: usize = 80;
+
+/// A link kept to be used again as the background.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Favorite {
+    /// Identifies the favorite in `DELETE /api/background/favorites/{id}`.
+    pub id: u32,
+    #[schema(example = "Grenoble Bastille")]
+    pub name: String,
+    /// The link, placeholders included.
+    #[schema(example = "https://example.com/webcam/{YYYY}/{MM}/{DD}/{hh}-{mm}.jpg")]
+    pub url: String,
+    /// Update interval in minutes, `null` to download once.
+    #[schema(minimum = 1, maximum = 1440, example = 10)]
+    pub refresh_minutes: Option<u32>,
+}
+
+impl Favorite {
+    /// Checks the link and the interval.
+    pub fn validate(&self) -> Result<(), String> {
+        LiveBackground {
+            url: self.url.clone(),
+            refresh_minutes: self.refresh_minutes.unwrap_or(1),
+        }
+        .validate()
+    }
+}
+
+/// Adds a favorite (or renames the one with the same link and interval); returns the list.
+pub fn add_favorite(
+    list: &mut Vec<Favorite>,
+    name: &str,
+    url: &str,
+    refresh_minutes: Option<u32>,
+) -> Result<(), String> {
+    let url = url.trim();
+    let mut name: String = name.trim().chars().take(MAX_NAME).collect();
+    if name.is_empty() {
+        name = default_name(url);
+    }
+    let fav = Favorite {
+        id: list.iter().map(|f| f.id).max().map_or(1, |m| m + 1),
+        name,
+        url: url.to_string(),
+        refresh_minutes,
+    };
+    fav.validate()?;
+    if let Some(f) = list
+        .iter_mut()
+        .find(|f| f.url == fav.url && f.refresh_minutes == fav.refresh_minutes)
+    {
+        f.name = fav.name;
+        return Ok(());
+    }
+    if list.len() >= MAX_FAVORITES {
+        return Err(format!("you can keep at most {MAX_FAVORITES} favorites"));
+    }
+    list.push(fav);
+    Ok(())
+}
+
+/// A name for a link: its last meaningful path segment without placeholders, e.g.
+/// `GrenobleBastille` for `https://host/GrenobleBastille/{YYYY}/{MM}/{DD}/hd/{hh}-{mm}.jpg`.
+pub fn default_name(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+    let mut parts = rest.split('/');
+    let host = parts.next().unwrap_or(rest);
+    let segment = parts
+        .filter(|p| !p.contains('{'))
+        .map(|p| p.rsplit_once('.').map_or(p, |(stem, _)| stem))
+        .rfind(|p| p.chars().filter(|c| c.is_alphabetic()).count() >= 3);
+    segment.unwrap_or(host).chars().take(MAX_NAME).collect()
+}
+
 /// What a live background is showing (see `GET /api/status`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, ToSchema)]
 pub struct LiveStatus {
@@ -405,6 +483,35 @@ mod tests {
         assert_eq!((daily.day, daily.hour, daily.minute), (2, 0, 0));
         // 7-minute slots restart at midnight: 17:24 is minute 1044 = 149*7 + 1.
         assert_eq!(utc(slot_start(T, 7, utc)).minute, 23);
+    }
+
+    #[test]
+    fn favorites() {
+        assert_eq!(
+            default_name("https://s.example/GrenobleBastille/{YYYY}/{MM}/{DD}/hd/{hh}-{mm}.jpg"),
+            "GrenobleBastille"
+        );
+        assert_eq!(
+            default_name("https://example.com/img/beach.jpg?x=1"),
+            "beach"
+        );
+        assert_eq!(default_name("https://example.com/{hh}.jpg"), "example.com");
+
+        let mut list = Vec::new();
+        add_favorite(&mut list, "", "https://x/cam/{hh}-{mm}.jpg", Some(10)).unwrap();
+        add_favorite(&mut list, " Beach ", "https://x/beach.jpg", None).unwrap();
+        assert_eq!(list[0].name, "cam");
+        assert_eq!((list[1].id, list[1].name.as_str()), (2, "Beach"));
+        // The same link and interval again: renamed, not duplicated.
+        add_favorite(&mut list, "Camera", "https://x/cam/{hh}-{mm}.jpg", Some(10)).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "Camera");
+        // Another interval is another favorite.
+        add_favorite(&mut list, "", "https://x/cam/{hh}-{mm}.jpg", Some(5)).unwrap();
+        assert_eq!(list.len(), 3);
+        assert!(add_favorite(&mut list, "", "https://x/{HH}.jpg", None).is_err());
+        assert!(add_favorite(&mut list, "", "https://x/a.jpg", Some(0)).is_err());
+        assert_eq!(list.len(), 3);
     }
 
     #[test]

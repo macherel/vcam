@@ -7,7 +7,8 @@
 //! - `settings.json`: mode, blur strength, smoothing, matte resolution, model, camera idle timeout, camera and
 //!   output devices, maneki-neko, live background link;
 //! - `background`: the original uploaded image, animation or video file (re-fitted to the output
-//!   size at startup).
+//!   size at startup);
+//! - `favorites.json`: favorite background links.
 //!
 //! Files are written atomically (temp file + rename) and readable by the user only, since the
 //! background may be a personal photo.
@@ -25,11 +26,12 @@ use crate::control::{
     MATTE_RESOLUTION_RANGE, Mode, ModelChoice, OutputSettings, SMOOTHING_MAX, Settings,
     WIDTH_RANGE,
 };
-use crate::live::LiveBackground;
+use crate::live::{Favorite, LiveBackground};
 use crate::overlay::{OverlaySettings, SIZE_RANGE};
 
 const SETTINGS_FILE: &str = "settings.json";
 const BACKGROUND_FILE: &str = "background";
+const FAVORITES_FILE: &str = "favorites.json";
 
 /// What is stored in `settings.json`. Every field is optional so that older/partial files load.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -228,6 +230,32 @@ impl Store {
         }
     }
 
+    /// The favorite background links; invalid ones (e.g. hand-edited) are dropped.
+    pub fn load_favorites(&self) -> Result<Vec<Favorite>> {
+        let path = self.dir.join(FAVORITES_FILE);
+        let bytes = match fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
+        let list: Vec<Favorite> = serde_json::from_slice(&bytes)
+            .with_context(|| format!("parsing {}", path.display()))?;
+        Ok(list
+            .into_iter()
+            .filter(|f| {
+                f.validate()
+                    .inspect_err(|e| log::warn!("ignoring the favorite {:?}: {e}", f.name))
+                    .is_ok()
+            })
+            .collect())
+    }
+
+    pub fn save_favorites(&self, list: &[Favorite]) -> Result<()> {
+        let mut json = serde_json::to_vec_pretty(list)?;
+        json.push(b'\n');
+        self.write_atomic(FAVORITES_FILE, &json)
+    }
+
     fn write_atomic(&self, name: &str, bytes: &[u8]) -> Result<()> {
         self.create_dir()?;
         let target = self.dir.join(name);
@@ -331,6 +359,25 @@ mod tests {
         store.save_background(None).unwrap();
         assert!(store.load_background().is_none());
         store.save_background(None).unwrap(); // removing twice is fine
+    }
+
+    #[test]
+    fn favorites_round_trip() {
+        let dir = TempDir::new("favorites");
+        let store = Store::new(dir.0.clone());
+        assert!(store.load_favorites().unwrap().is_empty());
+        let mut list = Vec::new();
+        crate::live::add_favorite(&mut list, "Cam", "https://x/{hh}-{mm}.jpg", Some(10)).unwrap();
+        store.save_favorites(&list).unwrap();
+        assert_eq!(store.load_favorites().unwrap(), list);
+        // A bad entry is dropped, the others kept.
+        fs::write(
+            dir.0.join(FAVORITES_FILE),
+            r#"[{"id":1,"name":"a","url":"ftp://x","refresh_minutes":null},
+                {"id":2,"name":"b","url":"https://x/b.jpg","refresh_minutes":null}]"#,
+        )
+        .unwrap();
+        assert_eq!(store.load_favorites().unwrap()[0].name, "b");
     }
 
     #[test]

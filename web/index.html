@@ -173,6 +173,28 @@
   .url-form input { flex: 1 0 100%; }
   .url-form select { flex: 1; width: auto; }
   .url-form .btn { padding: 7px 14px; }
+  .star-btn {
+    border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--muted);
+    font: 18px/1 system-ui, sans-serif; padding: 0 10px; cursor: pointer;
+  }
+  .star-btn:hover { color: var(--accent); border-color: var(--accent); }
+  .favs { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .favs:empty { display: none; }
+  .favs li { display: flex; align-items: center; gap: 4px; border-radius: 8px; }
+  .favs li:hover, .favs li.current { background: var(--surface-2); }
+  .fav-use {
+    flex: 1; min-width: 0; display: block; text-align: left; border: 0; background: none; color: var(--text);
+    font: inherit; font-size: 14px; padding: 6px 8px; cursor: pointer; border-radius: 8px;
+  }
+  .fav-use small { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .favs li.current .fav-use::before { content: "★ "; color: var(--accent); }
+  .fav-del {
+    flex: none; width: 26px; height: 26px; border: 0; border-radius: 50%; background: none; color: var(--muted);
+    font: 600 16px/26px system-ui, sans-serif; cursor: pointer; opacity: 0;
+  }
+  .favs li:hover .fav-del, .fav-del:focus-visible { opacity: 1; }
+  .fav-del:hover { background: var(--danger); color: #fff; }
+  @media (hover: none) { .fav-del { opacity: 1; } }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
   .btn {
@@ -330,8 +352,10 @@
           <option value="60">Update every hour</option>
           <option value="1440">Update every day</option>
         </select>
+        <button type="button" class="star-btn" id="url-fav" title="Keep this link as a favorite" aria-label="Keep this link as a favorite">☆</button>
         <button type="submit" class="btn" id="url-go">Use</button>
       </form>
+      <ul class="favs" id="favs" aria-label="Favorite links"></ul>
       <p class="hint" id="url-hint">Links can contain the date and time: {YYYY} {MM} {DD} {hh} {mm}, with minutes rounded down to the update interval. If the newest image isn't online yet, the previous one is shown.</p>
       <p class="hint" id="live-state" hidden></p>
       <button type="button" class="link-btn" id="remove-bg" hidden>Remove image</button>
@@ -560,6 +584,7 @@ function render() {
     $("thumb").src = `/api/background?v=${thumbKey}-${Date.now()}`;
   }
   renderLive();
+  renderFavorites();
 }
 
 const every = (m) => m === 1 ? "every minute" : m === 60 ? "every hour" : m === 1440 ? "every day"
@@ -743,6 +768,78 @@ async function setBackground(progress, request) {
   }
 }
 $("url-form").addEventListener("submit", (e) => { e.preventDefault(); useUrl($("bg-url").value, parseInt($("bg-refresh").value, 10)); });
+// --- favorite links -----------------------------------------------------------------------
+let favorites = [];
+/// A name for a link: its last meaningful path segment without placeholders (as vcam does).
+function nameOf(url) {
+  const rest = url.replace(/^[a-z]+:\/\//i, "").split(/[?#]/)[0].split("/");
+  const host = rest.shift();
+  const seg = rest.filter((p) => !p.includes("{")).map((p) => p.replace(/\.[^.]*$/, ""))
+    .filter((p) => (p.match(/\p{L}/gu) || []).length >= 3).pop();
+  return seg || host;
+}
+async function loadFavorites() {
+  try { favorites = await api("GET", "/background/favorites"); } catch { favorites = []; }
+  renderFavorites();
+}
+let favsKey = null;
+function renderFavorites() {
+  const ul = $("favs");
+  const lb = config && config.live_background;
+  // Rebuilt only when something changed, so the polling doesn't steal focus or hover.
+  const key = JSON.stringify([favorites, lb]);
+  if (key === favsKey) return;
+  favsKey = key;
+  ul.replaceChildren(...favorites.map((f) => {
+    const li = document.createElement("li");
+    li.classList.toggle("current", !!lb && lb.url === f.url && lb.refresh_minutes === f.refresh_minutes);
+    const use = document.createElement("button");
+    use.type = "button";
+    use.className = "fav-use";
+    use.title = `Use ${f.url}`;
+    use.append(f.name);
+    const small = document.createElement("small");
+    small.textContent = (f.refresh_minutes ? `Updated ${every(f.refresh_minutes)} · ` : "") + f.url;
+    use.append(small);
+    use.addEventListener("click", () => {
+      $("bg-url").value = f.url;
+      $("bg-refresh").value = f.refresh_minutes ? String(f.refresh_minutes) : "";
+      useUrl(f.url, f.refresh_minutes);
+    });
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "fav-del";
+    del.textContent = "×";
+    del.title = del.ariaLabel = `Remove "${f.name}" from the favorites`;
+    del.addEventListener("click", async () => {
+      try {
+        favorites = await api("DELETE", `/background/favorites/${f.id}`);
+        renderFavorites();
+      } catch (e) { toast(e.message); }
+    });
+    li.append(use, del);
+    return li;
+  }));
+}
+$("url-fav").addEventListener("click", async () => {
+  const url = $("bg-url").value.trim();
+  if (!/^https?:\/\//i.test(url)) {
+    toast("Type or paste an http:// or https:// link first");
+    $("bg-url").focus();
+    return;
+  }
+  const minutes = parseInt($("bg-refresh").value, 10) || null;
+  const known = favorites.find((f) => f.url === url && f.refresh_minutes === minutes);
+  const name = prompt("Name of this favorite:", known ? known.name : nameOf(url));
+  if (name === null) return;
+  try {
+    favorites = await api("POST", "/background/favorites",
+      JSON.stringify({ name, url, refresh_minutes: minutes }), { "content-type": "application/json" });
+    renderFavorites();
+    toast(known ? "Favorite renamed" : "Added to the favorites");
+  } catch (e) { toast(e.message); }
+});
+
 /// A dropped file, or else a dropped link (e.g. an image dragged from another web page).
 function dropped(dt) {
   if (dt.files && dt.files.length) return upload(dt.files[0]);
@@ -1344,7 +1441,7 @@ function setPreview(on) {
 }
 $("preview-on").addEventListener("change", (e) => setPreview(e.target.checked));
 
-refresh().then(loadDevices).then(loadNekos);
+refresh().then(loadDevices).then(loadNekos).then(loadFavorites);
 setInterval(refresh, 1000);
 setPreview(previewOn);
 </script>
