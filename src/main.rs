@@ -86,8 +86,15 @@ struct Args {
     #[arg(long)]
     onnxruntime: Option<PathBuf>,
 
-    /// Resolution fed to RVM models, as WxH (ignored by fixed-size models). Higher = finer edges,
-    /// more CPU. Default: as many pixels as 640x360, with the output's aspect ratio.
+    /// Resolution RVM works at, 144-1080, as the height of an equivalent 16:9 frame (540 =
+    /// 960x540; other aspect ratios get the same pixel count), never more than the output. Higher
+    /// = sharper hair edges, more CPU. Default: the saved setting, else 540.
+    #[arg(long, value_name = "LINES", default_value_t = control::DEFAULT_MATTE_RESOLUTION,
+          value_parser = clap::value_parser!(u32).range(144..=1080))]
+    matte_resolution: u32,
+
+    /// Exact resolution fed to RVM models, as WxH, instead of `--matte-resolution` (until the
+    /// matte resolution is changed in the web UI). Ignored by fixed-size models.
     #[arg(long, value_parser = parse_size)]
     model_size: Option<(u32, u32)>,
 
@@ -154,13 +161,14 @@ fn default_onnxruntime() -> Result<PathBuf> {
     })
 }
 
-/// Default RVM input size: about 640x360 worth of pixels, same aspect ratio as the frame so the
-/// image isn't distorted.
-fn default_model_size(cam_w: u32, cam_h: u32) -> (u32, u32) {
-    // Same pixel count as 640x360 whatever the aspect ratio (so 4:3 costs the same as 16:9),
-    // never larger than the frame itself.
-    const AREA: f64 = 640.0 * 360.0;
-    let scale = (AREA / (cam_w as f64 * cam_h as f64)).sqrt().min(1.0);
+/// RVM input size for `matte_resolution` (see [`Settings::matte_resolution`]): as many pixels as
+/// a 16:9 frame that many lines high, same aspect ratio as the frame so the image isn't distorted.
+fn default_model_size(cam_w: u32, cam_h: u32, matte_resolution: u32) -> (u32, u32) {
+    // Same pixel count whatever the aspect ratio (so 4:3 costs the same as 16:9), never larger
+    // than the frame itself.
+    let lines = matte_resolution as f64;
+    let area = lines * lines * 16.0 / 9.0;
+    let scale = (area / (cam_w as f64 * cam_h as f64)).sqrt().min(1.0);
     let even = |v: f64| ((v.round() as u32) & !1).max(2);
     (even(cam_w as f64 * scale), even(cam_h as f64 * scale))
 }
@@ -292,6 +300,11 @@ fn main() -> Result<()> {
     let mode_was_saved = !typed("mode") && saved.mode.is_some();
     let blur_radius = prefer(typed("blur_radius"), args.blur_radius, saved.blur_radius);
     let smoothing = prefer(typed("smoothing"), args.smoothing, saved.smoothing);
+    let matte_resolution = prefer(
+        typed("matte_resolution"),
+        args.matte_resolution,
+        saved.matte_resolution,
+    );
     let camera_idle_timeout = prefer(
         typed("camera_idle_timeout"),
         args.camera_idle_timeout,
@@ -398,7 +411,9 @@ fn main() -> Result<()> {
         rvm: assets::find(RVM_MODEL),
         mediapipe: assets::find(MEDIAPIPE_MODEL),
     };
-    let model_size = args.model_size.unwrap_or(default_model_size(w, h));
+    let model_size = args
+        .model_size
+        .unwrap_or(default_model_size(w, h, matte_resolution));
     let saved_model = saved.model.and_then(|c| files.path(c).cloned());
     if let Some(choice) = saved.model
         && saved_model.is_none()
@@ -485,6 +500,7 @@ fn main() -> Result<()> {
         mode,
         blur_radius,
         smoothing: smoothing.clamp(0.0, control::SMOOTHING_MAX),
+        matte_resolution,
         model: initial.as_ref().map(|(s, _)| choice_of(s.kind)),
         camera_idle_timeout,
         has_background_image: background.is_some(),
@@ -702,7 +718,8 @@ struct Engine {
     env: Option<Environment>,
     files: ModelFiles,
     threads: usize,
-    /// `--model-size`, if given; otherwise derived from the output size.
+    /// `--model-size`, if given (until the matte resolution is changed); otherwise derived from
+    /// the output size and the matte resolution.
     model_size_override: Option<(u32, u32)>,
     model_size: (u32, u32),
     /// Output frame size.
@@ -1061,7 +1078,7 @@ impl Engine {
     fn resize(&mut self, w: u32, h: u32) -> Result<()> {
         (self.width, self.height) = (w, h);
         *self.blur = Blur::new(w, h, self.settings.blur_radius as usize);
-        let model_size = self.model_size_override.unwrap_or(default_model_size(w, h));
+        let model_size = self.wanted_model_size();
         let reload = model_size != self.model_size
             && self
                 .active
@@ -1114,6 +1131,18 @@ impl Engine {
             a.refiner.set_smoothing(s.smoothing);
         }
         let wanted = s.model;
+        if s.matte_resolution != old.matte_resolution {
+            log::info!("matte resolution: {}", s.matte_resolution);
+            self.model_size_override = None;
+            let size = self.wanted_model_size();
+            if size != self.model_size {
+                self.model_size = size;
+                // Reload RVM at the new size; the running model keeps going meanwhile.
+                if wanted == Some(ModelChoice::Rvm) {
+                    self.start_loading(ModelChoice::Rvm);
+                }
+            }
+        }
         let current = self.active.as_ref().map(|a| a.choice);
         let loading = self.loading.as_ref().map(|l| l.0);
         if let Some(choice) = wanted
@@ -1122,6 +1151,13 @@ impl Engine {
         {
             self.start_loading(choice);
         }
+    }
+
+    /// RVM input size for the current output size and settings.
+    fn wanted_model_size(&self) -> (u32, u32) {
+        self.model_size_override.unwrap_or_else(|| {
+            default_model_size(self.width, self.height, self.settings.matte_resolution)
+        })
     }
 
     /// Animated backgrounds only play while they are shown (and video backgrounds' ffmpeg only
@@ -1320,11 +1356,13 @@ mod tests {
 
     #[test]
     fn model_size_keeps_aspect_and_cost() {
-        assert_eq!(default_model_size(1280, 720), (640, 360));
-        assert_eq!(default_model_size(1920, 1080), (640, 360));
-        let (w, h) = default_model_size(640, 480); // 4:3: about the same pixel count as 640x360
+        assert_eq!(default_model_size(1280, 720, 360), (640, 360));
+        assert_eq!(default_model_size(1280, 720, 540), (960, 540));
+        assert_eq!(default_model_size(1920, 1080, 540), (960, 540));
+        let (w, h) = default_model_size(640, 480, 360); // 4:3: about the same pixel count as 640x360
         assert_eq!((w, h), (554, 416));
-        assert_eq!(default_model_size(320, 180), (320, 180)); // never upscaled
+        assert_eq!(default_model_size(320, 180, 540), (320, 180)); // never upscaled
+        assert_eq!(default_model_size(1280, 720, 1080), (1280, 720));
     }
 
     /// End-to-end check of segmentation + both effects on a still image, without any camera.

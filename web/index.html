@@ -321,6 +321,17 @@
       <p class="hint">RVM: best edges, more CPU. MediaPipe: fast, coarser edges.</p>
     </div>
 
+    <div class="field" id="matte-field">
+      <div class="label" id="matte-label">Matte resolution</div>
+      <div class="segmented" role="group" aria-labelledby="matte-label" id="matte">
+        <button type="button" data-value="360">360p</button>
+        <button type="button" data-value="540">540p</button>
+        <button type="button" data-value="720">720p</button>
+        <button type="button" data-value="1080">1080p</button>
+      </div>
+      <p class="hint">Higher: sharper hair edges, more CPU. Can't exceed the output resolution.</p>
+    </div>
+
     <div class="field" id="smoothing-field">
       <label for="smoothing">Mask smoothing <span class="value" id="smoothing-value"></span></label>
       <input type="range" id="smoothing" min="0" max="0.95" step="0.05">
@@ -476,6 +487,15 @@ function render() {
   }
   $("model-state").textContent = status && status.loading_model ? `loading ${label(status.loading_model)}…` : "";
   $("smoothing-field").hidden = config.model !== "mediapipe";
+  $("matte-field").hidden = config.model !== "rvm";
+  setPressed("matte", String(config.matte_resolution));
+  // Same pixel count as a 16:9 frame of that many lines; more than the output adds nothing.
+  const outPixels = config.output.width * config.output.height;
+  for (const b of $("matte").querySelectorAll("button")) {
+    const lines = Number(b.dataset.value);
+    b.disabled = lines * lines * 16 / 9 > outPixels * 1.01 && lines !== config.matte_resolution;
+    b.title = b.disabled ? "Higher than the output resolution" : "";
+  }
   const ov = config.overlay;
   setPressed("neko", ov.enabled ? "on" : "off");
   renderNekoStyle(ov.style);
@@ -575,6 +595,10 @@ $("mode").addEventListener("click", (e) => {
 $("model").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (b && !b.disabled) patch({ model: b.dataset.value });
+});
+$("matte").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b && !b.disabled) patch({ matte_resolution: Number(b.dataset.value) });
 });
 
 function slider(id, key, parse) {

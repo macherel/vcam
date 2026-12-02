@@ -45,6 +45,9 @@ pub enum ModelChoice {
 
 pub const BLUR_RADIUS_RANGE: std::ops::RangeInclusive<u32> = 1..=30;
 pub const SMOOTHING_MAX: f32 = 0.95;
+/// `matte_resolution`, in lines (the height of an equivalent 16:9 frame).
+pub const MATTE_RESOLUTION_RANGE: std::ops::RangeInclusive<u32> = 144..=1080;
+pub const DEFAULT_MATTE_RESOLUTION: u32 = 540;
 pub const WIDTH_RANGE: std::ops::RangeInclusive<u32> = 160..=3840;
 pub const HEIGHT_RANGE: std::ops::RangeInclusive<u32> = 120..=2160;
 pub const FPS_RANGE: std::ops::RangeInclusive<u32> = 1..=60;
@@ -196,6 +199,12 @@ pub struct Settings {
     /// Temporal mask smoothing, 0-0.95. Only used by the MediaPipe model.
     #[schema(minimum = 0.0, maximum = 0.95, example = 0.5)]
     pub smoothing: f32,
+    /// Resolution RVM works at, 144-1080, as the height of an equivalent 16:9 frame (540 =
+    /// 960x540; other aspect ratios get the same pixel count), never more than the output. Higher
+    /// = sharper hair edges, more CPU. Changing it reloads RVM in the background. Ignored by
+    /// MediaPipe.
+    #[schema(minimum = 144, maximum = 1080, example = 540)]
+    pub matte_resolution: u32,
     /// Active segmentation model, `null` when segmentation is unavailable.
     pub model: Option<ModelChoice>,
     /// Seconds the camera stays on after the last app stops reading the virtual camera (covers
@@ -221,6 +230,8 @@ pub struct SettingsPatch {
     pub blur_radius: Option<u32>,
     #[schema(minimum = 0.0, maximum = 0.95)]
     pub smoothing: Option<f32>,
+    #[schema(minimum = 144, maximum = 1080)]
+    pub matte_resolution: Option<u32>,
     pub model: Option<ModelChoice>,
     pub camera_idle_timeout: Option<IdleTimeout>,
     /// Switches/reconfigures the camera. Applied before answering; on failure the previous
@@ -282,6 +293,16 @@ impl Settings {
                 )));
             }
             s.smoothing = v;
+        }
+        if let Some(v) = patch.matte_resolution {
+            if !MATTE_RESOLUTION_RANGE.contains(&v) {
+                return Err(PatchError::Invalid(format!(
+                    "matte_resolution must be between {} and {}",
+                    MATTE_RESOLUTION_RANGE.start(),
+                    MATTE_RESOLUTION_RANGE.end()
+                )));
+            }
+            s.matte_resolution = v;
         }
         if let Some(v) = patch.camera_idle_timeout {
             if !v.is_valid() {
@@ -659,6 +680,7 @@ pub(crate) mod tests {
             mode: Mode::Blur,
             blur_radius: 6,
             smoothing: 0.5,
+            matte_resolution: DEFAULT_MATTE_RESOLUTION,
             model: Some(ModelChoice::Rvm),
             camera_idle_timeout: IdleTimeout::Seconds(3.0),
             has_background_image: false,
@@ -714,6 +736,14 @@ pub(crate) mod tests {
             },
             SettingsPatch {
                 smoothing: Some(-0.1),
+                ..Default::default()
+            },
+            SettingsPatch {
+                matte_resolution: Some(100),
+                ..Default::default()
+            },
+            SettingsPatch {
+                matte_resolution: Some(2160),
                 ..Default::default()
             },
             SettingsPatch {

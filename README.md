@@ -116,7 +116,8 @@ Otherwise two vcams fight over the camera and the virtual camera.
 
 Then select **VCam** as the camera in your video app. `vcam --help` lists all options:
 `--input`/`--output` devices, `--width`/`--height`/`--fps`, `--model` (force a model),
-`--model-size` (RVM input size, default 640x360), `--threads` (inference threads), and
+`--matte-resolution` (RVM input resolution, default 540 lines), `--model-size` (exact RVM input
+size), `--threads` (inference threads), and
 `--smoothing` (MediaPipe only: mask stability vs. lag).
 
 **Cameras:** vcam prefers MJPEG, which most USB webcams offer at 720p30. For cameras without it,
@@ -205,6 +206,7 @@ While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
 - blur strength;
 - a background image, animated GIF or video, by uploading it or dropping it on the background field or on the preview;
 - the model (RVM or MediaPipe);
+- the RVM matte resolution (360p to 1080p);
 - MediaPipe smoothing;
 - the devices: camera, its format, resolution and frame rate, the virtual camera, and the output
   resolution;
@@ -291,8 +293,8 @@ and retries every 2 seconds.
 
 **Saving:** every change made in the web UI or through the API is saved to `~/.config/vcam/`
 (`$XDG_CONFIG_HOME/vcam`) and restored at the next start:
-- `settings.json` holds the mode, blur strength, smoothing, model, camera idle timeout, camera,
-  output and maneki-neko;
+- `settings.json` holds the mode, blur strength, smoothing, matte resolution, model, camera idle
+  timeout, camera, output and maneki-neko;
 - `background` holds the original uploaded image, animation or video.
 
 Both files are readable only by you. At startup, an option typed on the command line wins over the
@@ -352,8 +354,11 @@ it never lags behind the image. The cost is about one frame of extra latency.
   processing falls behind, frames are dropped instead of queued, so latency can't build up.
 - **Segmentation** ([src/segment.rs](src/segment.rs)): runs ONNX Runtime on its own thread. The
   model type is detected from its inputs.
-  - **RVM** gets a 640×360 input, and its `downsample_ratio` is set so its backbone works at about
-    192 px wide. Lower lets the chair leak in; higher costs much more CPU for little gain. Its
+  - **RVM** gets a 960×540 input by default (the matte resolution setting), and its
+    `downsample_ratio` is set so its backbone always works at about 192 px wide (a smaller
+    backbone lets the chair leak in; a larger one costs much more CPU for little gain). A larger
+    input only makes RVM's built-in guided-filter refiner produce a finer matte, which is much
+    cheaper: about 19 ms at 640×360, 24 ms at 960×540 and 31 ms at 1280×720 on 2 threads. Its
     recurrent state is carried between frames, which keeps it stable over time.
   - **MediaPipe** produces a probability map. It gets temporal smoothing plus a contrast curve,
     applied after upscaling so edges stay smooth.
