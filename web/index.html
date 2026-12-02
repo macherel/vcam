@@ -165,6 +165,14 @@
     border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px;
   }
   select:disabled { opacity: .55; }
+  .url-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .url-form input, .url-form select {
+    min-width: 0; font: inherit; font-size: 14px; color: var(--text); background: var(--surface);
+    border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px;
+  }
+  .url-form input { flex: 1 0 100%; }
+  .url-form select { flex: 1; width: auto; }
+  .url-form .btn { padding: 7px 14px; }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
   .btn {
@@ -252,7 +260,7 @@
         </label>
       </div>
       <div class="preview">
-        <img id="preview" alt="Live output of the virtual camera">
+        <img id="preview" draggable="false" alt="Live output of the virtual camera">
         <div id="neko-box" class="neko-box" tabindex="0" hidden
              aria-label="Maneki-neko position: drag to move, drag the corner to resize, or use the arrow keys (Shift+arrows to resize)">
           <div class="grip" id="neko-grip"></div>
@@ -305,10 +313,27 @@
       <div class="label">Background image</div>
       <label class="drop" id="drop" tabindex="0">
         <span class="placeholder" id="thumb-ph" aria-hidden="true">🖼</span>
-        <img id="thumb" alt="Current background" hidden>
+        <img id="thumb" draggable="false" alt="Current background" hidden>
         <span class="text"><span id="drop-title">Choose or drop a file</span><small id="drop-hint">Image, animated GIF or video · fills the frame</small></span>
         <input type="file" id="file" accept="image/jpeg,image/png,image/webp,image/gif,video/*" class="sr-only">
       </label>
+      <form class="url-form" id="url-form">
+        <input type="text" id="bg-url" placeholder="…or paste a link" aria-label="Background image link"
+               aria-describedby="url-hint" autocomplete="off" spellcheck="false" required>
+        <select id="bg-refresh" aria-label="Download the link">
+          <option value="">Download once</option>
+          <option value="1">Update every minute</option>
+          <option value="5">Update every 5 min</option>
+          <option value="10">Update every 10 min</option>
+          <option value="15">Update every 15 min</option>
+          <option value="30">Update every 30 min</option>
+          <option value="60">Update every hour</option>
+          <option value="1440">Update every day</option>
+        </select>
+        <button type="submit" class="btn" id="url-go">Use</button>
+      </form>
+      <p class="hint" id="url-hint">Links can contain the date and time: {YYYY} {MM} {DD} {hh} {mm}, with minutes rounded down to the update interval. If the newest image isn't online yet, the previous one is shown.</p>
+      <p class="hint" id="live-state" hidden></p>
       <button type="button" class="link-btn" id="remove-bg" hidden>Remove image</button>
     </div>
 
@@ -515,7 +540,8 @@ function render() {
   if (!uploading) {
     const kind = config.background_kind;
     $("drop-title").textContent = kind ? "Replace the background" : "Choose or drop a file";
-    $("drop-hint").textContent = ({
+    const lb = config.live_background;
+    $("drop-hint").textContent = lb ? `Current: image from a link, updated ${every(lb.refresh_minutes)}` : ({
       image: "Current: still image",
       animation: "Current: animation (plays in a loop)",
       video: "Current: video (plays in a loop)",
@@ -526,10 +552,51 @@ function render() {
   $("thumb").hidden = !config.has_background_image;
   $("thumb-ph").hidden = config.has_background_image;
   $("remove-bg").hidden = !config.has_background_image;
-  if (config.has_background_image && $("thumb").dataset.v !== String(bgVersion)) {
-    $("thumb").dataset.v = String(bgVersion);
-    $("thumb").src = `/api/background?v=${bgVersion}-${Date.now()}`;
+  // A live background's thumbnail changes with each new image.
+  const ls = status && status.live_background;
+  const thumbKey = `${bgVersion}-${(ls && ls.slot) || ""}`;
+  if (config.has_background_image && $("thumb").dataset.v !== thumbKey) {
+    $("thumb").dataset.v = thumbKey;
+    $("thumb").src = `/api/background?v=${thumbKey}-${Date.now()}`;
   }
+  renderLive();
+}
+
+const every = (m) => m === 1 ? "every minute" : m === 60 ? "every hour" : m === 1440 ? "every day"
+  : m % 60 === 0 ? `every ${m / 60} hours` : `every ${m} min`;
+let liveShown = null;   // the live link last put in the form, so typing in it isn't overwritten
+
+/// The live link (in the form) and what it shows.
+function renderLive() {
+  const lb = config.live_background;
+  const key = lb ? `${lb.refresh_minutes} ${lb.url}` : null;
+  if (key !== liveShown && document.activeElement !== $("bg-url")) {
+    // The live link was stopped (e.g. a file was uploaded): clear it from the form.
+    if (!lb && liveShown && liveShown.endsWith(" " + $("bg-url").value)) {
+      $("bg-url").value = "";
+      $("bg-refresh").value = "";
+    }
+    liveShown = key;
+    if (lb) {
+      $("bg-url").value = lb.url;
+      const sel = $("bg-refresh");
+      if (![...sel.options].some((o) => o.value === String(lb.refresh_minutes))) {
+        sel.add(new Option(`Update ${every(lb.refresh_minutes)}`, String(lb.refresh_minutes)));
+      }
+      sel.value = String(lb.refresh_minutes);
+    }
+  }
+  const ls = status && status.live_background;
+  const el = $("live-state");
+  el.hidden = !lb;
+  if (!lb) return;
+  const when = ls && ls.slot
+    ? new Date(ls.slot * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })
+    : null;
+  el.textContent = ls && ls.error ? `Last update failed: ${ls.error}`
+    : when ? `Showing the image of ${when}. Checks for a new one ${every(lb.refresh_minutes)}.`
+    : "Downloading the newest image…";
+  el.style.color = ls && ls.error ? "var(--danger)" : "";
 }
 
 const label = (m) => ({ rvm: "RVM", mediapipe: "MediaPipe" })[m] || m;
@@ -636,19 +703,51 @@ async function upload(file) {
     toast("That file is larger than 300 MB");
     return;
   }
+  await setBackground(isVideo ? "Uploading and checking the video…" : "Uploading…",
+    () => api("PUT", "/background", file, { "content-type": file.type || "application/octet-stream" }));
+}
+/// Downloads the background from a link (vcam fetches it: browsers can't read most sites' images).
+/// `minutes`: refresh interval, or nothing to download once.
+async function useUrl(url, minutes) {
+  url = (url || "").trim();
+  if (!url || uploading) return;
+  if (!/^https?:\/\//i.test(url)) {
+    toast("Please use an http:// or https:// link");
+    return;
+  }
+  const body = minutes ? { url, refresh_minutes: minutes } : { url };
+  const ok = await setBackground("Downloading…",
+    () => api("PUT", "/background/url", JSON.stringify(body), { "content-type": "application/json" }));
+  // A live link stays in the form (it's the current setting); a one-off one is done.
+  if (ok && !minutes) $("bg-url").value = "";
+  if (ok) { liveShown = null; $("bg-url").blur(); }
+}
+/// Runs a background change, shows progress, then switches to image mode. Returns whether it worked.
+async function setBackground(progress, request) {
   uploading = true;
-  $("drop-title").textContent = isVideo ? "Uploading and checking the video…" : "Uploading…";
+  $("drop-title").textContent = progress;
+  $("url-go").disabled = true;
   try {
-    config = await api("PUT", "/background", file, { "content-type": file.type || "application/octet-stream" });
+    config = await request();
     bgVersion++;
     render();
     await patch({ mode: "image" });
+    return true;
   } catch (e) {
     toast(e.message);
+    return false;
   } finally {
     uploading = false;
+    $("url-go").disabled = false;
     render();
   }
+}
+$("url-form").addEventListener("submit", (e) => { e.preventDefault(); useUrl($("bg-url").value, parseInt($("bg-refresh").value, 10)); });
+/// A dropped file, or else a dropped link (e.g. an image dragged from another web page).
+function dropped(dt) {
+  if (dt.files && dt.files.length) return upload(dt.files[0]);
+  const uri = (dt.getData("text/uri-list") || "").split(/\r?\n/).find((l) => l && !l.startsWith("#"));
+  return useUrl(uri || dt.getData("text/plain"));
 }
 $("file").addEventListener("change", (e) => { upload(e.target.files[0]); e.target.value = ""; });
 const drop = $("drop");
@@ -658,13 +757,14 @@ drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", (e) => {
   e.preventDefault();
   drop.classList.remove("over");
-  upload(e.dataTransfer.files[0]);
+  dropped(e.dataTransfer);
 });
 // The preview takes dropped files too. Counting enter/leave keeps the hint from flickering
 // while the pointer crosses the cat box and the overlays.
 const previewBox = document.querySelector(".preview");
 let dragDepth = 0;
-const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+const hasFiles = (e) => e.dataTransfer &&
+  Array.from(e.dataTransfer.types).some((t) => t === "Files" || t === "text/uri-list");
 previewBox.addEventListener("dragenter", (e) => {
   if (!hasFiles(e)) return;
   e.preventDefault();
@@ -684,7 +784,7 @@ previewBox.addEventListener("drop", (e) => {
   e.preventDefault();
   dragDepth = 0;
   previewBox.classList.remove("dropping");
-  upload(e.dataTransfer.files[0]);
+  dropped(e.dataTransfer);
 });
 $("remove-bg").addEventListener("click", async () => {
   try {

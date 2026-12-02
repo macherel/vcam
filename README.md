@@ -153,8 +153,32 @@ Besides still images, image mode can show:
 Animations and videos play on their own thread, and vcam always uses the latest frame, so they
 never slow down the camera image. They pause while the background isn't shown (blur or off), so
 an unused video costs nothing; a 960×540 video uses about 13% of one CPU core while playing.
-Uploads are limited to 300 MB, and very long animations are refused in favour of a video file
+Uploads and downloads from a link are limited to 300 MB (and 2 minutes for a download), and very long animations are refused in favour of a video file
 (their frames are kept in memory).
+
+## Backgrounds from a link
+
+Instead of uploading a file, you can paste a link in the web UI (or use `PUT /api/background/url`).
+vcam downloads it itself, so it works with sites that don't let other web pages read their images.
+
+Choose an update interval to show a live image, such as a webcam snapshot. vcam then downloads a
+new image at that interval. The link can contain the current local date and time:
+
+| Placeholder | | Placeholder | |
+|---|---|---|---|
+| `{YYYY}` | year, `2026` | `{DD}` | day, `02` |
+| `{YY}` | year, `26` | `{hh}` | hour, `17` |
+| `{MM}` | month, `12` | `{mm}` | minute, rounded down to the interval, `20` |
+
+For example, with a 10-minute interval, at 17:24
+`https://example.com/webcam/{YYYY}/{MM}/{DD}/{hh}-{mm}.jpg`
+becomes `…/2026/12/02/17-20.jpg`. Sites often publish an image a few minutes late. When the
+newest one isn't online yet (HTTP 403 or 404), vcam shows the previous one, up to 6 intervals
+back, and tries again every minute. The link is saved, so it keeps updating after a restart.
+Uploading a file, downloading a link once or removing the background stops it.
+
+Pictures, videos and webcam images found online belong to their owners: use only those you have
+the right to use.
 
 ## Maneki-neko
 
@@ -204,7 +228,8 @@ body) adds one and `DELETE /api/nekos/my-cat.png` removes it.
 While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
 - background mode (blur, image or off);
 - blur strength;
-- a background image, animated GIF or video, by uploading it or dropping it on the background field or on the preview;
+- a background image, animated GIF or video, by uploading it, pasting a link to it, or dropping it
+  (or a link, or an image dragged from another web page) on the background field or on the preview;
 - the model (RVM or MediaPipe);
 - the RVM matte resolution (360p to 1080p);
 - MediaPipe smoothing;
@@ -225,6 +250,7 @@ The same server provides a REST API, documented with OpenAPI:
 | `GET /api/config` | Current settings |
 | `PATCH /api/config` | Change settings, e.g. `{"mode": "blur", "blur_radius": 12}` |
 | `PUT /api/background` | Upload a background: image, animated GIF/WebP/PNG, or video |
+| `PUT /api/background/url` | Download the background from a link, once or every few minutes: `{"url": "https://…/{hh}-{mm}.jpg", "refresh_minutes": 10}` |
 | `GET /api/background` / `DELETE` | Thumbnail of the background / remove it |
 | `GET /api/preview` | JPEG snapshot of the current output |
 | `GET /api/devices` | Cameras (formats, sizes, frame rates) and virtual camera outputs |

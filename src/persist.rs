@@ -5,7 +5,7 @@
 //!
 //! Layout of the config directory (default `$XDG_CONFIG_HOME/vcam`, i.e. `~/.config/vcam`):
 //! - `settings.json`: mode, blur strength, smoothing, matte resolution, model, camera idle timeout, camera and
-//!   output devices;
+//!   output devices, maneki-neko, live background link;
 //! - `background`: the original uploaded image, animation or video file (re-fitted to the output
 //!   size at startup).
 //!
@@ -25,6 +25,7 @@ use crate::control::{
     MATTE_RESOLUTION_RANGE, Mode, ModelChoice, OutputSettings, SMOOTHING_MAX, Settings,
     WIDTH_RANGE,
 };
+use crate::live::LiveBackground;
 use crate::overlay::{OverlaySettings, SIZE_RANGE};
 
 const SETTINGS_FILE: &str = "settings.json";
@@ -43,6 +44,7 @@ pub struct Saved {
     pub camera: Option<CameraSettings>,
     pub output: Option<OutputSettings>,
     pub overlay: Option<OverlaySettings>,
+    pub live_background: Option<LiveBackground>,
 }
 
 impl Saved {
@@ -118,6 +120,10 @@ impl Saved {
             log::warn!("ignoring saved overlay settings (out of range)");
             self.overlay = None;
         }
+        if let Some(Err(e)) = self.live_background.as_ref().map(|l| l.validate()) {
+            log::warn!("ignoring the saved live background link: {e}");
+            self.live_background = None;
+        }
         self
     }
 }
@@ -169,6 +175,7 @@ impl Store {
             camera: Some(s.camera.clone()),
             output: Some(s.output.clone()),
             overlay: Some(s.overlay.clone()),
+            live_background: s.live_background.clone(),
         };
         let mut json = serde_json::to_vec_pretty(&saved)?;
         json.push(b'\n');
@@ -279,6 +286,10 @@ mod tests {
             smoothing: 0.3,
             model: Some(ModelChoice::Mediapipe),
             has_background_image: true,
+            live_background: Some(LiveBackground {
+                url: "https://example.com/{hh}-{mm}.jpg".into(),
+                refresh_minutes: 10,
+            }),
             ..crate::control::tests::base()
         }
     }
@@ -304,6 +315,7 @@ mod tests {
                 camera: Some(settings().camera),
                 output: Some(settings().output),
                 overlay: Some(settings().overlay),
+                live_background: settings().live_background,
             }
         );
         assert_eq!(store.load_background().unwrap(), b"image bytes");
@@ -332,7 +344,8 @@ mod tests {
                 "matte_resolution":5000,
                 "camera_idle_timeout":-5,
                 "camera":{"device":"/dev/video0","format":"auto","width":1280,"height":720,"fps":99},
-                "output":{"device":"/dev/video10","width":1920,"height":1080}}"#,
+                "output":{"device":"/dev/video10","width":1920,"height":1080},
+                "live_background":{"url":"https://x/{HH}.jpg","refresh_minutes":10}}"#,
         )
         .unwrap();
         let saved = store.load().unwrap();
@@ -343,6 +356,7 @@ mod tests {
         assert_eq!(saved.camera_idle_timeout, None);
         assert_eq!(saved.camera, None); // fps 99 is out of range
         assert_eq!(saved.output.unwrap().width, 1920);
+        assert_eq!(saved.live_background, None); // unknown placeholder
 
         fs::write(store.settings_path(), "not json").unwrap();
         assert!(store.load().is_err());

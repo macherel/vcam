@@ -17,6 +17,7 @@ use utoipa::ToSchema;
 
 use crate::background::{Background, BackgroundKind};
 use crate::capture::InputFormat;
+use crate::live::{LiveBackground, LiveStatus};
 use crate::nekos::Library;
 use crate::overlay::{OverlaySettings, SIZE_RANGE};
 use crate::persist::Store;
@@ -215,6 +216,9 @@ pub struct Settings {
     pub has_background_image: bool,
     /// What kind of background is set, `null` if none.
     pub background_kind: Option<BackgroundKind>,
+    /// The link the background is re-downloaded from at regular intervals, `null` if none. Set
+    /// with `PUT /api/background/url`; uploading or removing the background clears it.
+    pub live_background: Option<LiveBackground>,
     pub camera: CameraSettings,
     pub output: OutputSettings,
     /// The maneki-neko drawn over the output.
@@ -446,6 +450,9 @@ pub struct Status {
     pub camera_active: bool,
     /// Whether video backgrounds can be used (they need ffmpeg).
     pub video_backgrounds: bool,
+    /// What the live background shows, `null` without one (see `live_background` in the
+    /// configuration).
+    pub live_background: Option<LiveStatus>,
 }
 
 /// The camera actually in use (the camera may not support the exact requested size).
@@ -615,21 +622,55 @@ impl Shared {
 
     /// Sets or removes the background. `save` is the uploaded file to save for the next start
     /// (`None` when it is already in place, e.g. a video moved into the config directory).
+    /// `live`: the link it is refreshed from, and what it shows (`None`: a one-off background).
     /// Removing the background removes the saved file. Blocking: does file I/O.
-    pub fn set_background(&self, bg: Option<Background>, save: Option<&[u8]>) -> Settings {
+    pub fn set_background(
+        &self,
+        bg: Option<Background>,
+        save: Option<&[u8]>,
+        live: Option<(LiveBackground, LiveStatus)>,
+    ) -> Settings {
         let mut s = self.settings.lock().unwrap();
+        self.replace_background(&mut s, bg, save, live)
+    }
+
+    /// A new image downloaded for the live background `live`. Ignored if the background was
+    /// changed meanwhile.
+    pub fn set_live_background_image(
+        &self,
+        live: &LiveBackground,
+        bg: Background,
+        save: &[u8],
+        status: LiveStatus,
+    ) {
+        let mut s = self.settings.lock().unwrap();
+        if s.live_background.as_ref() == Some(live) {
+            self.replace_background(&mut s, Some(bg), Some(save), Some((live.clone(), status)));
+        }
+    }
+
+    fn replace_background(
+        &self,
+        s: &mut Settings,
+        bg: Option<Background>,
+        save: Option<&[u8]>,
+        live: Option<(LiveBackground, LiveStatus)>,
+    ) -> Settings {
         s.has_background_image = bg.is_some();
         s.background_kind = bg.as_ref().map(|b| b.kind);
         if bg.is_none() && s.mode == Mode::Image {
             s.mode = Mode::Blur; // nothing left to show
         }
+        let (live, live_status) = live.unzip();
+        s.live_background = live;
+        self.update_status(|st| st.live_background = live_status);
         let removed = bg.is_none();
         *self.background.lock().unwrap() = bg.map(Arc::new);
         self.generation.fetch_add(1, Ordering::AcqRel);
         if removed || save.is_some() {
             self.persist("the background", |st| st.save_background(save));
         }
-        self.persist("settings", |st| st.save_settings(&s));
+        self.persist("settings", |st| st.save_settings(s));
         s.clone()
     }
 
@@ -685,6 +726,7 @@ pub(crate) mod tests {
             camera_idle_timeout: IdleTimeout::Seconds(3.0),
             has_background_image: false,
             background_kind: None,
+            live_background: None,
             camera: CameraSettings {
                 device: "/dev/null".into(),
                 format: InputFormat::Auto,
@@ -924,7 +966,7 @@ pub(crate) mod tests {
             Library::new(None),
         );
         let g = shared.generation();
-        let s = shared.set_background(None, None);
+        let s = shared.set_background(None, None, None);
         assert_eq!((s.mode, s.has_background_image), (Mode::Blur, false));
         assert!(shared.generation() > g);
     }

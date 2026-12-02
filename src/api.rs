@@ -22,7 +22,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
 
@@ -35,6 +35,7 @@ use crate::control::{
     OutputSettings, OutputStatus, OverlayPatch, PatchError, Settings, SettingsPatch, Shared,
     Status,
 };
+use crate::live::{self, LiveBackground, LiveStatus};
 use crate::nekos::{self, NekoInfo, NekoList};
 use crate::overlay::OverlaySettings;
 
@@ -57,6 +58,7 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         get_config,
         patch_config,
         put_background,
+        put_background_url,
         get_background,
         delete_background,
         get_preview,
@@ -75,6 +77,9 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         Mode,
         ModelChoice,
         BackgroundKind,
+        BackgroundUrl,
+        LiveBackground,
+        LiveStatus,
         CameraSettings,
         OutputSettings,
         CameraPatch,
@@ -142,6 +147,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
                 .delete(delete_background)
                 .layer(DefaultBodyLimit::max(MAX_UPLOAD)),
         )
+        .route("/background/url", axum::routing::put(put_background_url))
         .route("/preview", get(get_preview))
         .route("/devices", get(get_devices))
         .route(
@@ -386,9 +392,12 @@ async fn patch_config(
     if let Some(style) = patch.overlay.as_ref().and_then(|o| o.style.as_ref())
         && !shared.nekos.exists(style)
     {
-        let folder = shared.nekos.dir().map_or("the config directory's nekos folder".into(), |d| {
-            d.display().to_string()
-        });
+        let folder = shared
+            .nekos
+            .dir()
+            .map_or("the config directory's nekos folder".into(), |d| {
+                d.display().to_string()
+            });
         return error(
             StatusCode::CONFLICT,
             format!("no maneki-neko named {style:?} (built-in styles, or image files in {folder})"),
@@ -472,7 +481,7 @@ async fn put_background(State(shared): State<Arc<Shared>>, body: Bytes) -> Respo
         );
     }
     // Decoding, resizing and saving the file are blocking work.
-    let result = tokio::task::spawn_blocking(move || set_background(&shared, &body)).await;
+    let result = tokio::task::spawn_blocking(move || set_background(&shared, &body, None)).await;
     match result {
         Ok(Ok(settings)) => Json(settings).into_response(),
         Ok(Err((status, m))) => error(status, m),
@@ -480,13 +489,23 @@ async fn put_background(State(shared): State<Arc<Shared>>, body: Bytes) -> Respo
     }
 }
 
-fn set_background(shared: &Shared, body: &[u8]) -> Result<Settings, (StatusCode, String)> {
+/// Sets the background from a file's bytes. `live`: the link it is refreshed from (images only).
+fn set_background(
+    shared: &Shared,
+    body: &[u8],
+    live: Option<(LiveBackground, LiveStatus)>,
+) -> Result<Settings, (StatusCode, String)> {
     let bad = |m: String| (StatusCode::BAD_REQUEST, m);
     let internal = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     let (w, h) = shared.frame_size();
     if background::looks_like_image(body) {
         let bg = Background::from_image_bytes(Arc::new(body.to_vec()), w, h).map_err(bad)?;
-        return Ok(shared.set_background(Some(bg), Some(body)));
+        return Ok(shared.set_background(Some(bg), Some(body), live));
+    }
+    if live.is_some() {
+        return Err(bad(
+            "a refreshed link must point to a JPEG, PNG, GIF or WebP image".into(),
+        ));
     }
     if !background::ffmpeg_available() {
         return Err((
@@ -531,7 +550,86 @@ fn set_background(shared: &Shared, body: &[u8]) -> Result<Settings, (StatusCode,
         None => uploaded, // stays a temporary file for this run
     };
     let bg = Background::from_video(file, w, h, fps).map_err(bad)?;
-    Ok(shared.set_background(Some(bg), None))
+    Ok(shared.set_background(Some(bg), None, None))
+}
+
+/// Where to download a background from.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackgroundUrl {
+    /// An `http` or `https` link to an image, animation or video file. It may contain the
+    /// current local date and time: `{YYYY}`, `{YY}`, `{MM}`, `{DD}`, `{hh}`, `{mm}`.
+    #[schema(example = "https://example.com/webcam/{YYYY}/{MM}/{DD}/{hh}-{mm}.jpg")]
+    url: String,
+    /// Download a new image every this many minutes (1-1440; images only). `{mm}` is then
+    /// rounded down to a multiple of it, counted from midnight, and when the newest image isn't
+    /// published yet (HTTP 403 or 404), the previous ones are used. Leave it out to download
+    /// once.
+    #[schema(minimum = 1, maximum = 1440, example = 10)]
+    refresh_minutes: Option<u32>,
+}
+
+/// Sets the background from a link: vcam downloads the file (max 300 MB, 2 minutes) and uses it
+/// as with `PUT /api/background`, once or every `refresh_minutes`. Does not change the mode by
+/// itself.
+#[utoipa::path(
+    put,
+    path = "/api/background/url",
+    tag = "config",
+    request_body = BackgroundUrl,
+    responses(
+        (status = 200, description = "Background stored; the updated configuration", body = Settings),
+        (status = 400, description = "Not an http(s) link, an unknown placeholder, or not a decodable image, animation or video", body = ApiError),
+        (status = 413, description = "File larger than 300 MB", body = ApiError),
+        (status = 415, description = "A video, but ffmpeg is not installed", body = ApiError),
+        (status = 502, description = "The download failed", body = ApiError)
+    )
+)]
+async fn put_background_url(
+    State(shared): State<Arc<Shared>>,
+    Json(req): Json<BackgroundUrl>,
+) -> Response {
+    let result =
+        tokio::task::spawn_blocking(move || background_from_url(&shared, req, live::now())).await;
+    match result {
+        Ok(Ok(settings)) => Json(settings).into_response(),
+        Ok(Err((status, m))) => error(status, m),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+fn background_from_url(
+    shared: &Shared,
+    req: BackgroundUrl,
+    now: i64,
+) -> Result<Settings, (StatusCode, String)> {
+    let live = LiveBackground {
+        url: req.url.trim().to_string(),
+        refresh_minutes: req.refresh_minutes.unwrap_or(1),
+    };
+    live.validate().map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    let fetched = live::fetch_newest(&live, now, None, live::LocalTime::at, live::download)
+        .map_err(|e| {
+            let status = match e {
+                live::DownloadError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+                _ => StatusCode::BAD_GATEWAY,
+            };
+            let hint = if live::is_template(&live.url) && req.refresh_minutes.is_some() {
+                " (for this slot and the previous ones)"
+            } else {
+                ""
+            };
+            (status, format!("{e}{hint}"))
+        })?;
+    let refreshed = req.refresh_minutes.map(|_| {
+        let status = LiveStatus {
+            url: Some(fetched.url.clone()),
+            slot: Some(fetched.slot),
+            error: None,
+        };
+        (live, status)
+    });
+    set_background(shared, &fetched.bytes, refreshed)
 }
 
 /// Thumbnail of the current background (first frame for animations and videos).
@@ -560,7 +658,7 @@ async fn get_background(State(shared): State<Arc<Shared>>) -> Response {
     responses((status = 200, description = "The updated configuration", body = Settings))
 )]
 async fn delete_background(State(shared): State<Arc<Shared>>) -> Response {
-    match tokio::task::spawn_blocking(move || shared.set_background(None, None)).await {
+    match tokio::task::spawn_blocking(move || shared.set_background(None, None, None)).await {
         Ok(settings) => Json(settings).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -764,6 +862,108 @@ mod tests {
                 .unwrap()
                 .contains("\"mode\":\"blur\"")
         );
+    }
+
+    #[tokio::test]
+    async fn background_from_a_url() {
+        let mut png = Vec::new();
+        image::RgbImage::from_pixel(16, 16, image::Rgb([10, 200, 30]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        // A tiny HTTP server: /bg.png is the PNG, anything else is a 404.
+        let files = Router::new().route("/bg.png", get(move || async move { png }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, files).await.unwrap() });
+
+        let app = router(shared());
+        let put = |url: String| {
+            Request::put("/api/background/url")
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::json!({ "url": url }).to_string()))
+                .unwrap()
+        };
+        let (st, body) = call(&app, put(format!("{base}/bg.png"))).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        assert!(
+            String::from_utf8(body)
+                .unwrap()
+                .contains("\"has_background_image\":true")
+        );
+
+        let (st, body) = call(&app, put(format!("{base}/missing.png"))).await;
+        assert_eq!(st, StatusCode::BAD_GATEWAY);
+        assert!(String::from_utf8(body).unwrap().contains("404"));
+        assert_eq!(
+            call(&app, put("file:///etc/passwd".into())).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[tokio::test]
+    async fn live_background_from_a_template() {
+        use crate::live::{LocalTime, expand, now, slot_start};
+        let mut png = Vec::new();
+        image::RgbImage::from_pixel(16, 16, image::Rgb([10, 200, 30]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        // The current 10-minute slot isn't published yet; older ones are.
+        let current = slot_start(now(), 10, LocalTime::at);
+        let name = |t: i64| expand("{hh}-{mm}.png", &LocalTime::at(t)).unwrap();
+        let unpublished = name(current);
+        let files = Router::new().route(
+            "/cam/{name}",
+            get(
+                move |axum::extract::Path(n): axum::extract::Path<String>| async move {
+                    if n == unpublished {
+                        Err(StatusCode::FORBIDDEN)
+                    } else {
+                        Ok(png)
+                    }
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, files).await.unwrap() });
+
+        let shared = shared();
+        let app = router(shared.clone());
+        let body = serde_json::json!({ "url": format!("{base}/cam/{{hh}}-{{mm}}.png"), "refresh_minutes": 10 });
+        let req = Request::put("/api/background/url")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let (st, body) = call(&app, req).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let live = shared
+            .settings()
+            .live_background
+            .expect("live background set");
+        assert_eq!(live.refresh_minutes, 10);
+        let status = shared.status().live_background.unwrap();
+        assert_eq!(status.slot, Some(current - 600));
+        assert!(status.url.unwrap().ends_with(&name(current - 600)));
+
+        // A bad placeholder is refused before downloading anything.
+        let req = Request::put("/api/background/url")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"url":"https://x/{HH}.jpg","refresh_minutes":10}"#,
+            ))
+            .unwrap();
+        assert_eq!(call(&app, req).await.0, StatusCode::BAD_REQUEST);
+        assert!(shared.settings().live_background.is_some());
+
+        // Uploading a file stops the refreshing.
+        let req = Request::put("/api/background")
+            .body(Body::from(
+                shared.background().unwrap().thumbnail_jpeg.clone(),
+            ))
+            .unwrap();
+        assert_eq!(call(&app, req).await.0, StatusCode::OK);
+        assert!(shared.settings().live_background.is_none());
+        assert!(shared.status().live_background.is_none());
     }
 
     #[tokio::test]

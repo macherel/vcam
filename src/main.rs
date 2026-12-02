@@ -7,6 +7,7 @@ mod background;
 mod capture;
 mod control;
 mod effects;
+mod live;
 mod output;
 mod nekos;
 mod overlay;
@@ -505,6 +506,8 @@ fn main() -> Result<()> {
         camera_idle_timeout,
         has_background_image: background.is_some(),
         background_kind: background.as_ref().map(|b| b.kind),
+        // An --image replaces the saved live background.
+        live_background: saved.live_background.clone().filter(|_| args.image.is_none()),
         camera: camera_cfg.clone(),
         output: output_cfg.clone(),
         overlay: saved.overlay.clone().unwrap_or_default(),
@@ -516,6 +519,10 @@ fn main() -> Result<()> {
         model: initial.as_ref().map(|(s, p)| model_status(s, p)),
         available_models: files.available(),
         video_backgrounds: background::ffmpeg_available(),
+        live_background: settings
+            .live_background
+            .as_ref()
+            .map(|_| live::LiveStatus::default()),
         ..Default::default()
     };
     // User maneki-neko images are read from the config directory even with --no-save.
@@ -526,6 +533,7 @@ fn main() -> Result<()> {
             .map(|d| d.join(nekos::FOLDER)),
     );
     let (shared, device_rx) = Shared::new(settings, background, status, store, nekos.clone());
+    live::spawn(shared.clone());
     if !args.no_http {
         api::serve(args.http, shared.clone())?;
     }
