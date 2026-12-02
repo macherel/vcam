@@ -987,10 +987,15 @@ $("neko-box").addEventListener("keydown", (e) => {
 // --- maneki-neko style picker: a button showing the selected cat, opening a list of all cats ---
 const NEKO_LABELS = {
   classic: "Classic", kuro: "Kuro", kin: "Kin", sakura: "Sakura", chibi: "Chibi", neon: "Neon",
+  pixel: "Pixel", ukiyo: "Ukiyo-e", cyber: "Cyber", spooky: "Spooky", watercolor: "Watercolor",
+  steampunk: "Steampunk",
 };
 const NEKO_DESCRIPTIONS = {
   classic: "white calico", kuro: "black cat, gold lines", kin: "all gold",
   sakura: "pink, cherry blossom", chibi: "round, big eyes", neon: "glowing outlines",
+  pixel: "8-bit pixel art", ukiyo: "vintage woodblock print", cyber: "chrome cyborg, visor",
+  spooky: "stitched, striped, big eyes", watercolor: "soft paint washes",
+  steampunk: "goggles, brass gears",
 };
 // Styles from /api/nekos: the built-in cats, then the images in the user's folder.
 let nekos = { folder: null, styles: Object.keys(NEKO_LABELS).map((id) => ({

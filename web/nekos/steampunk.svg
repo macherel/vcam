@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 250" width="230" height="250">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original maneki-neko artwork for vcam (GPL-3.0-or-later, like the rest of vcam).
+       The raised paw is the group with id="paw"; vcam rotates it around (70, 168) to wave. -->
+  <defs>
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4d27a"/>
+      <stop offset="0.5" stop-color="#c8962e"/>
+      <stop offset="1" stop-color="#8e5f18"/>
+    </linearGradient>
+    <linearGradient id="copper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e59a68"/>
+      <stop offset="1" stop-color="#8e4421"/>
+    </linearGradient>
+    <radialGradient id="glass" cx="40%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#c9f1e8"/>
+      <stop offset="1" stop-color="#3e7f78"/>
+    </radialGradient>
+    <clipPath id="head-clip">
+      <ellipse cx="128" cy="104" rx="70" ry="58"/>
+    </clipPath>
+    <clipPath id="body-clip">
+      <path d="M58 240 Q50 170 128 158 Q206 170 198 240 Z"/>
+    </clipPath>
+  </defs>
+  <g stroke="#3a2414" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round">
+    <!-- ears -->
+    <path d="M70 80 L72 24 L112 56 Z" fill="#d9bb8f"/>
+    <path d="M186 80 L184 24 L144 56 Z" fill="#d9bb8f"/>
+    <path d="M78 68 L79 38 L101 56 Z" fill="#c98f74" stroke="none"/>
+    <path d="M178 68 L177 38 L155 56 Z" fill="#c98f74" stroke="none"/>
+
+    <!-- raised, beckoning paw with a copper bracer (behind the head) -->
+    <g id="paw" transform="rotate(0 70 168)">
+      <path d="M52 172 C40 140 20 108 18 82 C16 56 50 48 57 72 C64 98 74 136 86 166 Z" fill="#d9bb8f"/>
+      <path d="M27 108 Q42 100 55 106 L63 138 Q48 132 36 140 Z" fill="url(#copper)"/>
+      <path d="M31 118 Q44 112 58 117 M34 129 Q47 123 60 128" fill="none" stroke-width="2"/>
+      <g fill="#f4d27a" stroke-width="1.5">
+        <circle cx="33" cy="112" r="2.2"/><circle cx="52" cy="108" r="2.2"/><circle cx="40" cy="135" r="2.2"/><circle cx="59" cy="133" r="2.2"/>
+      </g>
+      <path d="M22 66 q5 -7 10 -1 M32 61 q5 -7 10 -1 M42 60 q5 -6 9 1" fill="none" stroke-width="3"/>
+      <ellipse cx="38" cy="84" rx="9" ry="7" fill="#c98f74" stroke="none"/>
+    </g>
+
+    <!-- body with small gears -->
+    <path d="M58 240 Q50 170 128 158 Q206 170 198 240 Z" fill="#d9bb8f"/>
+    <g clip-path="url(#body-clip)">
+      <path d="M94.3 207.5 L99.7 208.6 L99.7 215.4 L94.3 216.5 L94.2 216.8 L97.9 220.8 L93.9 226.3 L89.0 224.0 L88.7 224.2 L89.3 229.7 L82.9 231.8 L80.2 227.0 L79.8 227.0 L77.1 231.8 L70.7 229.7 L71.3 224.2 L71.0 224.0 L66.1 226.3 L62.1 220.8 L65.8 216.8 L65.7 216.5 L60.3 215.4 L60.3 208.6 L65.7 207.5 L65.8 207.2 L62.1 203.2 L66.1 197.7 L71.0 200.0 L71.3 199.8 L70.7 194.3 L77.1 192.2 L79.8 197.0 L80.2 197.0 L82.9 192.2 L89.3 194.3 L88.7 199.8 L89.0 200.0 L93.9 197.7 L97.9 203.2 L94.2 207.2 Z M86.0 212.0 A6 6 0 1 0 74.0 212.0 A6 6 0 1 0 86.0 212.0 Z" fill="url(#copper)" fill-rule="evenodd" stroke-width="2.5"/>
+      <path d="M114.8 232.5 L118.7 233.2 L118.7 238.8 L114.8 239.5 L114.7 239.8 L116.9 243.0 L113.0 246.9 L109.8 244.7 L109.5 244.8 L108.8 248.7 L103.2 248.7 L102.5 244.8 L102.2 244.7 L99.0 246.9 L95.1 243.0 L97.3 239.8 L97.2 239.5 L93.3 238.8 L93.3 233.2 L97.2 232.5 L97.3 232.2 L95.1 229.0 L99.0 225.1 L102.2 227.3 L102.5 227.2 L103.2 223.3 L108.8 223.3 L109.5 227.2 L109.8 227.3 L113.0 225.1 L116.9 229.0 L114.7 232.2 Z M109.5 236.0 A3.5 3.5 0 1 0 102.5 236.0 A3.5 3.5 0 1 0 109.5 236.0 Z" fill="url(#brass)" fill-rule="evenodd" stroke-width="2.5"/>
+      <path d="M58 186 q14 -4 22 4 M198 186 q-14 -4 -22 4" fill="none" stroke="#a87a4b" stroke-width="5"/>
+    </g>
+    <path d="M58 240 Q50 170 128 158 Q206 170 198 240 Z" fill="none"/>
+    <rect x="40" y="230" width="176" height="18" rx="4" fill="url(#brass)"/>
+    <g fill="#3a2414" stroke="none">
+      <circle cx="50" cy="239" r="2.2"/><circle cx="206" cy="239" r="2.2"/><circle cx="128" cy="239" r="2.2"/>
+    </g>
+
+    <!-- big gear held by the other paw -->
+    <path d="M186.2 193.8 L193.7 195.5 L193.7 204.5 L186.2 206.2 L186.1 206.7 L191.7 211.9 L187.2 219.8 L179.9 217.5 L179.5 217.9 L181.8 225.2 L173.9 229.7 L168.7 224.1 L168.2 224.2 L166.5 231.7 L157.5 231.7 L155.8 224.2 L155.3 224.1 L150.1 229.7 L142.2 225.2 L144.5 217.9 L144.1 217.5 L136.8 219.8 L132.3 211.9 L137.9 206.7 L137.8 206.2 L130.3 204.5 L130.3 195.5 L137.8 193.8 L137.9 193.3 L132.3 188.1 L136.8 180.2 L144.1 182.5 L144.5 182.1 L142.2 174.8 L150.1 170.3 L155.3 175.9 L155.8 175.8 L157.5 168.3 L166.5 168.3 L168.2 175.8 L168.7 175.9 L173.9 170.3 L181.8 174.8 L179.5 182.1 L179.9 182.5 L187.2 180.2 L191.7 188.1 L186.1 193.3 Z M169.0 200.0 A7 7 0 1 0 155.0 200.0 A7 7 0 1 0 169.0 200.0 Z" fill="url(#brass)" fill-rule="evenodd"/>
+    <circle cx="162" cy="200" r="17" fill="none" stroke-width="2.5"/>
+    <path d="M162 183 V193 M162 207 V217 M145 200 H155 M169 200 H179" fill="none" stroke-width="3"/>
+    <ellipse cx="142" cy="224" rx="17" ry="11" fill="#d9bb8f"/>
+    <path d="M136 220 v6 M143 219 v7" stroke-width="2.5" fill="none"/>
+
+    <!-- head -->
+    <ellipse cx="128" cy="104" rx="70" ry="58" fill="#d9bb8f" stroke="none"/>
+    <g clip-path="url(#head-clip)" stroke="none">
+      <path d="M154 40 C182 46 200 70 204 102 C178 98 158 80 154 40 Z" fill="#a87a4b"/>
+      <path d="M58 92 C62 66 80 50 104 44 C98 64 84 82 58 92 Z" fill="#a87a4b"/>
+      <!-- goggle strap -->
+      <path d="M50 70 Q128 40 206 70 L206 82 Q128 52 50 82 Z" fill="#5a3a22"/>
+    </g>
+    <ellipse cx="128" cy="104" rx="70" ry="58" fill="none"/>
+
+    <!-- goggles pushed up on the forehead -->
+    <circle cx="106" cy="64" r="17" fill="url(#brass)"/>
+    <circle cx="150" cy="64" r="17" fill="url(#brass)"/>
+    <circle cx="106" cy="64" r="10.5" fill="url(#glass)" stroke-width="2.5"/>
+    <circle cx="150" cy="64" r="10.5" fill="url(#glass)" stroke-width="2.5"/>
+    <path d="M123 64 H133" fill="none" stroke-width="5"/>
+    <path d="M101 59 q3 -3 7 -2 M145 59 q3 -3 7 -2" fill="none" stroke="#ffffff" stroke-width="2"/>
+
+    <!-- face: amber eyes -->
+    <path d="M90 106 Q102 92 116 104 Q103 116 90 106 Z" fill="#e0a526" stroke-width="3"/>
+    <path d="M140 104 Q154 92 166 106 Q153 116 140 104 Z" fill="#e0a526" stroke-width="3"/>
+    <ellipse cx="103" cy="105" rx="2.6" ry="6.5" fill="#3a2414" stroke="none"/>
+    <ellipse cx="153" cy="105" rx="2.6" ry="6.5" fill="#3a2414" stroke="none"/>
+    <circle cx="106" cy="102" r="1.6" fill="#ffffff" stroke="none"/>
+    <circle cx="156" cy="102" r="1.6" fill="#ffffff" stroke="none"/>
+    <path d="M123 117 h10 l-5 6 z" fill="#c98f74" stroke-width="2.5"/>
+    <path d="M128 123 q-6 7 -12 2 M128 123 q6 7 12 2" fill="none" stroke-width="2.8"/>
+    <path d="M60 114 L90 118 M58 128 L90 124 M196 114 L166 118 M198 128 L166 124" fill="none" stroke-width="2"/>
+
+    <!-- brass collar with rivets, and the bell -->
+    <path d="M74 150 Q128 180 182 150 L180 164 Q128 194 76 164 Z" fill="url(#brass)"/>
+    <g fill="#3a2414" stroke="none">
+      <circle cx="90" cy="162" r="2"/><circle cx="106" cy="169" r="2"/><circle cx="150" cy="169" r="2"/><circle cx="166" cy="162" r="2"/>
+    </g>
+    <circle cx="128" cy="180" r="12" fill="url(#copper)"/>
+    <path d="M117 177 H139 M128 182 V191" fill="none" stroke-width="3"/>
+  </g>
+</svg>

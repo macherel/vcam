@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 250" width="230" height="250">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original maneki-neko artwork for vcam (GPL-3.0-or-later, like the rest of vcam).
+       The raised paw is the group with id="paw"; vcam rotates it around (70, 168) to wave. -->
+  <defs>
+    <clipPath id="head-clip">
+      <ellipse cx="128" cy="104" rx="70" ry="58"/>
+    </clipPath>
+    <clipPath id="body-clip">
+      <path d="M58 240 Q50 170 128 158 Q206 170 198 240 Z"/>
+    </clipPath>
+    <radialGradient id="socket" cx="50%" cy="50%" r="50%">
+      <stop offset="0.6" stop-color="#6b6763"/>
+      <stop offset="1" stop-color="#3a3735"/>
+    </radialGradient>
+  </defs>
+  <g stroke="#1c1a1a" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round">
+    <!-- curled tail behind the body -->
+    <path d="M186 230 C220 222 224 180 206 166 C194 156 182 168 192 176" fill="none" stroke="#1c1a1a" stroke-width="19"/>
+    <path d="M186 230 C220 222 224 180 206 166 C194 156 182 168 192 176" fill="none" stroke="#cfccc6" stroke-width="12"/>
+    <path d="M214 204 l-10 -2 M216 188 l-10 2 M206 172 l-6 7" fill="none" stroke-width="3"/>
+
+    <!-- tall ears with curled tips -->
+    <path d="M70 84 L56 22 C52 10 44 8 40 12 L114 56 Z" fill="#cfccc6"/>
+    <path d="M186 84 L200 22 C204 10 212 8 216 12 L142 56 Z" fill="#cfccc6"/>
+    <path d="M78 70 L66 36 L101 56 Z" fill="#a89698" stroke="none"/>
+    <path d="M178 70 L190 36 L155 56 Z" fill="#a89698" stroke="none"/>
+    <path d="M40 12 C32 6 24 14 30 20 C34 24 40 20 37 16" fill="none" stroke-width="3"/>
+    <path d="M216 12 C224 6 232 14 226 20 C222 24 216 20 219 16" fill="none" stroke-width="3"/>
+
+    <!-- raised, beckoning paw (behind the head) -->
+    <g id="paw" transform="rotate(0 70 168)">
+      <path d="M52 172 C40 140 20 108 18 82 C16 56 50 48 57 72 C64 98 74 136 86 166 Z" fill="#cfccc6"/>
+      <path d="M24 100 l14 -4 M28 116 l16 -5 M34 132 l17 -5 M42 148 l16 -5" fill="none" stroke-width="4"/>
+      <path d="M48 120 l6 2 M47 126 l6 2 M45 132 l7 2" fill="none" stroke-width="2"/>
+      <path d="M22 66 q5 -7 10 -1 M32 61 q5 -7 10 -1 M42 60 q5 -6 9 1" fill="none" stroke-width="3"/>
+      <ellipse cx="38" cy="84" rx="9" ry="7" fill="#a89698" stroke="none"/>
+    </g>
+
+    <!-- body: stripes, a stitched belly, scruffy chest -->
+    <path d="M58 240 Q50 170 128 158 Q206 170 198 240 Z" fill="#cfccc6"/>
+    <g clip-path="url(#body-clip)" fill="none" stroke-width="5">
+      <path d="M56 200 q12 4 18 14 M54 222 q14 2 20 12 M200 200 q-12 4 -18 14 M202 222 q-14 2 -20 12"/>
+    </g>
+    <path d="M150 196 L156 236" fill="none" stroke-width="2.5"/>
+    <path d="M146 202 h9 M147 212 h9 M148 222 h9 M149 232 h9" fill="none" stroke-width="2"/>
+    <path d="M82.2 161.4 L87.3 180.3 L92.4 166.0 L97.5 187.3 L102.6 169.4 L107.7 187.2 L112.7 171.7 L117.8 191.9 L122.9 172.9 L128.0 189.5 L133.1 172.9 L138.2 191.9 L143.3 171.7 L148.3 187.2 L153.4 169.4 L158.5 187.3 L163.6 166.0 L168.7 180.3 L173.8 161.4 Z" fill="#cfccc6" stroke-width="2.5"/>
+    <ellipse cx="128" cy="244" rx="80" ry="5" fill="#000000" opacity="0.18" stroke="none"/>
+    <path d="M96 238 q-2 -16 14 -16 q16 0 14 16 Z" fill="#cfccc6"/>
+    <path d="M104 232 v6 M111 231 v7 M118 232 v6" fill="none" stroke-width="2.5"/>
+
+    <!-- head with stripes and a stitched scar -->
+    <ellipse cx="128" cy="104" rx="70" ry="58" fill="#cfccc6" stroke="none"/>
+    <g clip-path="url(#head-clip)" fill="none" stroke-width="5">
+      <path d="M118 46 q2 12 -2 20 M128 46 v22 M138 46 q-2 12 2 20"/>
+      <path d="M58 96 q12 -4 20 2 M58 110 q10 -2 16 4 M198 96 q-12 -4 -20 2 M198 110 q-10 -2 -16 4"/>
+    </g>
+    <ellipse cx="128" cy="104" rx="70" ry="58" fill="none"/>
+    <path d="M150 54 L176 74" fill="none" stroke-width="2.5"/>
+    <path d="M154 63 l6 -8 M161 68 l6 -8 M168 73 l6 -8" fill="none" stroke-width="2"/>
+
+    <!-- big round eyes -->
+    <circle cx="100" cy="106" r="22" fill="url(#socket)" stroke="none"/>
+    <circle cx="157" cy="104" r="24" fill="url(#socket)" stroke="none"/>
+    <circle cx="100" cy="106" r="16" fill="#f3f1ea" stroke-width="3"/>
+    <circle cx="157" cy="104" r="18" fill="#f3f1ea" stroke-width="3"/>
+    <circle cx="101" cy="107" r="8" fill="#1c1a1a" stroke="none"/>
+    <circle cx="156" cy="105" r="9" fill="#1c1a1a" stroke="none"/>
+    <circle cx="104" cy="103" r="2.5" fill="#ffffff" stroke="none"/>
+    <circle cx="160" cy="101" r="3" fill="#ffffff" stroke="none"/>
+
+    <!-- nose and a wide stitched grin -->
+    <path d="M124 124 h9 l-4.5 5 z" fill="#7a5b5e" stroke-width="2.5"/>
+    <path d="M90 134 Q128 156 166 134" fill="none" stroke-width="3"/>
+    <path d="M98 134 l-2 9 M108 139 l-1 9 M118 142 v9 M128 143 v9 M138 142 v9 M148 139 l1 9 M158 134 l2 9" fill="none" stroke-width="2"/>
+    <path d="M60 118 L86 122 M62 132 L86 128 M196 118 L170 122 M194 132 L170 128" fill="none" stroke-width="2"/>
+
+    <!-- leather collar and medallion -->
+    <path d="M74 150 Q128 180 182 150 L180 164 Q128 194 76 164 Z" fill="#6b4a35"/>
+    <g fill="#c9c1b0" stroke="none">
+      <circle cx="90" cy="162" r="2.5"/><circle cx="106" cy="169" r="2.5"/><circle cx="150" cy="169" r="2.5"/><circle cx="166" cy="162" r="2.5"/>
+    </g>
+    <circle cx="128" cy="186" r="14" fill="#c9a24a"/>
+    <path d="M128 186 m0 -1 a2 2 0 1 1 -2 2 a4 4 0 1 1 5 -5 a7 7 0 1 1 -9 9" fill="none" stroke-width="2"/>
+  </g>
+</svg>

@@ -487,7 +487,8 @@ mod tests {
             let (rest, mid) = (&sprites[0], &sprites[WAVE_FRAMES / 2]);
             assert_eq!((rest.w, rest.h), (92, 100));
             assert!(rest.a.iter().any(|&a| a > 0), "{} draws something", style.id);
-            assert_ne!(rest.a, mid.a, "{}: the paw moves", style.id);
+            // Colours, not just alpha: an opaque style (the ukiyo-e print) has a fixed alpha.
+            assert_ne!(rest.rgba, mid.rgba, "{}: the paw moves", style.id);
         }
     }
 

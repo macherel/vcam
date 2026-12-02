@@ -17,13 +17,19 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 /// The built-in styles: id, display name, artwork. All original art in `web/nekos/`.
-const BUILTIN: [(&str, &str, &str); 6] = [
+const BUILTIN: [(&str, &str, &str); 12] = [
     ("classic", "Classic", include_str!("../web/nekos/classic.svg")),
     ("kuro", "Kuro", include_str!("../web/nekos/kuro.svg")),
     ("kin", "Kin", include_str!("../web/nekos/kin.svg")),
     ("sakura", "Sakura", include_str!("../web/nekos/sakura.svg")),
     ("chibi", "Chibi", include_str!("../web/nekos/chibi.svg")),
     ("neon", "Neon", include_str!("../web/nekos/neon.svg")),
+    ("pixel", "Pixel", include_str!("../web/nekos/pixel.svg")),
+    ("ukiyo", "Ukiyo-e", include_str!("../web/nekos/ukiyo.svg")),
+    ("cyber", "Cyber", include_str!("../web/nekos/cyber.svg")),
+    ("spooky", "Spooky", include_str!("../web/nekos/spooky.svg")),
+    ("watercolor", "Watercolor", include_str!("../web/nekos/watercolor.svg")),
+    ("steampunk", "Steampunk", include_str!("../web/nekos/steampunk.svg")),
 ];
 
 pub const DEFAULT_STYLE: &str = "classic";
@@ -642,7 +648,23 @@ pub(crate) mod tests {
         let ids: Vec<&str> = list.styles.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(
             ids,
-            ["classic", "kuro", "kin", "sakura", "chibi", "neon", "blue cat.PNG", "plain.svg", "Rigged.svg"]
+            [
+                "classic",
+                "kuro",
+                "kin",
+                "sakura",
+                "chibi",
+                "neon",
+                "pixel",
+                "ukiyo",
+                "cyber",
+                "spooky",
+                "watercolor",
+                "steampunk",
+                "blue cat.PNG",
+                "plain.svg",
+                "Rigged.svg"
+            ]
         );
         let get = |id: &str| list.styles.iter().find(|s| s.id == id).unwrap();
         assert!(get("Rigged.svg").waves && get("Rigged.svg").custom);
@@ -675,6 +697,6 @@ pub(crate) mod tests {
         assert!(Library::new(None).add("a.png", png(2, 2)).is_err());
 
         // No folder: only the built-ins.
-        assert_eq!(Library::new(None).list().styles.len(), 6);
+        assert_eq!(Library::new(None).list().styles.len(), BUILTIN.len());
     }
 }

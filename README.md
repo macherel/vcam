@@ -192,7 +192,7 @@ the background: you're composited in front of it, so it disappears behind you wh
 it. In passthrough mode there's no segmentation, so it's drawn on top. Its position and size are
 relative to the frame, so they stay right when the resolution changes.
 
-There are six styles, all original vector art in [web/nekos/](web/nekos/), rendered with resvg
+There are twelve styles, all original vector art in [web/nekos/](web/nekos/), rendered with resvg
 at the current size:
 
 | Style | Look |
@@ -203,6 +203,12 @@ at the current size:
 | `sakura` | Pastel pink with a cherry blossom |
 | `chibi` | Round kawaii cat with big sparkly eyes |
 | `neon` | Glowing neon outlines |
+| `pixel` | 8-bit pixel art |
+| `ukiyo` | Vintage woodblock print, with waves and a red cartouche |
+| `cyber` | Chrome cyborg with a glowing visor, cables and a tablet |
+| `spooky` | Stitched, striped cat with big round eyes and curly ears |
+| `watercolor` | Soft watercolour washes under an ink sketch |
+| `steampunk` | Bronze cat with goggles, a copper bracer and brass gears |
 
 Pick one from the drop-down menu in the web UI; that also turns the cat on. The API equivalent is `PATCH /api/config`
 with `{"overlay": {"enabled": true, "style": "kuro", "x": 0.76, "y": 0.62, "size": 0.34, "wave":
@@ -238,7 +244,7 @@ While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
 - MediaPipe smoothing;
 - the devices: camera, its format, resolution and frame rate, the virtual camera, and the output
   resolution;
-- the maneki-neko: on/off, one of six styles, waving, and its position and size, which you set by
+- the maneki-neko: on/off, one of twelve styles, waving, and its position and size, which you set by
   dragging it in the preview.
 
 The page also shows a live preview of what video apps receive, the camera details, fps and

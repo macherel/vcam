@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 250" width="230" height="250">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original maneki-neko artwork for vcam (GPL-3.0-or-later, like the rest of vcam).
+       The raised paw is the group with id="paw"; vcam rotates it around (70, 168) to wave. -->
+  <defs>
+    <filter id="wash" x="-25%" y="-25%" width="150%" height="150%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="7" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="12" result="d"/>
+      <feGaussianBlur in="d" stdDeviation="3"/>
+    </filter>
+    <clipPath id="head-clip">
+      <ellipse cx="128" cy="104" rx="70" ry="58"/>
+    </clipPath>
+    <clipPath id="body-clip">
+      <path d="M58 240 Q50 170 128 158 Q206 170 198 240 Z"/>
+    </clipPath>
+    <clipPath id="paw-clip">
+      <path d="M52 172 C40 140 20 108 18 82 C16 56 50 48 57 72 C64 98 74 136 86 166 Z"/>
+    </clipPath>
+  </defs>
+  <!-- splatters -->
+  <g opacity="0.75"><circle cx="14" cy="200" r="3" fill="#7ec8e3"/><circle cx="24" cy="214" r="1.8" fill="#f7a1b5"/><circle cx="208" cy="60" r="3.5" fill="#ffc36b"/><circle cx="220" cy="76" r="1.6" fill="#b39ddb"/><circle cx="196" cy="40" r="2" fill="#9ee0b5"/><circle cx="12" cy="140" r="2.2" fill="#b39ddb"/><circle cx="218" cy="130" r="2.6" fill="#f7a1b5"/><circle cx="30" cy="236" r="2.4" fill="#ffc36b"/><circle cx="212" cy="236" r="3" fill="#7ec8e3"/><circle cx="104" cy="18" r="2" fill="#f7a1b5"/><circle cx="150" cy="14" r="1.5" fill="#7ec8e3"/><circle cx="6" cy="100" r="1.4" fill="#ffc36b"/><circle cx="224" cy="170" r="1.8" fill="#9ee0b5"/><circle cx="40" cy="22" r="1.6" fill="#ffc36b"/></g>
+  <g stroke="#2a2828" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round">
+    <!-- ears -->
+    <path d="M70 80 L72 24 L112 56 Z" fill="#fffdf8"/>
+    <path d="M186 80 L184 24 L144 56 Z" fill="#fffdf8"/>
+    <path d="M78 68 L79 38 L101 56 Z" fill="#f7a1b5" stroke="none" opacity="0.7" filter="url(#wash)"/>
+    <path d="M178 68 L177 38 L155 56 Z" fill="#ffc36b" stroke="none" opacity="0.7" filter="url(#wash)"/>
+
+    <!-- raised, beckoning paw (behind the head) -->
+    <g id="paw" transform="rotate(0 70 168)">
+      <path d="M52 172 C40 140 20 108 18 82 C16 56 50 48 57 72 C64 98 74 136 86 166 Z" fill="#fffdf8" stroke="none"/>
+      <g clip-path="url(#paw-clip)" stroke="none" opacity="0.6">
+        <g filter="url(#wash)">
+          <ellipse cx="34" cy="90" rx="18" ry="22" fill="#f7a1b5"/>
+          <ellipse cx="56" cy="140" rx="16" ry="24" fill="#7ec8e3"/>
+        </g>
+      </g>
+      <path d="M52 172 C40 140 20 108 18 82 C16 56 50 48 57 72 C64 98 74 136 86 166 Z" fill="none"/>
+      <path d="M51 170 C39 139 21 108 19 83" fill="none" stroke-width="1.2" opacity="0.4" transform="translate(2 1)"/>
+      <path d="M22 66 q5 -7 10 -1 M32 61 q5 -7 10 -1 M42 60 q5 -6 9 1" fill="none" stroke-width="2.2"/>
+      <ellipse cx="38" cy="84" rx="8" ry="6" fill="#f48aa3" stroke="none" opacity="0.8"/>
+    </g>
+
+    <!-- body -->
+    <path d="M58 240 Q50 170 128 158 Q206 170 198 240 Z" fill="#fffdf8" stroke="none"/>
+    <g clip-path="url(#body-clip)" stroke="none" opacity="0.6">
+      <g filter="url(#wash)">
+        <ellipse cx="72" cy="214" rx="26" ry="30" fill="#b39ddb"/>
+        <ellipse cx="186" cy="200" rx="24" ry="26" fill="#ffc36b"/>
+        <ellipse cx="150" cy="236" rx="30" ry="14" fill="#7ec8e3"/>
+        <ellipse cx="106" cy="196" rx="18" ry="14" fill="#9ee0b5"/>
+      </g>
+    </g>
+    <path d="M58 240 Q50 170 128 158 Q206 170 198 240 Z" fill="none"/>
+    <path d="M60 236 Q54 176 126 160" fill="none" stroke-width="1.2" opacity="0.4" transform="translate(-3 2)"/>
+    <path d="M96 238 q-2 -16 14 -16 q16 0 14 16" fill="#fffdf8"/>
+    <path d="M104 232 v6 M111 231 v7 M118 232 v6" fill="none" stroke-width="2"/>
+    <path d="M140 238 q-2 -14 14 -14 q16 0 14 14" fill="#fffdf8"/>
+    <path d="M148 233 v5 M155 232 v6 M162 233 v5" fill="none" stroke-width="2"/>
+
+    <!-- head -->
+    <ellipse cx="128" cy="104" rx="70" ry="58" fill="#fffdf8" stroke="none"/>
+    <g clip-path="url(#head-clip)" stroke="none" opacity="0.55">
+      <g filter="url(#wash)">
+        <ellipse cx="170" cy="62" rx="30" ry="22" fill="#ffc36b"/>
+        <ellipse cx="80" cy="78" rx="24" ry="20" fill="#f7a1b5"/>
+        <ellipse cx="190" cy="120" rx="16" ry="18" fill="#7ec8e3"/>
+        <ellipse cx="66" cy="128" rx="14" ry="14" fill="#b39ddb"/>
+      </g>
+    </g>
+    <ellipse cx="128" cy="104" rx="70" ry="58" fill="none"/>
+    <path d="M60 110 C62 70 98 46 132 46" fill="none" stroke-width="1.2" opacity="0.4" transform="translate(-2 -2)"/>
+    <path d="M150 50 C180 56 198 80 197 110" fill="none" stroke-width="1.2" opacity="0.4" transform="translate(3 -1)"/>
+
+    <!-- face -->
+    <path d="M92 106 Q103 94 114 106 Q103 114 92 106 Z" fill="#2a2828" stroke="none"/>
+    <path d="M142 106 Q153 94 164 106 Q153 114 142 106 Z" fill="#2a2828" stroke="none"/>
+    <circle cx="106" cy="103" r="2.2" fill="#ffffff" stroke="none"/>
+    <circle cx="156" cy="103" r="2.2" fill="#ffffff" stroke="none"/>
+    <path d="M90 98 q12 -8 24 -2 M142 96 q12 -6 24 2" fill="none" stroke-width="2"/>
+    <ellipse cx="88" cy="124" rx="12" ry="7" fill="#f7a1b5" stroke="none" opacity="0.7" filter="url(#wash)"/>
+    <ellipse cx="168" cy="124" rx="12" ry="7" fill="#f7a1b5" stroke="none" opacity="0.7" filter="url(#wash)"/>
+    <path d="M124 117 h8 l-4 5 z" fill="#f08a9a" stroke-width="2"/>
+    <path d="M128 122 q-6 7 -12 2 M128 122 q6 7 12 2" fill="none" stroke-width="2.2"/>
+    <path d="M60 114 L90 118 M58 128 L90 124 M196 114 L166 118 M198 128 L166 124" fill="none" stroke-width="1.6"/>
+
+    <!-- collar and bell -->
+    <path d="M74 150 Q128 180 182 150 L180 164 Q128 194 76 164 Z" fill="#e0473c"/>
+    <circle cx="128" cy="180" r="11" fill="#f2c230"/>
+    <path d="M118 177 H138 M128 182 V190" fill="none" stroke-width="2.4"/>
+  </g>
+</svg>
