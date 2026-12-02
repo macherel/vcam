@@ -215,7 +215,8 @@ with `{"overlay": {"enabled": true, "style": "kuro", "x": 0.76, "y": 0.62, "size
 true}}`, where x and y are the top-left corner and size is the height, all as fractions of the
 frame. Each style's artwork is also served at `/nekos/<style>.svg`.
 
-**Your own cats.** Click "+" at the end of the menu to upload an image, and "×" on one of your
+**Your own cats.** Click "+" at the end of the menu to upload an image (or drop the image on the
+cat button), and "×" on one of your
 images (or Delete on the keyboard) to remove it. The images live in `~/.config/vcam/nekos/`
 (`<config dir>/nekos/` with `--config-dir`), so you can also copy files there: SVG, PNG, JPEG,
 WebP or GIF, up to 20 MB and 4096×4096 pixels. Animated GIF, WebP and PNG (APNG) play in a loop

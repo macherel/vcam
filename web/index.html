@@ -227,6 +227,11 @@
   }
   .picker-button img { width: 40px; height: 44px; display: block; }
   .picker-button:hover, .picker-button[aria-expanded="true"] { border-color: var(--accent); }
+  /* An image dragged over the button becomes a new cat */
+  .picker-button.dropping {
+    border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--surface-2));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
   .picker-button svg { transition: transform .15s; }
   .picker-button[aria-expanded="true"] svg { transform: rotate(180deg); }
   /* 3 rows of cats at a time; scrolls (and snaps) row by row */
@@ -1197,10 +1202,22 @@ async function deleteNeko(id) {
   if (!picker.list.hidden) openPicker();
 }
 
-$("neko-file").addEventListener("change", async (e) => {
+$("neko-file").addEventListener("change", (e) => {
   const file = e.target.files[0];
   e.target.value = "";
+  addNeko(file);
+});
+/// Adds an image to the user's cats and shows it.
+async function addNeko(file) {
   if (!file) return;
+  if (!nekos.folder) {
+    toast("Your own cats need a settings folder (vcam was started without one)");
+    return;
+  }
+  if (!/^image\/(svg\+xml|png|jpeg|webp|gif)$/.test(file.type) && !/\.(svg|png|jpe?g|webp|gif)$/i.test(file.name)) {
+    toast("Please drop an SVG, PNG, JPEG, WebP or GIF image");
+    return;
+  }
   try {
     const n = await api("POST", `/nekos?name=${encodeURIComponent(file.name)}`, file,
       { "content-type": file.type || "application/octet-stream" });
@@ -1210,7 +1227,27 @@ $("neko-file").addEventListener("change", async (e) => {
   } catch (err) {
     toast(err.message);
   }
-});
+}
+// Dropping an image on the cat button adds it as a new cat.
+{
+  const btn = picker.button;
+  const isFile = (e) => e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+  btn.addEventListener("dragenter", (e) => { if (isFile(e)) { e.preventDefault(); btn.classList.add("dropping"); } });
+  btn.addEventListener("dragover", (e) => {
+    if (!isFile(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    btn.classList.add("dropping");
+  });
+  btn.addEventListener("dragleave", () => btn.classList.remove("dropping"));
+  btn.addEventListener("drop", (e) => {
+    if (!isFile(e)) return;
+    e.preventDefault();
+    btn.classList.remove("dropping");
+    addNeko(e.dataTransfer.files[0]);
+  });
+  btn.title = "Choose the cat, or drop an image here to add your own";
+}
 
 /// Leaves a cat out of the random pick, or puts it back.
 function toggleRandom(id) {
