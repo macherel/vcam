@@ -229,9 +229,14 @@
   .picker-button:hover, .picker-button[aria-expanded="true"] { border-color: var(--accent); }
   .picker-button svg { transition: transform .15s; }
   .picker-button[aria-expanded="true"] svg { transform: rotate(180deg); }
+  /* 3 rows of cats at a time; scrolls (and snaps) row by row */
   .picker-list {
-    position: absolute; left: 0; top: calc(100% + 6px); z-index: 10; width: 276px; margin: 0; padding: 8px;
-    list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    --row: 94px;
+    position: absolute; left: 0; top: calc(100% + 6px); z-index: 10; width: 292px; margin: 0; padding: 8px;
+    list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: var(--row); gap: 6px;
+    box-sizing: border-box; max-height: calc(3 * var(--row) + 2 * 6px + 2 * 8px + 2px);
+    overflow-y: auto; scrollbar-gutter: stable;
+    scroll-snap-type: y mandatory; scroll-padding-top: 8px; overscroll-behavior: contain;
     background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
     box-shadow: 0 12px 32px rgba(16, 24, 40, .18);
   }
@@ -243,7 +248,7 @@
   .picker-list [role="option"]:hover, .picker-list [role="option"].focused { background: var(--surface-2); }
   .picker-list [role="option"].focused { border-color: var(--border); }
   .picker-list [role="option"][aria-selected="true"] { border-color: var(--accent); color: var(--text); font-weight: 600; }
-  .picker-list [role="option"] { position: relative; min-width: 0; }
+  .picker-list [role="option"] { position: relative; min-width: 0; scroll-snap-align: start; }
   .picker-list .neko-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .picker-list img { object-fit: contain; }
   .neko-add .plus {
@@ -1079,7 +1084,27 @@ function focusOption(i) {
   picker.focused = (i + opts.length) % opts.length;
   opts.forEach((o, k) => o.classList.toggle("focused", k === picker.focused));
   picker.list.setAttribute("aria-activedescendant", opts[picker.focused].id);
+  // Keep it in view by scrolling the list only (scrollIntoView would also scroll the page).
+  const o = opts[picker.focused], l = picker.list, pad = 8;
+  if (o.offsetTop - pad < l.scrollTop) l.scrollTop = o.offsetTop - pad;
+  else if (o.offsetTop + o.offsetHeight + pad > l.scrollTop + l.clientHeight) {
+    l.scrollTop = o.offsetTop + o.offsetHeight + pad - l.clientHeight;
+  }
 }
+
+// The mouse wheel scrolls the list one row of cats per notch.
+let pickerRow = null;   // the row being scrolled to, while a scroll is under way
+picker.list.addEventListener("wheel", (e) => {
+  if (!e.deltaY || e.ctrlKey) return;
+  e.preventDefault();
+  const opts = picker.options;
+  const step = opts.length > 3 ? opts[3].offsetTop - opts[0].offsetTop : 1;
+  const rows = Math.max(0, Math.round((picker.list.scrollHeight - picker.list.clientHeight) / step));
+  const from = pickerRow ?? Math.round(picker.list.scrollTop / step);
+  pickerRow = Math.min(rows, Math.max(0, from + Math.sign(e.deltaY)));
+  picker.list.scrollTo({ top: pickerRow * step, behavior: "smooth" });
+}, { passive: false });
+picker.list.addEventListener("scrollend", () => { pickerRow = null; });
 
 function openPicker() {
   picker.list.hidden = false;
