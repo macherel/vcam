@@ -259,6 +259,10 @@ pub struct OverlayPatch {
     #[schema(minimum = 0.05, maximum = 1.0)]
     pub size: Option<f32>,
     pub wave: Option<bool>,
+    /// Switch to a random style each time the camera turns on.
+    pub random: Option<bool>,
+    /// Styles left out of the random pick (replaces the whole list).
+    pub disabled: Option<Vec<String>>,
     /// A built-in style or the file name of a user image (see `GET /api/nekos`).
     pub style: Option<String>,
 }
@@ -390,6 +394,18 @@ impl Settings {
             ov.y = o.y.unwrap_or(ov.y);
             ov.size = o.size.unwrap_or(ov.size);
             ov.wave = o.wave.unwrap_or(ov.wave);
+            ov.random = o.random.unwrap_or(ov.random);
+            if let Some(d) = &o.disabled {
+                if d.len() > 1000 || d.iter().any(|id| id.is_empty() || id.len() > 255) {
+                    return Err(PatchError::Invalid(
+                        "overlay.disabled must be a list of at most 1000 style ids".into(),
+                    ));
+                }
+                let mut d = d.clone();
+                d.sort();
+                d.dedup();
+                ov.disabled = d;
+            }
             if let Some(st) = &o.style {
                 ov.style = st.clone();
             }
@@ -969,6 +985,21 @@ pub(crate) mod tests {
         assert!(s.overlay.enabled);
         assert_eq!((s.overlay.x, s.overlay.size), (0.1, 0.5));
         assert_eq!(s.overlay.y, OverlaySettings::default().y); // untouched
+        assert!(!s.overlay.random);
+        let r = |random| OverlayPatch {
+            random: Some(random),
+            ..Default::default()
+        };
+        let s = s.patched(&p(r(true)), ALL).unwrap();
+        assert!(s.overlay.random && s.overlay.enabled);
+        assert!(!s.patched(&p(r(false)), ALL).unwrap().overlay.random);
+        let d = |ids: &[&str]| OverlayPatch {
+            disabled: Some(ids.iter().map(|s| s.to_string()).collect()),
+            ..Default::default()
+        };
+        let s = s.patched(&p(d(&["kuro", "chibi", "kuro"])), ALL).unwrap();
+        assert_eq!(s.overlay.disabled, ["chibi", "kuro"]);
+        assert!(s.patched(&p(d(&[""])), ALL).is_err());
         for bad in [
             OverlayPatch {
                 x: Some(1.5),

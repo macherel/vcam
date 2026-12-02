@@ -226,6 +226,13 @@ the menu, so there's no need to restart vcam; an edited file is picked up within
 seconds. In the API, the style is the file name (`"style": "my-cat.png"`): `GET /api/nekos`
 lists the styles with their proportions, `POST /api/nekos?name=my-cat.png` (the file as the
 body) adds one and `DELETE /api/nekos/my-cat.png` removes it.
+
+**A random cat.** Tick "A random cat each time the camera turns on": each time an app starts using
+the virtual camera, vcam shows another cat, picked at random among the built-in styles and your
+images. The next cat is picked (and drawn) when the camera turns off, and at startup, so it's
+there from the first frame; the web UI shows it in the meantime. In that mode, "⊘" on a cat in the menu (or D on the keyboard) leaves it out of the draw
+(it's greyed out, and you can still pick it by hand); "↺" puts it back. API: `PATCH /api/config`
+with `{"overlay": {"random": true, "disabled": ["spooky"]}}`.
 - The paw only beckons on an SVG with the same "paw rig" as the built-in cats: the raised paw in
   a group `<g id="paw" transform="rotate(0 X Y)">`, which vcam rotates around (X, Y). Other
   images don't beckon ("Beckoning paw" is then greyed out).

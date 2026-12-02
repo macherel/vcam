@@ -200,6 +200,27 @@ impl Library {
 
     /// Built-in styles first, then the user's images by name. Unusable files are skipped (and
     /// logged).
+    /// A random style other than `current` and the `disabled` ones (built-in or the user's), if
+    /// there is one.
+    pub fn random_style(&self, current: &str, disabled: &[String]) -> Option<String> {
+        let ids: Vec<String> = self
+            .list()
+            .styles
+            .into_iter()
+            .map(|s| s.id)
+            .filter(|id| id != current && !disabled.contains(id))
+            .collect();
+        if ids.is_empty() {
+            return None;
+        }
+        // A fresh randomly-seeded hasher is random enough to pick a cat.
+        use std::hash::{BuildHasher, Hasher};
+        let r = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish();
+        Some(ids[(r % ids.len() as u64) as usize].clone())
+    }
+
     pub fn list(&self) -> NekoList {
         let mut styles: Vec<NekoInfo> = BUILTIN
             .iter()
@@ -695,6 +716,18 @@ pub(crate) mod tests {
         assert_eq!(lib.remove("classic"), Err(RemoveError::BuiltIn));
         assert_eq!(lib.remove("../settings.json"), Err(RemoveError::NotFound));
         assert!(Library::new(None).add("a.png", png(2, 2)).is_err());
+
+        // A random style is never the current one, nor a disabled one.
+        let lib = Library::new(None);
+        let disabled: Vec<String> = BUILTIN[2..].iter().map(|b| b.0.to_string()).collect();
+        for _ in 0..20 {
+            let r = lib.random_style("classic", &[]).unwrap();
+            assert!(r != "classic" && builtin_svg(&r).is_some());
+            assert_eq!(lib.random_style("classic", &disabled).unwrap(), "kuro");
+        }
+        assert!(lib.random_style("kuro", &disabled[..]).is_some()); // classic is left
+        let all: Vec<String> = BUILTIN.iter().map(|b| b.0.to_string()).collect();
+        assert!(lib.random_style("classic", &all).is_none());
 
         // No folder: only the built-ins.
         assert_eq!(Library::new(None).list().styles.len(), BUILTIN.len());

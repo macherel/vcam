@@ -52,6 +52,14 @@ pub struct OverlaySettings {
     #[serde(default = "default_style")]
     #[schema(example = "classic")]
     pub style: String,
+    /// Whether to switch to another, random, style each time the camera turns on (while the cat
+    /// is shown).
+    #[serde(default)]
+    pub random: bool,
+    /// Styles left out of the random pick (they can still be chosen by hand).
+    #[serde(default)]
+    #[schema(example = json!(["spooky"]))]
+    pub disabled: Vec<String>,
 }
 
 impl Default for OverlaySettings {
@@ -64,6 +72,8 @@ impl Default for OverlaySettings {
             size: 0.34,
             wave: true,
             style: default_style(),
+            random: false,
+            disabled: Vec::new(),
         }
     }
 }
@@ -144,6 +154,12 @@ impl Overlay {
         if let Some((sp, x0, y0)) = self.place(w as usize, h as usize, s) {
             blend_rgb(rgb, w as usize, x0, y0, sp);
         }
+    }
+
+    /// Renders the sprites for a frame of `w x h` ahead of time (in the background), so the cat
+    /// shows up right away once frames are drawn again.
+    pub fn prepare(&mut self, w: u32, h: u32, s: &OverlaySettings) {
+        let _ = self.place(w as usize, h as usize, s);
     }
 
     /// The current sprite and its top-left corner, if the cat is shown and rendered.

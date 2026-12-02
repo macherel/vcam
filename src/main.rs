@@ -532,6 +532,16 @@ fn main() -> Result<()> {
             .or_else(persist::Store::default_dir)
             .map(|d| d.join(nekos::FOLDER)),
     );
+    // A random cat from the very first frame (later ones are picked when the camera turns off).
+    let mut settings = settings;
+    let ov = &mut settings.overlay;
+    if ov.enabled
+        && ov.random
+        && let Some(style) = nekos.random_style(&ov.style, &ov.disabled)
+    {
+        log::info!("random maneki-neko: {style}");
+        ov.style = style;
+    }
     let (shared, device_rx) = Shared::new(settings, background, status, store, nekos.clone());
     live::spawn(shared.clone());
     if !args.no_http {
@@ -953,6 +963,7 @@ impl Engine {
                 let _ = self.drain();
                 self.capture = None;
                 self.idle_since = None;
+                self.pick_random_neko();
                 self.shared.update_status(|st| {
                     st.camera_active = false;
                     st.fps = 0.0;
@@ -961,8 +972,40 @@ impl Engine {
         }
         if self.capture.is_none() {
             self.feed_placeholder(now);
+            // Render the cat while the camera is off (e.g. the next random one), so it shows
+            // from the first frame when the camera turns on.
+            self.overlay
+                .prepare(self.width, self.height, &self.settings.overlay);
         }
         self.update_playback();
+    }
+
+    /// With `overlay.random`, picks the cat for the next time the camera turns on. It's picked
+    /// when the camera turns off, so it's rendered by then and the previous cat never shows.
+    /// Listing the user's images reads files, so it happens on a thread of its own.
+    fn pick_random_neko(&self) {
+        let ov = &self.settings.overlay;
+        if !(ov.enabled && ov.random) {
+            return;
+        }
+        let (shared, current, disabled) =
+            (self.shared.clone(), ov.style.clone(), ov.disabled.clone());
+        std::thread::spawn(move || {
+            let Some(style) = shared.nekos.random_style(&current, &disabled) else {
+                return;
+            };
+            log::info!("random maneki-neko: {style}");
+            let patch = control::SettingsPatch {
+                overlay: Some(control::OverlayPatch {
+                    style: Some(style),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            if let Err(e) = shared.update_settings(&patch) {
+                log::warn!("could not switch to a random maneki-neko: {e:?}");
+            }
+        });
     }
 
     fn open_camera(&mut self) {
