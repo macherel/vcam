@@ -2,10 +2,11 @@
 # Copyright (C) 2026 Bruno Macherel
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Installs vcam for the current user (no sudo), from an unpacked release folder.
+# Installs vcam for the current user, from an unpacked release folder. Only --service may use sudo,
+# to set up the virtual camera (the v4l2loopback kernel module) if it is missing.
 #
 #   ./install.sh              install or upgrade: ~/.local/opt/vcam-<version>, linked as ~/.local/bin/vcam
-#   ./install.sh --service    same, and start vcam at login (systemd user service)
+#   ./install.sh --service    same, set up the virtual camera, and start vcam at login (systemd user service)
 #   ./install.sh --uninstall  remove vcam, its link and its service (keeps settings in ~/.config/vcam)
 #
 # Upgrading: run the install.sh of the new release; the link moves to the new version and a
@@ -47,7 +48,7 @@ case "${1:-}" in
     "") ;;
     --service) service=1 ;;
     --uninstall) uninstall; exit 0 ;;
-    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,/^[^#]/{/^#/p}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) say "unknown option: $1 (see --help)"; exit 2 ;;
 esac
 
@@ -74,7 +75,77 @@ case ":$PATH:" in
     *) warn "$bin is not in your PATH yet: log out and back in (Ubuntu's ~/.profile adds it), or run $link" ;;
 esac
 
-# 2. The service.
+# 2. The virtual camera: v4l2loopback, loaded now and at every boot, with vcam's options, and built
+# for future kernels too. Without all of it, vcam fails until someone runs modprobe by hand.
+# With --service, from a terminal, missing pieces are set up with sudo (which asks for the password);
+# otherwise this prints the commands to run.
+setup_v4l2loopback() {
+    local apply="$1"
+    local PATH="$PATH:/usr/sbin:/sbin"   # modinfo and modprobe
+    local want='devices=1 video_nr=10 card_label="VCam" exclusive_caps=1'
+    local fix=() mod opts script
+
+    mod="$(modinfo -n v4l2loopback 2>/dev/null || true)"
+    if [[ -z "$mod" ]]; then
+        warn "the v4l2loopback kernel module isn't installed"
+        fix+=("apt-get install -y v4l2loopback-dkms")
+    elif [[ "$mod" != */updates/* && "$mod" != */extra/* && "$mod" != */kernel/drivers/* ]]; then
+        # Not from DKMS nor from the kernel's own packages: built by hand, for this kernel only.
+        warn "v4l2loopback was built for this kernel only ($mod): after a kernel update, there will be no virtual camera"
+        fix+=("apt-get install -y v4l2loopback-dkms   # rebuilds it for each new kernel")
+    fi
+
+    if ! grep -qsE '^[[:space:]]*v4l2loopback([[:space:]]|$)' \
+        /etc/modules-load.d/*.conf /run/modules-load.d/*.conf /usr/lib/modules-load.d/*.conf /etc/modules; then
+        warn "v4l2loopback isn't loaded at boot: after a reboot, vcam won't find its virtual camera"
+        fix+=("echo v4l2loopback > /etc/modules-load.d/v4l2loopback.conf")
+    fi
+
+    opts="$(modprobe -c 2>/dev/null | grep -E '^options v4l2loopback ' || true)"
+    if ! grep -qE '(^| )video_nr=([0-9,]*,)?10(,| |$)' <<<"$opts" ||
+       ! grep -qE '(^| )exclusive_caps=1' <<<"$opts"; then
+        warn "v4l2loopback's boot options don't give vcam its device (video_nr=10) and Chrome support (exclusive_caps=1)${opts:+; now: ${opts#options v4l2loopback }}"
+        fix+=("echo 'options v4l2loopback $want' > /etc/modprobe.d/v4l2loopback.conf")
+    fi
+
+    if ! grep -q '^v4l2loopback ' /proc/modules 2>/dev/null; then
+        warn "the v4l2loopback module isn't loaded, so there is no virtual camera yet"
+        fix+=("modprobe v4l2loopback $want")
+    elif [[ ! -e /dev/video10 ]]; then
+        warn "v4l2loopback is loaded without /dev/video10, the virtual camera vcam uses"
+        fix+=("modprobe -r v4l2loopback && modprobe v4l2loopback $want")
+    fi
+
+    (( ${#fix[@]} )) || return 0
+    script="$(printf '%s\n' "${fix[@]}")"
+
+    if (( apply )) && [[ -t 0 ]] && command -v sudo >/dev/null; then
+        say "setting up the virtual camera, as root:"
+        printf '  %s\n' "${fix[@]}"
+        if sudo -p "[sudo] password for %u: " sh -ec "$script"; then
+            if [[ -e /dev/video10 ]]; then
+                say "virtual camera ready: /dev/video10 (also after reboots and kernel updates)"
+            else
+                warn "the setup ran but /dev/video10 is still missing: check with: v4l2-ctl --list-devices"
+            fi
+            return 0
+        fi
+        warn "setting up the virtual camera failed (see above)"
+    fi
+
+    # Not indented, so it can be pasted as is.
+    say "to set up the virtual camera (README.txt, step 1), run:"
+    say "sudo sh -e <<'EOF'"
+    say "$script"
+    say "EOF"
+    if (( service )) || [[ -f "$unit" ]]; then
+        say "the vcam service retries every 10 seconds: it will pick the camera up by itself"
+    fi
+    return 0
+}
+setup_v4l2loopback "$service"
+
+# 3. The service.
 if (( service )); then
     if ! have_systemd; then
         warn "systemd user services aren't available here: start vcam yourself (run: vcam)"
@@ -100,10 +171,6 @@ elif have_systemd && systemctl --user is-active --quiet vcam.service 2>/dev/null
     say "restarted the vcam service with version $version"
 fi
 
-# 3. Things vcam needs from the system.
-if ! grep -q '^v4l2loopback ' /proc/modules 2>/dev/null; then
-    warn "the v4l2loopback module isn't loaded, so there is no virtual camera yet. See README.txt, step 1:"
-    say  '  sudo modprobe v4l2loopback devices=1 video_nr=10 card_label="VCam" exclusive_caps=1'
-fi
+# 4. Optional extras.
 command -v ffmpeg >/dev/null || say "note: video backgrounds need ffmpeg (sudo apt install ffmpeg); images and GIFs work without it"
 say "web UI (while vcam runs): http://127.0.0.1:8137/"
