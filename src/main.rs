@@ -8,8 +8,8 @@ mod capture;
 mod control;
 mod effects;
 mod live;
-mod output;
 mod nekos;
+mod output;
 mod overlay;
 mod persist;
 mod segment;
@@ -507,7 +507,10 @@ fn main() -> Result<()> {
         has_background_image: background.is_some(),
         background_kind: background.as_ref().map(|b| b.kind),
         // An --image replaces the saved live background.
-        live_background: saved.live_background.clone().filter(|_| args.image.is_none()),
+        live_background: saved
+            .live_background
+            .clone()
+            .filter(|_| args.image.is_none()),
         camera: camera_cfg.clone(),
         output: output_cfg.clone(),
         overlay: saved.overlay.clone().unwrap_or_default(),

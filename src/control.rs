@@ -89,7 +89,10 @@ impl IdleTimeout {
         let t = if s.eq_ignore_ascii_case("never") {
             Self::NEVER
         } else {
-            Self::Seconds(s.parse().map_err(|_| "expected a number of seconds or \"never\"")?)
+            Self::Seconds(
+                s.parse()
+                    .map_err(|_| "expected a number of seconds or \"never\"")?,
+            )
         };
         if !t.is_valid() {
             return Err(format!(

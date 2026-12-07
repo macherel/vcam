@@ -18,7 +18,11 @@ use utoipa::ToSchema;
 
 /// The built-in styles: id, display name, artwork. All original art in `web/nekos/`.
 const BUILTIN: [(&str, &str, &str); 12] = [
-    ("classic", "Classic", include_str!("../web/nekos/classic.svg")),
+    (
+        "classic",
+        "Classic",
+        include_str!("../web/nekos/classic.svg"),
+    ),
     ("kuro", "Kuro", include_str!("../web/nekos/kuro.svg")),
     ("kin", "Kin", include_str!("../web/nekos/kin.svg")),
     ("sakura", "Sakura", include_str!("../web/nekos/sakura.svg")),
@@ -28,8 +32,16 @@ const BUILTIN: [(&str, &str, &str); 12] = [
     ("ukiyo", "Ukiyo-e", include_str!("../web/nekos/ukiyo.svg")),
     ("cyber", "Cyber", include_str!("../web/nekos/cyber.svg")),
     ("spooky", "Spooky", include_str!("../web/nekos/spooky.svg")),
-    ("watercolor", "Watercolor", include_str!("../web/nekos/watercolor.svg")),
-    ("steampunk", "Steampunk", include_str!("../web/nekos/steampunk.svg")),
+    (
+        "watercolor",
+        "Watercolor",
+        include_str!("../web/nekos/watercolor.svg"),
+    ),
+    (
+        "steampunk",
+        "Steampunk",
+        include_str!("../web/nekos/steampunk.svg"),
+    ),
 ];
 
 pub const DEFAULT_STYLE: &str = "classic";
@@ -81,7 +93,10 @@ pub struct NekoList {
 
 /// Loaded artwork, ready to render.
 pub enum Art {
-    Svg { text: String, paw: Option<PawRig> },
+    Svg {
+        text: String,
+        paw: Option<PawRig>,
+    },
     /// Straight (not premultiplied) RGBA.
     Raster(image::RgbaImage),
     /// Frames (straight RGBA, all the same size) with how long each is shown.
@@ -431,13 +446,32 @@ impl Library {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default()
             .chars()
-            .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c })
+            .map(|c| {
+                if c.is_control() || "/\\:*?\"<>|".contains(c) {
+                    '_'
+                } else {
+                    c
+                }
+            })
             .collect();
-        let stem = stem.trim().trim_start_matches('.').chars().take(100).collect::<String>();
-        let stem = if stem.is_empty() { "neko".to_string() } else { stem };
+        let stem = stem
+            .trim()
+            .trim_start_matches('.')
+            .chars()
+            .take(100)
+            .collect::<String>();
+        let stem = if stem.is_empty() {
+            "neko".to_string()
+        } else {
+            stem
+        };
         let same_ext = extension(name).is_some_and(|e| e == ext || (e == "jpeg" && ext == "jpg"));
         let ext = if same_ext {
-            Path::new(name).extension().unwrap().to_string_lossy().into_owned()
+            Path::new(name)
+                .extension()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
         } else {
             ext.to_string()
         };
@@ -533,7 +567,11 @@ fn animation_frames(
     use std::io::Cursor;
     let bad = |e: image::ImageError| format!("not a supported image: {e}");
     Ok(match format {
-        image::ImageFormat::Gif => Some(GifDecoder::new(Cursor::new(bytes)).map_err(bad)?.into_frames()),
+        image::ImageFormat::Gif => Some(
+            GifDecoder::new(Cursor::new(bytes))
+                .map_err(bad)?
+                .into_frames(),
+        ),
         image::ImageFormat::WebP => {
             let d = WebPDecoder::new(Cursor::new(bytes)).map_err(bad)?;
             d.has_animation().then(|| d.into_frames())
@@ -609,8 +647,13 @@ pub(crate) mod tests {
             enc.set_repeat(Repeat::Infinite).unwrap();
             for (color, ms) in [([255, 0, 0, 255], 50), ([0, 255, 0, 255], 200)] {
                 let img = RgbaImage::from_pixel(w.into(), h.into(), Rgba(color));
-                enc.encode_frame(Frame::from_parts(img, 0, 0, Delay::from_numer_denom_ms(ms, 1)))
-                    .unwrap();
+                enc.encode_frame(Frame::from_parts(
+                    img,
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(ms, 1),
+                ))
+                .unwrap();
             }
         }
         out
@@ -624,7 +667,12 @@ pub(crate) mod tests {
         let info = lib.add("dance.gif", gif(30, 10)).unwrap();
         assert!(info.animated && !info.waves);
         assert_eq!(info.aspect, 3.0);
-        let listed = lib.list().styles.into_iter().find(|s| s.id == "dance.gif").unwrap();
+        let listed = lib
+            .list()
+            .styles
+            .into_iter()
+            .find(|s| s.id == "dance.gif")
+            .unwrap();
         assert_eq!(listed, info);
         let Ok(Art::Animated(frames)) = lib.load("dance.gif") else {
             panic!("an animation");
@@ -659,7 +707,11 @@ pub(crate) mod tests {
         let dir = TempDir::new("nekos");
         std::fs::create_dir_all(&dir.0).unwrap();
         std::fs::write(dir.0.join("Rigged.svg"), RIGGED).unwrap();
-        std::fs::write(dir.0.join("plain.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"/>"#).unwrap();
+        std::fs::write(
+            dir.0.join("plain.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"/>"#,
+        )
+        .unwrap();
         std::fs::write(dir.0.join("blue cat.PNG"), png(40, 20)).unwrap();
         std::fs::write(dir.0.join("broken.png"), b"not a png").unwrap();
         std::fs::write(dir.0.join("notes.txt"), b"hello").unwrap();
@@ -693,7 +745,11 @@ pub(crate) mod tests {
         assert!(!get("plain.svg").waves);
         assert_eq!(get("plain.svg").aspect, 0.5);
         assert_eq!(get("blue cat.PNG").aspect, 2.0);
-        assert!(get("blue cat.PNG").url.starts_with("/nekos/custom/blue%20cat.PNG?v="));
+        assert!(
+            get("blue cat.PNG")
+                .url
+                .starts_with("/nekos/custom/blue%20cat.PNG?v=")
+        );
         assert!(get("classic").waves && !get("classic").custom);
 
         assert!(lib.exists("kuro") && lib.exists("plain.svg"));
@@ -706,8 +762,14 @@ pub(crate) mod tests {
         let added = lib.add("../evil/blue cat.jpeg", png(10, 30)).unwrap();
         assert_eq!(added.id, "blue cat.png");
         assert!((added.aspect - 1.0 / 3.0).abs() < 1e-6);
-        assert_eq!(lib.add("blue cat.png", png(2, 2)).unwrap().id, "blue cat (2).png");
-        assert_eq!(lib.add("", RIGGED.as_bytes().to_vec()).unwrap().id, "neko.svg");
+        assert_eq!(
+            lib.add("blue cat.png", png(2, 2)).unwrap().id,
+            "blue cat (2).png"
+        );
+        assert_eq!(
+            lib.add("", RIGGED.as_bytes().to_vec()).unwrap().id,
+            "neko.svg"
+        );
         assert!(lib.add("x.png", b"garbage".to_vec()).is_err());
         assert!(lib.add("x.svg", b"<svg nope".to_vec()).is_err());
         assert!(!dir.0.join("x.png").exists() && !dir.0.join("x.svg").exists());

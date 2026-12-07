@@ -82,10 +82,7 @@ impl Saved {
             );
             self.matte_resolution = None;
         }
-        if self
-            .camera_idle_timeout
-            .is_some_and(|t| !t.is_valid())
-        {
+        if self.camera_idle_timeout.is_some_and(|t| !t.is_valid()) {
             log::warn!(
                 "ignoring saved camera_idle_timeout {:?} (out of range)",
                 self.camera_idle_timeout

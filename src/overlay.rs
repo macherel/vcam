@@ -502,7 +502,11 @@ mod tests {
             assert_eq!(sprites.len(), WAVE_FRAMES, "{}", style.id);
             let (rest, mid) = (&sprites[0], &sprites[WAVE_FRAMES / 2]);
             assert_eq!((rest.w, rest.h), (92, 100));
-            assert!(rest.a.iter().any(|&a| a > 0), "{} draws something", style.id);
+            assert!(
+                rest.a.iter().any(|&a| a > 0),
+                "{} draws something",
+                style.id
+            );
             // Colours, not just alpha: an opaque style (the ukiyo-e print) has a fixed alpha.
             assert_ne!(rest.rgba, mid.rgba, "{}: the paw moves", style.id);
         }
@@ -521,7 +525,14 @@ mod tests {
         assert_eq!((png[0].w, png[0].h), (100, 50));
         // Opaque blue: full alpha, blue premultiplied as is.
         assert!(png[0].a.iter().all(|&a| a == 255));
-        assert!(png[0].rgba.as_chunks::<4>().0.iter().all(|p| p[2] > 250 && p[0] < 5));
+        assert!(
+            png[0]
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[2] > 250 && p[0] < 5)
+        );
 
         let svg = render(&lib, &key("rig.svg", 50)).unwrap();
         assert_eq!(svg.len(), WAVE_FRAMES, "an SVG with the paw rig waves");
@@ -540,7 +551,10 @@ mod tests {
         let gif = render(&lib, &key("dance.gif", 50)).unwrap();
         assert_eq!(gif.len(), 2, "one sprite per animation frame");
         assert_eq!((gif[0].w, gif[0].h), (100, 50));
-        assert_eq!(gif.iter().map(|g| g.delay.as_millis()).collect::<Vec<_>>(), [50, 200]);
+        assert_eq!(
+            gif.iter().map(|g| g.delay.as_millis()).collect::<Vec<_>>(),
+            [50, 200]
+        );
         assert_ne!(gif[0].rgba, gif[1].rgba);
 
         assert!(render(&lib, &key("missing.png", 50)).is_err());
@@ -572,7 +586,10 @@ mod tests {
         assert_eq!(at(&mut o, 260), 50);
         assert_eq!(at(&mut o, 490), 200);
         // Not "waving": the first frame only.
-        let still = OverlaySettings { wave: false, ..s.clone() };
+        let still = OverlaySettings {
+            wave: false,
+            ..s.clone()
+        };
         o.start = Instant::now() - Duration::from_millis(100);
         assert_eq!(o.place(w, h, &still).unwrap().0.delay.as_millis(), 50);
     }
