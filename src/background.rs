@@ -129,7 +129,8 @@ impl Background {
         }
     }
 
-    /// The current frame (RGB24 at the output size), or `None` while an animation starts up.
+    /// The current frame (RGB24 at the output size); `None` only if a video's first frame
+    /// couldn't be extracted and playback hasn't produced one yet.
     pub fn frame(&self) -> Option<Arc<Vec<u8>>> {
         match &self.content {
             Content::Still(rgb) => Some(rgb.clone()),
@@ -307,8 +308,11 @@ impl Drop for Player {
 }
 
 impl Player {
-    fn new(run: impl FnOnce(PlayerCtx) + Send + 'static) -> Self {
-        let latest = Arc::new(Mutex::new(None));
+    /// `first`: the frame shown until playback starts. Ready as soon as the background is
+    /// created, even while paused, so it shows from the first camera frame (the blur would
+    /// otherwise stand in while playback starts, e.g. while ffmpeg starts up).
+    fn new(first: Option<Arc<Vec<u8>>>, run: impl FnOnce(PlayerCtx) + Send + 'static) -> Self {
+        let latest = Arc::new(Mutex::new(first));
         let playing = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         let child = Arc::new(Mutex::new(None));
@@ -332,10 +336,14 @@ impl Player {
     }
 
     fn animation(frames: Vec<(RgbImage, Duration)>, w: u32, h: u32) -> Self {
-        Self::new(move |ctx| {
+        let mut resizer = Resizer::new();
+        let first = Arc::new(fit_with(&mut resizer, &frames[0].0, w, h));
+        Self::new(Some(first.clone()), move |ctx| {
             let cache_ok = frames.len() * (w * h * 3) as usize <= FIT_CACHE_BYTES;
             let mut cache: Vec<Option<Arc<Vec<u8>>>> = vec![None; frames.len()];
-            let mut resizer = Resizer::new();
+            if cache_ok {
+                cache[0] = Some(first);
+            }
             let mut i = 0;
             while !ctx.stopped() {
                 if !ctx.wait_until_playing() {
@@ -361,8 +369,12 @@ impl Player {
     }
 
     fn video(file: Arc<VideoFile>, w: u32, h: u32, fps: u32) -> Self {
-        Self::new(move |ctx| {
-            let frame_len = (w * h * 3) as usize;
+        let frame_len = (w * h * 3) as usize;
+        let first = video_poster(&file.path, w, h, frame_len)
+            .inspect_err(|e| log::warn!("background video: first frame: {e}"))
+            .ok()
+            .map(Arc::new);
+        Self::new(first, move |ctx| {
             let mut failures = 0u32;
             while !ctx.stopped() {
                 if !ctx.wait_until_playing() {
@@ -446,6 +458,34 @@ impl PlayerCtx {
     }
 }
 
+/// ffmpeg filter scaling and cropping to exactly `w x h` ("cover" fit), as RGB24.
+fn fit_filter(w: u32, h: u32) -> String {
+    format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},format=rgb24")
+}
+
+/// The video's first frame as RGB24, fitted to `w x h` (`frame_len` bytes).
+fn video_poster(path: &Path, w: u32, h: u32, frame_len: usize) -> Result<Vec<u8>, String> {
+    let out = Command::new("ffmpeg")
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args(["-an", "-sn", "-frames:v", "1", "-vf"])
+        .arg(fit_filter(w, h))
+        .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("running ffmpeg: {e}"))?;
+    if !out.status.success() || out.stdout.len() < frame_len {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "ffmpeg failed: {}",
+            err.lines().last().unwrap_or("").trim()
+        ));
+    }
+    let mut frame = out.stdout;
+    frame.truncate(frame_len);
+    Ok(frame)
+}
+
 /// Starts ffmpeg decoding `path` in a loop, in real time at `fps`, scaled/cropped to `w x h`,
 /// as raw RGB24 frames on stdout.
 fn spawn_ffmpeg(path: &Path, w: u32, h: u32, fps: u32) -> Result<Child, String> {
@@ -454,9 +494,7 @@ fn spawn_ffmpeg(path: &Path, w: u32, h: u32, fps: u32) -> Result<Child, String> 
         .args(["-re", "-stream_loop", "-1", "-i"])
         .arg(path)
         .args(["-an", "-sn", "-vf"])
-        .arg(format!(
-            "fps={fps},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},format=rgb24"
-        ))
+        .arg(format!("fps={fps},{}", fit_filter(w, h)))
         .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -500,10 +538,16 @@ mod tests {
     fn animated_gif_plays_and_pauses() {
         let bg = Background::from_image_bytes(Arc::new(gif()), 16, 12).unwrap();
         assert_eq!(bg.kind, BackgroundKind::Animation);
-        assert!(bg.frame().is_none(), "paused until shown");
-        bg.set_playing(true);
-        let first = wait_for_frame(&bg).expect("a frame");
+        // The first frame is ready right away, and stays put until shown.
+        let first = bg.frame().expect("a frame while paused");
         assert_eq!(first.len(), 16 * 12 * 3);
+        assert!(first[0] > 200 && first[2] < 50, "the first (red) frame");
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(
+            Arc::ptr_eq(&first, &bg.frame().unwrap()),
+            "paused until shown"
+        );
+        bg.set_playing(true);
         // Both colours show up within a few frame delays.
         let mut seen_red = false;
         let mut seen_blue = false;
@@ -552,6 +596,9 @@ mod tests {
         let bg = Background::from_video(file, 64, 48, 10).unwrap();
         assert_eq!(bg.kind, BackgroundKind::Video);
         assert_eq!(&bg.thumbnail_jpeg[..2], &[0xFF, 0xD8]);
+        // The first frame is ready right away, before playback starts.
+        let poster = bg.frame().expect("a frame while paused");
+        assert_eq!(poster.len(), 64 * 48 * 3);
         bg.set_playing(true);
         assert_eq!(wait_for_frame(&bg).expect("a frame").len(), 64 * 48 * 3);
 

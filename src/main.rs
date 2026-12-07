@@ -890,6 +890,7 @@ impl Engine {
         log::error!("{msg}");
         self.capture = None;
         self.in_flight = false;
+        self.shared.clear_preview();
         self.camera_retry_at = Some(Instant::now() + Duration::from_secs(2));
         self.shared.update_status(|st| {
             st.last_error = Some(msg);
@@ -963,6 +964,7 @@ impl Engine {
                 let _ = self.drain();
                 self.capture = None;
                 self.idle_since = None;
+                self.shared.clear_preview();
                 self.pick_random_neko();
                 self.shared.update_status(|st| {
                     st.camera_active = false;

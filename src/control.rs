@@ -761,6 +761,13 @@ impl Shared {
         }));
     }
 
+    /// Forgets the preview frame, e.g. when the camera turns off: the next preview then waits
+    /// for a fresh frame instead of showing the last one (with possibly outdated settings, such
+    /// as the previous background).
+    pub fn clear_preview(&self) {
+        *self.preview.lock().unwrap() = None;
+    }
+
     pub fn preview(&self) -> Option<Arc<Preview>> {
         self.preview.lock().unwrap().clone()
     }
