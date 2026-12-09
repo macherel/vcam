@@ -1,4 +1,8 @@
-//! Virtual camera output: streams YUYV frames to a v4l2loopback device using V4L2 mmap streaming.
+// Copyright (C) 2026 Bruno Macherel
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Linux virtual camera backend: streams YUYV frames to a v4l2loopback device using V4L2 mmap
+//! streaming.
 //!
 //! Streaming I/O (REQBUFS/QBUF/STREAMON) is used rather than plain `write()`: with
 //! `exclusive_caps=1`, v4l2loopback only treats an opener as the writer through the streaming path,
@@ -14,7 +18,23 @@ use std::{mem, ptr, slice};
 
 use anyhow::{Context, Result, bail};
 
-pub struct VirtualCam {
+use super::VirtualCamera;
+
+pub(super) fn open(
+    device: &str,
+    width: u32,
+    height: u32,
+    fps: u32,
+) -> Result<Box<dyn VirtualCamera>> {
+    Ok(Box::new(VirtualCam::open(
+        Path::new(device),
+        width,
+        height,
+        fps,
+    )?))
+}
+
+struct VirtualCam {
     fd: OwnedFd,
     buffers: Vec<MappedBuffer>,
     /// Buffers not currently owned by the driver.
@@ -33,7 +53,7 @@ struct MappedBuffer {
 const NUM_BUFFERS: u32 = 3;
 
 impl VirtualCam {
-    pub fn open(path: &Path, width: u32, height: u32, fps: u32) -> Result<Self> {
+    fn open(path: &Path, width: u32, height: u32, fps: u32) -> Result<Self> {
         let cpath = CString::new(path.as_os_str().as_bytes())?;
         let raw = unsafe { libc::open(cpath.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
         if raw < 0 {
@@ -151,10 +171,12 @@ impl VirtualCam {
         );
         Ok(cam)
     }
+}
 
+impl VirtualCamera for VirtualCam {
     /// Returns the next frame buffer to render into (`frame_size` bytes of YUYV). Blocks only if
     /// every buffer is still held by the driver.
-    pub fn next_frame(&mut self) -> Result<&mut [u8]> {
+    fn next_frame(&mut self) -> Result<&mut [u8]> {
         let index = match self.current {
             Some(i) => i,
             None => {
@@ -176,7 +198,7 @@ impl VirtualCam {
     }
 
     /// Hands the buffer returned by [`Self::next_frame`] to the driver.
-    pub fn submit(&mut self) -> Result<()> {
+    fn submit(&mut self) -> Result<()> {
         let Some(index) = self.current.take() else {
             return Ok(());
         };
@@ -195,15 +217,13 @@ impl VirtualCam {
         }
         Ok(())
     }
-}
 
-impl VirtualCam {
     /// Asks v4l2loopback to report how many apps are reading this device ("client usage"
     /// events). Returns `false` if the driver doesn't support it.
     ///
     /// The event's type differs between versions: upstream uses PRIVATE_START + 0x08E00000 + 1,
     /// while e.g. Ubuntu's 0.12.7 build uses PRIVATE_START itself; both are tried.
-    pub fn watch_readers(&mut self) -> bool {
+    fn watch_readers(&mut self) -> bool {
         for ty in sys::EVENT_CLIENT_USAGE_TYPES {
             let mut sub: sys::EventSubscription = unsafe { mem::zeroed() };
             sub.type_ = ty;
@@ -217,7 +237,7 @@ impl VirtualCam {
     }
 
     /// The latest reader count reported since the last call, if any (never blocks).
-    pub fn poll_readers(&self) -> Option<u32> {
+    fn poll_readers(&self) -> Option<u32> {
         let mut latest = None;
         loop {
             let mut pfd = libc::pollfd {

@@ -3,7 +3,7 @@
 
 //! Saves runtime settings (and the background image) so they survive restarts.
 //!
-//! Layout of the config directory (default `$XDG_CONFIG_HOME/vcam`, i.e. `~/.config/vcam`):
+//! Layout of the config directory (see [`Store::default_dir`]):
 //! - `settings.json`: mode, blur strength, smoothing, matte resolution, model, camera idle timeout, camera and
 //!   output devices, maneki-neko, live background link;
 //! - `background`: the original uploaded image, animation or video file (re-fitted to the output
@@ -15,7 +15,6 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -136,12 +135,22 @@ impl Store {
         Self { dir }
     }
 
-    /// `$XDG_CONFIG_HOME/vcam`, falling back to `~/.config/vcam`.
+    /// The usual place for an app's settings: `$XDG_CONFIG_HOME/vcam` (falling back to
+    /// `~/.config/vcam`) on Linux, `~/Library/Application Support/vcam` on macOS and
+    /// `%APPDATA%\vcam` on Windows.
     pub fn default_dir() -> Option<PathBuf> {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        let env_dir = |var| {
+            std::env::var_os(var)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+        };
+        let base = if cfg!(windows) {
+            env_dir("APPDATA")?
+        } else if cfg!(target_os = "macos") {
+            env_dir("HOME")?.join("Library/Application Support")
+        } else {
+            env_dir("XDG_CONFIG_HOME").or_else(|| Some(env_dir("HOME")?.join(".config")))?
+        };
         Some(base.join("vcam"))
     }
 
@@ -209,7 +218,7 @@ impl Store {
     fn create_dir(&self) -> Result<()> {
         fs::DirBuilder::new()
             .recursive(true)
-            .mode(0o700)
+            .owner_only()
             .create(&self.dir)
             .with_context(|| format!("creating {}", self.dir.display()))
     }
@@ -262,7 +271,7 @@ impl Store {
                 .write(true)
                 .create(true)
                 .truncate(true)
-                .mode(0o600)
+                .owner_only()
                 .open(path)?;
             f.write_all(bytes)?;
             f.sync_all()
@@ -298,11 +307,33 @@ pub(crate) mod testutil {
     }
 }
 
+/// Makes files and folders readable by the user only (they may hold personal photos): mode
+/// 0600/0700 on Unix. On Windows they are already, as vcam keeps them in the user's profile,
+/// whose permissions new files inherit.
+pub trait OwnerOnly {
+    fn owner_only(&mut self) -> &mut Self;
+}
+
+impl OwnerOnly for fs::OpenOptions {
+    fn owner_only(&mut self) -> &mut Self {
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(self, 0o600);
+        self
+    }
+}
+
+impl OwnerOnly for fs::DirBuilder {
+    fn owner_only(&mut self) -> &mut Self {
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(self, 0o700);
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::testutil::TempDir;
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn settings() -> Settings {
         Settings {
@@ -344,7 +375,9 @@ mod tests {
             }
         );
         assert_eq!(store.load_background().unwrap(), b"image bytes");
+        #[cfg(unix)]
         for f in [SETTINGS_FILE, BACKGROUND_FILE] {
+            use std::os::unix::fs::PermissionsExt;
             let mode = fs::metadata(dir.0.join("vcam").join(f))
                 .unwrap()
                 .permissions()

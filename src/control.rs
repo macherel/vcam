@@ -179,15 +179,24 @@ fn check_size(what: &str, w: u32, h: u32) -> Result<(), PatchError> {
     Ok(())
 }
 
+/// Checks the form of a device name. Whether it can be opened is only known when trying.
 fn check_device(what: &str, path: &str) -> Result<(), PatchError> {
-    if !path.starts_with("/dev/") {
+    // Linux devices are files in /dev. Other systems name devices by id, and need a backend that
+    // knows how before anything can be checked.
+    if cfg!(target_os = "linux") {
+        if !path.starts_with("/dev/") {
+            return Err(PatchError::Invalid(format!(
+                "{what} device must be a /dev/... path"
+            )));
+        }
+        if !std::path::Path::new(path).exists() {
+            return Err(PatchError::Conflict(format!(
+                "{what} device {path} does not exist"
+            )));
+        }
+    } else if path.is_empty() {
         return Err(PatchError::Invalid(format!(
-            "{what} device must be a /dev/... path"
-        )));
-    }
-    if !std::path::Path::new(path).exists() {
-        return Err(PatchError::Conflict(format!(
-            "{what} device {path} does not exist"
+            "{what} device must not be empty"
         )));
     }
     Ok(())
@@ -945,7 +954,14 @@ pub(crate) mod tests {
                 ..Default::default()
             }),
             cam(CameraPatch {
-                device: Some("video0".into()),
+                device: Some(
+                    if cfg!(target_os = "linux") {
+                        "video0"
+                    } else {
+                        ""
+                    }
+                    .into(),
+                ),
                 ..Default::default()
             }),
         ] {
@@ -954,14 +970,17 @@ pub(crate) mod tests {
                 "{bad:?}"
             );
         }
+        // Device files can only be checked for on Linux.
         let missing = cam(CameraPatch {
             device: Some("/dev/does-not-exist".into()),
             ..Default::default()
         });
-        assert!(matches!(
-            base().patched(&missing, ALL),
-            Err(PatchError::Conflict(_))
-        ));
+        if cfg!(target_os = "linux") {
+            assert!(matches!(
+                base().patched(&missing, ALL),
+                Err(PatchError::Conflict(_))
+            ));
+        }
         let out = SettingsPatch {
             output: Some(OutputPatch {
                 width: Some(1920),

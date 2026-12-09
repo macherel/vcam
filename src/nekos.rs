@@ -8,13 +8,14 @@
 //! The paw beckons when the artwork is an SVG with the same "paw rig" as the built-in cats: a
 //! group `<g id="paw" transform="rotate(0 X Y)">` holding the raised paw, rotated around (X, Y).
 
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use resvg::usvg;
 use serde::Serialize;
 use utoipa::ToSchema;
+
+use crate::persist::OwnerOnly;
 
 /// The built-in styles: id, display name, artwork. All original art in `web/nekos/`.
 const BUILTIN: [(&str, &str, &str); 12] = [
@@ -477,7 +478,7 @@ impl Library {
         };
         std::fs::DirBuilder::new()
             .recursive(true)
-            .mode(0o700)
+            .owner_only()
             .create(dir)
             .map_err(|e| format!("can't create {}: {e}", dir.display()))?;
         // Never overwrite: "cat.png", then "cat (2).png"...
@@ -490,7 +491,7 @@ impl Library {
             let file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
-                .mode(0o600)
+                .owner_only()
                 .open(dir.join(&id));
             match file {
                 Ok(mut f) => {

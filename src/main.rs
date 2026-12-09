@@ -129,7 +129,8 @@ struct Args {
     no_http: bool,
 
     /// Where settings changed in the web UI / API are saved and restored from. Default:
-    /// $XDG_CONFIG_HOME/vcam (~/.config/vcam).
+    /// $XDG_CONFIG_HOME/vcam (~/.config/vcam) on Linux, ~/Library/Application Support/vcam on
+    /// macOS, %APPDATA%\vcam on Windows.
     #[arg(long, value_name = "DIR")]
     config_dir: Option<PathBuf>,
 
@@ -234,7 +235,7 @@ impl ModelFiles {
 
 /// Where rendered YUYV frames go.
 enum Sink {
-    Camera(output::VirtualCam),
+    Camera(Box<dyn output::VirtualCamera>),
     Dump {
         path: PathBuf,
         buf: Vec<u8>,
@@ -668,12 +669,7 @@ fn open_sink(out: &OutputSettings, fps: u32, dump: Option<&(PathBuf, u32)>) -> R
             buf: vec![0; (out.width * out.height * 2) as usize],
             remaining: *frames,
         },
-        None => Sink::Camera(output::VirtualCam::open(
-            std::path::Path::new(&out.device),
-            out.width,
-            out.height,
-            fps,
-        )?),
+        None => Sink::Camera(output::open(&out.device, out.width, out.height, fps)?),
     })
 }
 

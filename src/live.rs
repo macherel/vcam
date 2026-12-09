@@ -179,14 +179,19 @@ impl LocalTime {
     pub fn at(t: i64) -> Self {
         unsafe extern "C" {
             /// Re-reads the time zone (e.g. after a change of `/etc/localtime`).
+            #[cfg_attr(windows, link_name = "_tzset")]
             fn tzset();
         }
-        // SAFETY: localtime_r gets valid pointers; tm is plain data.
+        // SAFETY: localtime_r/localtime_s get valid pointers; tm is plain data.
         unsafe {
             tzset();
             let mut tm: libc::tm = std::mem::zeroed();
             let tt = t as libc::time_t;
-            if libc::localtime_r(&tt, &mut tm).is_null() {
+            #[cfg(unix)]
+            let ok = !libc::localtime_r(&tt, &mut tm).is_null();
+            #[cfg(windows)]
+            let ok = libc::localtime_s(&mut tm, &tt) == 0;
+            if !ok {
                 return Self::default();
             }
             Self {

@@ -227,13 +227,13 @@ fn thumbnail(img: &RgbImage) -> Result<Vec<u8>, String> {
 
 /// Writes `bytes` to a new private (0600) file.
 pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use crate::persist::OwnerOnly;
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
-        .mode(0o600)
+        .owner_only()
         .open(path)?;
     f.write_all(bytes)?;
     f.sync_all()

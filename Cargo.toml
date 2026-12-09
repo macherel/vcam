@@ -16,7 +16,6 @@ env_logger = "0.11.12"
 fast_image_resize = "6"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 libc = "0.2.191"
-linuxvideo = "0.3"
 log = "0.4.35"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
 resvg = { version = "0.50", default-features = false }
@@ -36,3 +35,6 @@ debug = "line-tables-only"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+linuxvideo = "0.3"
