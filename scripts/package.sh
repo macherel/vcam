@@ -33,8 +33,9 @@ if (( with_rvm )) && [[ ! -f models/rvm_mobilenetv3_fp32.onnx ]]; then
 fi
 
 echo "==> Building portable binary"
-# - x86-64-v3 (AVX2, ~2015+ CPUs) instead of the dev config's target-cpu=native, which could
-#   crash with "illegal instruction" on a colleague's older CPU.
+# - x86-64-v3 (AVX2, ~2015+ CPUs), as in .cargo/config.toml (RUSTFLAGS replaces it, so it is
+#   repeated here). Never target-cpu=native: it could crash with "illegal instruction" on a
+#   colleague's older CPU.
 # - VCAM_PORTABLE: don't fall back to (or embed) this machine's source directory.
 # - Path remapping + stripping: no local paths (home directory) left in the binary.
 # - Separate target dir so the dev build isn't invalidated by the different flags.

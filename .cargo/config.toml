@@ -1,3 +1,6 @@
-# Built and run on this machine only, so let the compiler use every SIMD extension the CPU has.
-[build]
-rustflags = ["-C", "target-cpu=native"]
+# The same CPU baseline as the release packages (scripts/package.sh): x86-64-v3, i.e. AVX2,
+# ~2015+ CPUs. Measured no faster with target-cpu=native on an i7-1260P (the heavy parts, ONNX
+# Runtime, resizing and JPEG decoding, pick their SIMD code at run time anyway), and this way
+# local builds run exactly the code that colleagues get.
+[target.'cfg(target_arch = "x86_64")']
+rustflags = ["-C", "target-cpu=x86-64-v3"]
