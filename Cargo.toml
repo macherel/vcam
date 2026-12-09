@@ -40,6 +40,7 @@ debug = "line-tables-only"
 tower = { version = "0.5", features = ["util"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3", features = ["blocking"] }
 linuxvideo = "0.3"
 
 [target.'cfg(windows)'.dependencies]

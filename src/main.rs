@@ -15,7 +15,7 @@ mod output;
 mod overlay;
 mod persist;
 mod segment;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod tray;
 
 use std::net::SocketAddr;
@@ -135,8 +135,8 @@ struct Args {
     #[arg(long)]
     no_http: bool,
 
-    /// Don't show the notification-area (tray) icon (Windows).
-    #[cfg(windows)]
+    /// Don't show the tray icon (Windows, and Linux desktops with StatusNotifierItem support).
+    #[cfg(any(windows, target_os = "linux"))]
     #[arg(long)]
     no_tray: bool,
 
@@ -300,7 +300,14 @@ impl Sink {
 }
 
 fn main() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // The tray's D-Bus library logs every message at info: only its warnings, unless RUST_LOG
+    // names it.
+    env_logger::Builder::new()
+        .filter_level(log::LevelFilter::Info)
+        .filter_module("zbus", log::LevelFilter::Warn)
+        .filter_module("tracing", log::LevelFilter::Warn)
+        .parse_env(env_logger::Env::default())
+        .init();
     let matches = <Args as clap::CommandFactory>::command().get_matches();
     let args = <Args as clap::FromArgMatches>::from_arg_matches(&matches)?;
     // Options typed on the command line win over saved settings, which win over defaults.
@@ -578,16 +585,11 @@ fn main() -> Result<()> {
     if !args.no_http {
         api::serve(args.http, shared.clone())?;
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let _tray = if args.no_tray {
         None
     } else {
-        let mut addr = args.http;
-        if addr.ip().is_unspecified() {
-            addr.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
-        }
-        let url = (!args.no_http).then(|| format!("http://{addr}/"));
-        tray::spawn(url)
+        tray::spawn(tray::settings_url((!args.no_http).then_some(args.http)))
             .inspect_err(|e| log::warn!("no tray icon: {e:#}"))
             .ok()
     };

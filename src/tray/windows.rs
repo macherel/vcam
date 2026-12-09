@@ -1,9 +1,9 @@
-//! The notification-area (tray) icon on Windows: a menu to open the settings page, to start vcam
-//! when Windows starts, and to quit.
-//!
-//! It runs on its own thread, with a hidden window that receives the icon's messages. "Start with
-//! Windows" is the `vcam` value of HKCU\Software\Microsoft\Windows\CurrentVersion\Run, which the
-//! installer also sets.
+// Copyright (C) 2026 Bruno Macherel
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The notification-area icon on Windows. It runs on its own thread, with a hidden window that
+//! receives the icon's messages. "Start with Windows" is the `vcam` value of
+//! HKCU\Software\Microsoft\Windows\CurrentVersion\Run, which the installer also sets.
 
 use std::sync::atomic::Ordering;
 use std::thread::JoinHandle;
@@ -344,7 +344,18 @@ fn set_start_with_windows(enable: bool) -> anyhow::Result<()> {
 /// The web UI's camera icon (a blue camera), drawn at the small-icon size.
 fn make_icon() -> anyhow::Result<HICON> {
     let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64);
-    let pixels = camera_pixels(size as usize);
+    // Premultiplied BGRA.
+    let pixels: Vec<u32> = super::camera_alpha(size as usize)
+        .into_iter()
+        .map(|a| {
+            let a = a as u32;
+            let (r, g, b) = super::COLOR;
+            (a << 24)
+                | ((r as u32 * a / 255) << 16)
+                | ((g as u32 * a / 255) << 8)
+                | (b as u32 * a / 255)
+        })
+        .collect();
     unsafe {
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -373,37 +384,4 @@ fn make_icon() -> anyhow::Result<HICON> {
         let _ = DeleteObject(mask.into());
         Ok(icon?)
     }
-}
-
-/// Premultiplied BGRA pixels of the camera (from the web UI's 32×32 favicon), 4×4 supersampled.
-fn camera_pixels(size: usize) -> Vec<u32> {
-    let inside = |x: f32, y: f32| {
-        // Body: a rounded rectangle (2, 8)-(22, 24), radius 4.
-        let (cx, cy) = (x.clamp(6.0, 18.0), y.clamp(12.0, 20.0));
-        let body = (2.0..=22.0).contains(&x)
-            && (8.0..=24.0).contains(&y)
-            && (x - cx).powi(2) + (y - cy).powi(2) <= 16.0;
-        // Lens: the trapezoid (22, 14) (30, 10) (30, 22) (22, 18).
-        let t = (x - 22.0) / 8.0;
-        let lens = (0.0..=1.0).contains(&t) && y >= 14.0 - 4.0 * t && y <= 18.0 + 4.0 * t;
-        body || lens
-    };
-    let (r, g, b) = (0x3bu32, 0x82u32, 0xf6u32);
-    let scale = 32.0 / size as f32;
-    let mut out = Vec::with_capacity(size * size);
-    for py in 0..size {
-        for px in 0..size {
-            let mut hits = 0u32;
-            for sy in 0..4 {
-                for sx in 0..4 {
-                    let x = (px as f32 + (sx as f32 + 0.5) / 4.0) * scale;
-                    let y = (py as f32 + (sy as f32 + 0.5) / 4.0) * scale;
-                    hits += inside(x, y) as u32;
-                }
-            }
-            let a = hits * 255 / 16;
-            out.push((a << 24) | ((r * a / 255) << 16) | ((g * a / 255) << 8) | (b * a / 255));
-        }
-    }
-    out
 }

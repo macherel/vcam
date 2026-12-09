@@ -51,6 +51,12 @@ newer).
 3. **Use it**: pick **VCam** as the camera in your video app, and open
    **http://127.0.0.1:8137/** to change the background, the maneki-neko, the camera and so on.
 
+**Tray icon**: vcam shows a camera icon in the top bar (KDE, most desktops, and GNOME with the
+AppIndicator extension, built into Ubuntu; elsewhere on GNOME, install "AppIndicator and
+KStatusNotifierItem Support"). Its menu opens the settings page, turns "Start at login" on or off
+(enables or disables the service; shown only once the service is installed) and quits vcam
+(stopping the service when it runs as one). `--no-tray` hides it.
+
 **Managing the service**
 
 ```bash
@@ -528,7 +534,6 @@ Third-party components:
 - Run RVM on the Intel iGPU through the OpenVINO execution provider, to free the CPU.
 - RVM still sometimes counts a small patch of background enclosed by ear, neck and chair as
   person. The larger `rvm_resnet50` model, or a higher `--model-size`, may help at more CPU.
-- Video backgrounds, mirror mode, hot-reloading the background, and a tray or D-Bus toggle on
-  Linux.
+- Video backgrounds, mirror mode, hot-reloading the background, and a D-Bus toggle.
 - macOS: a CoreMediaIO Camera Extension for the virtual camera, and AVFoundation for the camera
   (needs an Apple Developer ID to sign the extension).
