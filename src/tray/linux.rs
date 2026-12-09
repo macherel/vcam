@@ -193,11 +193,11 @@ fn launch_app(browser: &std::path::Path, url: &str) -> anyhow::Result<()> {
         return run(Command::new("systemd-run")
             .args(["--user", "--quiet", "--collect", "--"])
             .arg(browser)
-            .arg(&app));
+            .args([&app, super::APP_WINDOW_SIZE]));
     }
     use std::os::unix::process::CommandExt;
     let mut child = Command::new(browser)
-        .arg(&app)
+        .args([&app, super::APP_WINDOW_SIZE])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

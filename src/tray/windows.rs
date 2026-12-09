@@ -283,7 +283,7 @@ pub fn open_settings(url: &str) {
     if let Some(browser) = app_browser() {
         // vcam stopping doesn't stop the browser on Windows.
         match std::process::Command::new(&browser)
-            .arg(format!("--app={url}"))
+            .args([&format!("--app={url}"), super::APP_WINDOW_SIZE])
             .spawn()
         {
             Ok(mut child) => {

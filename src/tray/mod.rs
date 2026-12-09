@@ -33,6 +33,15 @@ pub fn settings_url(http: Option<std::net::SocketAddr>) -> Option<String> {
 /// (`--app=URL`): the Chromium-based ones. Firefox can't anymore.
 const APP_BROWSERS: &[&str] = &["chrome", "chromium", "edge", "brave", "vivaldi"];
 
+/// The settings' app window size at launch, frame included: about the page's full width (1280 px)
+/// and its height down to the maneki-neko settings. A first guess (frames differ: GNOME's take
+/// about 80×100 px, Windows' about 16×40), which the page then corrects (`fitAppWindow`), keeping it within
+/// 90% of the screen.
+#[cfg(target_os = "linux")]
+const APP_WINDOW_SIZE: &str = "--window-size=1380,1150";
+#[cfg(windows)]
+const APP_WINDOW_SIZE: &str = "--window-size=1312,1090";
+
 /// The browser to open the settings in as an app, from those installed (with their family from
 /// [`APP_BROWSERS`], in order of preference): the default browser if it is one of them, else the
 /// first.

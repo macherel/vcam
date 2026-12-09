@@ -106,7 +106,8 @@
     font-weight: 600; font-size: 14px; margin-bottom: 8px;
   }
   .field .value { font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .hint { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  /* anywhere: long paths (settings file, cat folder) wrap instead of widening the column. */
+  .hint { color: var(--muted); font-size: 13px; margin-top: 6px; overflow-wrap: anywhere; }
 
   .segmented {
     display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px;
@@ -384,32 +385,6 @@
     </div>
 
     <div class="field">
-      <div class="label" id="model-label">Model <span class="value" id="model-state"></span></div>
-      <div class="segmented" role="group" aria-labelledby="model-label" id="model">
-        <button type="button" data-value="rvm">RVM</button>
-        <button type="button" data-value="mediapipe">MediaPipe</button>
-      </div>
-      <p class="hint">RVM: best edges, more CPU. MediaPipe: fast, coarser edges.</p>
-    </div>
-
-    <div class="field" id="matte-field">
-      <div class="label" id="matte-label">Matte resolution</div>
-      <div class="segmented" role="group" aria-labelledby="matte-label" id="matte">
-        <button type="button" data-value="360">360p</button>
-        <button type="button" data-value="540">540p</button>
-        <button type="button" data-value="720">720p</button>
-        <button type="button" data-value="1080">1080p</button>
-      </div>
-      <p class="hint">Higher: sharper hair edges, more CPU. Can't exceed the output resolution.</p>
-    </div>
-
-    <div class="field" id="smoothing-field">
-      <label for="smoothing">Mask smoothing <span class="value" id="smoothing-value"></span></label>
-      <input type="range" id="smoothing" min="0" max="0.95" step="0.05">
-      <p class="hint">Steadier edges vs. less lag when moving (MediaPipe only).</p>
-    </div>
-
-    <div class="field">
       <div class="label" id="neko-label">Maneki-neko</div>
       <div class="neko-row">
         <div class="picker" id="neko-picker">
@@ -437,6 +412,32 @@
       <input type="range" id="neko-size" min="0.05" max="1" step="0.01">
       <p class="hint">It sits in the background, behind you. Drag it in the preview to move it; drag its corner to resize.</p>
       <p class="hint" id="neko-folder-hint" hidden></p>
+    </div>
+
+    <div class="field">
+      <div class="label" id="model-label">Model <span class="value" id="model-state"></span></div>
+      <div class="segmented" role="group" aria-labelledby="model-label" id="model">
+        <button type="button" data-value="rvm">RVM</button>
+        <button type="button" data-value="mediapipe">MediaPipe</button>
+      </div>
+      <p class="hint">RVM: best edges, more CPU. MediaPipe: fast, coarser edges.</p>
+    </div>
+
+    <div class="field" id="matte-field">
+      <div class="label" id="matte-label">Matte resolution</div>
+      <div class="segmented" role="group" aria-labelledby="matte-label" id="matte">
+        <button type="button" data-value="360">360p</button>
+        <button type="button" data-value="540">540p</button>
+        <button type="button" data-value="720">720p</button>
+        <button type="button" data-value="1080">1080p</button>
+      </div>
+      <p class="hint">Higher: sharper hair edges, more CPU. Can't exceed the output resolution.</p>
+    </div>
+
+    <div class="field" id="smoothing-field">
+      <label for="smoothing">Mask smoothing <span class="value" id="smoothing-value"></span></label>
+      <input type="range" id="smoothing" min="0" max="0.95" step="0.05">
+      <p class="hint">Steadier edges vs. less lag when moving (MediaPipe only).</p>
     </div>
 
     <p class="hint save-hint" id="save-hint"></p>
@@ -1561,7 +1562,47 @@ function setPreview(on) {
 }
 $("preview-on").addEventListener("change", (e) => setPreview(e.target.checked));
 
-refresh().then(loadDevices).then(loadNekos).then(loadFavorites);
+// Opened as an app window (vcam's tray icon, vcam --open-settings): fit the window to the page's
+// full width, and to its height down to the maneki-neko settings, within maxAppWindow(). Once
+// per window, so a reload doesn't undo the user's own resizing.
+const appWindow = matchMedia("(display-mode: standalone)").matches;
+
+// The largest the app window may be, frame included: 90% of the screen, so that it never covers
+// it all and leaves room for panels and taskbars (on Wayland, the "available" screen includes
+// GNOME's top bar).
+const maxAppWindow = () => [Math.floor(screen.availWidth * 0.9), Math.floor(screen.availHeight * 0.9)];
+
+// Right away, before the settings load (they may not, if vcam isn't running): the size the
+// browser was started with may not fit this screen.
+function keepAppWindowOnScreen() {
+  const [maxW, maxH] = maxAppWindow();
+  if (outerWidth > maxW || outerHeight > maxH) {
+    resizeTo(Math.min(outerWidth, maxW), Math.min(outerHeight, maxH));
+  }
+}
+
+async function fitAppWindow() {
+  if (!appWindow) return;
+  try {
+    if (sessionStorage.getItem("vcam.fitted")) return;
+    sessionStorage.setItem("vcam.fitted", "1");
+  } catch {}
+  const [maxW, maxH] = maxAppWindow();
+  // Page area → window size: plus the frame (title bar, borders, shadows), which differs by
+  // desktop.
+  const outer = (w, h) => [w + outerWidth - innerWidth, h + outerHeight - innerHeight];
+  // Width first: the height depends on the layout (one column below 920 px).
+  const scrollbar = innerWidth - document.documentElement.clientWidth;
+  const pageWidth = parseFloat(getComputedStyle(document.querySelector("main")).maxWidth) + scrollbar;
+  resizeTo(Math.round(Math.min(outer(pageWidth, 0)[0], maxW)), outerHeight);
+  await new Promise((r) => setTimeout(r, 150));
+  const neko = $("neko-label").closest(".field");
+  const pageHeight = neko.getBoundingClientRect().bottom + scrollY + 24;
+  resizeTo(outerWidth, Math.round(Math.min(outer(0, pageHeight)[1], maxH)));
+}
+
+if (appWindow) keepAppWindowOnScreen();
+refresh().then(loadDevices).then(loadNekos).then(loadFavorites).then(fitAppWindow);
 setInterval(refresh, 1000);
 setPreview(previewOn);
 </script>
