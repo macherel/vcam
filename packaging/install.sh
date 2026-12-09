@@ -89,8 +89,11 @@ setup_v4l2loopback() {
     if [[ -z "$mod" ]]; then
         warn "the v4l2loopback kernel module isn't installed"
         fix+=("apt-get install -y v4l2loopback-dkms")
-    elif [[ "$mod" != */updates/* && "$mod" != */extra/* && "$mod" != */kernel/drivers/* ]]; then
-        # Not from DKMS nor from the kernel's own packages: built by hand, for this kernel only.
+    elif [[ "$mod" != */updates/* && "$mod" != */extra/* ]] &&
+         ! dpkg -S "$mod" >/dev/null 2>&1 && ! rpm -qf "$mod" >/dev/null 2>&1; then
+        # Neither from DKMS nor from a package (Ubuntu's kernel packages have it, e.g. in
+        # kernel/v4l2loopback/, and bring it along with each kernel update): built by hand, for
+        # this kernel only.
         warn "v4l2loopback was built for this kernel only ($mod): after a kernel update, there will be no virtual camera"
         fix+=("apt-get install -y v4l2loopback-dkms   # rebuilds it for each new kernel")
     fi
