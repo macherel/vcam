@@ -140,6 +140,13 @@ struct Args {
     #[arg(long)]
     no_tray: bool,
 
+    /// Open the settings page of the vcam that runs (at --http), as an app when a Chromium-based
+    /// browser is installed, then quit. Waits up to 15 s for vcam to answer, e.g. right after it
+    /// starts.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[arg(long)]
+    open_settings: bool,
+
     /// Where settings changed in the web UI / API are saved and restored from. Default:
     /// $XDG_CONFIG_HOME/vcam (~/.config/vcam) on Linux, ~/Library/Application Support/vcam on
     /// macOS, %APPDATA%\vcam on Windows.
@@ -312,6 +319,26 @@ fn main() -> Result<()> {
     let args = <Args as clap::FromArgMatches>::from_arg_matches(&matches)?;
     // Options typed on the command line win over saved settings, which win over defaults.
     let typed = |id: &str| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine);
+
+    #[cfg(any(windows, target_os = "linux"))]
+    if args.open_settings {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut addr = args.http;
+        if addr.ip().is_unspecified() {
+            addr.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+        }
+        while std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_err() {
+            if Instant::now() >= deadline {
+                log::warn!("nothing answers at {addr}: is vcam running?");
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        if let Some(url) = tray::settings_url(Some(addr)) {
+            tray::open_settings(&url);
+        }
+        return Ok(());
+    }
 
     if args.width % 2 != 0 || args.height % 2 != 0 {
         bail!("width and height must be even");

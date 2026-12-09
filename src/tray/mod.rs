@@ -13,9 +13,9 @@ mod linux;
 mod windows;
 
 #[cfg(target_os = "linux")]
-pub use linux::spawn;
+pub use linux::{open_settings, spawn};
 #[cfg(windows)]
-pub use windows::spawn;
+pub use windows::{open_settings, spawn};
 
 /// The web UI's address for the browser, None without the web UI.
 pub fn settings_url(http: Option<std::net::SocketAddr>) -> Option<String> {
@@ -27,6 +27,27 @@ pub fn settings_url(http: Option<std::net::SocketAddr>) -> Option<String> {
         });
     }
     Some(format!("http://{addr}/"))
+}
+
+/// Browsers that open a page as an app, in a window of its own with no tabs or address bar
+/// (`--app=URL`): the Chromium-based ones. Firefox can't anymore.
+const APP_BROWSERS: &[&str] = &["chrome", "chromium", "edge", "brave", "vivaldi"];
+
+/// The browser to open the settings in as an app, from those installed (with their family from
+/// [`APP_BROWSERS`], in order of preference): the default browser if it is one of them, else the
+/// first.
+fn pick_app_browser<T>(installed: Vec<(&str, T)>, default: Option<&str>) -> Option<T> {
+    let default = default.map(str::to_lowercase).unwrap_or_default();
+    // "chrome" doesn't match "chromium" ids, but check the longest family names first anyway.
+    let mut families = APP_BROWSERS.to_vec();
+    families.sort_by_key(|f| std::cmp::Reverse(f.len()));
+    let default_family = families.into_iter().find(|f| default.contains(f));
+    let mut installed = installed;
+    let i = installed
+        .iter()
+        .position(|(family, _)| Some(*family) == default_family)
+        .unwrap_or(0);
+    (i < installed.len()).then(|| installed.swap_remove(i).1)
 }
 
 /// The camera's color: the web UI's favicon blue.
@@ -76,6 +97,33 @@ mod tests {
         assert_eq!(a[16 * 32 + 28], 255); // the lens
         assert_eq!(a[2 * 32 + 12], 0); // above the camera
         assert_eq!(a[8 * 32 + 2], 0); // the body's rounded corner
+    }
+
+    #[test]
+    fn app_browser() {
+        let installed = || vec![("chrome", 1), ("chromium", 2), ("edge", 3)];
+        // Firefox by default: the first one.
+        assert_eq!(
+            pick_app_browser(installed(), Some("firefox_firefox.desktop")),
+            Some(1)
+        );
+        assert_eq!(pick_app_browser(installed(), None), Some(1));
+        // A compatible default browser wins.
+        assert_eq!(
+            pick_app_browser(installed(), Some("chromium_chromium.desktop")),
+            Some(2)
+        );
+        assert_eq!(pick_app_browser(installed(), Some("MSEdgeHTM")), Some(3));
+        assert_eq!(
+            pick_app_browser(installed(), Some("google-chrome.desktop")),
+            Some(1)
+        );
+        // A default browser that isn't installed (as found) doesn't matter.
+        assert_eq!(pick_app_browser(installed(), Some("BraveHTML")), Some(1));
+        assert_eq!(
+            pick_app_browser(Vec::<(&str, i32)>::new(), Some("ChromeHTML")),
+            None
+        );
     }
 
     #[test]

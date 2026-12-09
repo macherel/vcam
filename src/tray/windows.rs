@@ -15,7 +15,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW,
+    RegGetValueW, RegSetKeyValueW,
 };
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_SETVERSION, NIN_SELECT, NINF_KEY,
@@ -180,7 +181,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             // NOTIFYICON_VERSION_4: the event is in the low word of lParam.
             match lp.0 as u32 & 0xffff {
                 WM_CONTEXTMENU => show_menu(hwnd),
-                NIN_SELECT | NIN_KEYSELECT => open_settings(),
+                NIN_SELECT | NIN_KEYSELECT => open_settings_from_tray(),
                 _ => {}
             }
             LRESULT(0)
@@ -253,7 +254,7 @@ fn show_menu(hwnd: HWND) {
         let _ = DestroyMenu(menu);
 
         match cmd {
-            ID_SETTINGS => open_settings(),
+            ID_SETTINGS => open_settings_from_tray(),
             ID_STARTUP => {
                 let enable = !starts_with_windows();
                 if let Err(e) = set_start_with_windows(enable) {
@@ -269,10 +270,29 @@ fn show_menu(hwnd: HWND) {
     }
 }
 
-fn open_settings() {
-    let Some(url) = STATE.with_borrow(|s| s.as_ref().and_then(|s| s.settings_url.clone())) else {
-        return;
-    };
+/// The settings page, from the tray (Edge, which comes with Windows, opens it as an app).
+fn open_settings_from_tray() {
+    if let Some(url) = STATE.with_borrow(|s| s.as_ref().and_then(|s| s.settings_url.clone())) {
+        open_settings(&url);
+    }
+}
+
+/// Opens `url` as an app, in a Chromium-based browser if one is installed, else in the default
+/// browser.
+pub fn open_settings(url: &str) {
+    if let Some(browser) = app_browser() {
+        // vcam stopping doesn't stop the browser on Windows.
+        match std::process::Command::new(&browser)
+            .arg(format!("--app={url}"))
+            .spawn()
+        {
+            Ok(mut child) => {
+                std::thread::spawn(move || child.wait());
+                return;
+            }
+            Err(e) => log::warn!("opening {url} in {}: {e}", browser.display()),
+        }
+    }
     unsafe {
         ShellExecuteW(
             None,
@@ -283,6 +303,63 @@ fn open_settings() {
             SW_SHOWNORMAL,
         );
     }
+}
+
+/// Chromium-based browsers' executables, by family, as registered in "App Paths".
+const APP_BROWSER_EXES: &[(&str, &str)] = &[
+    ("chrome", "chrome.exe"),
+    ("edge", "msedge.exe"),
+    ("brave", "brave.exe"),
+    ("vivaldi", "vivaldi.exe"),
+];
+
+/// A Chromium-based browser, preferably the default one.
+fn app_browser() -> Option<std::path::PathBuf> {
+    let installed = APP_BROWSER_EXES
+        .iter()
+        .filter_map(|(family, exe)| {
+            let key = format!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{exe}");
+            let path = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+                .into_iter()
+                .find_map(|root| reg_string(root, &key, None))
+                .map(|p| std::path::PathBuf::from(p.trim_matches('"')))
+                .filter(|p| p.is_file())?;
+            Some((*family, path))
+        })
+        .collect();
+    // The default browser's ProgId, e.g. "ChromeHTML", "MSEdgeHTM", "FirefoxURL-308046B0AF4A39CB".
+    let default = reg_string(
+        HKEY_CURRENT_USER,
+        "Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice",
+        Some("ProgId"),
+    );
+    super::pick_app_browser(installed, default.as_deref())
+}
+
+/// A string value from the registry (`None` for the key's default value).
+fn reg_string(root: HKEY, key: &str, value: Option<&str>) -> Option<String> {
+    let key = HSTRING::from(key);
+    let value = value.map(HSTRING::from);
+    let value = value
+        .as_ref()
+        .map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr()));
+    let mut buf = vec![0u16; 1024];
+    let mut size = (buf.len() * 2) as u32;
+    unsafe {
+        RegGetValueW(
+            root,
+            &key,
+            value,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+        .ok()
+        .ok()?;
+    }
+    let len = (size as usize / 2).saturating_sub(1).min(buf.len()); // without the final NUL
+    Some(String::from_utf16_lossy(&buf[..len]))
 }
 
 /// Whether vcam starts at login (the Run value exists).

@@ -27,7 +27,7 @@ Install
   your camera while an app watches VCam. To upgrade, install the new version over the old one.
 
   vcam's icon in the notification area (next to the clock; it may hide behind the ^ arrow) opens
-  the settings page (click it), and its menu (right-click) turns "Start with Windows" on or off
+  the settings page in a window of its own (click it), and its menu (right-click) turns "Start with Windows" on or off
   and quits vcam.
 
 Windows may warn that the installer or install.ps1 comes from an unknown publisher (they are not

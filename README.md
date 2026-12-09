@@ -53,7 +53,10 @@ newer).
 
 **Tray icon**: vcam shows a camera icon in the top bar (KDE, most desktops, and GNOME with the
 AppIndicator extension, built into Ubuntu; elsewhere on GNOME, install "AppIndicator and
-KStatusNotifierItem Support"). Its menu opens the settings page, turns "Start at login" on or off
+KStatusNotifierItem Support"). Its menu opens the settings page (as an app, in a window of its
+own, when a Chromium-based browser is installed: Chrome, Chromium, Edge, Brave or Vivaldi; the
+default browser wins if it is one of them, otherwise the page opens in the default browser), turns
+"Start at login" on or off
 (enables or disables the service; shown only once the service is installed) and quits vcam
 (stopping the service when it runs as one). `--no-tray` hides it.
 
@@ -117,9 +120,12 @@ copies vcam to `C:\Program Files\vcam`, registers the camera and starts vcam now
 (with no window; log in `%LOCALAPPDATA%\vcam\vcam.log`). Its `README.txt` has the details.
 Settings are kept in `%APPDATA%\vcam`.
 
-On Windows vcam shows an icon in the notification area: a click opens the settings page, and its
+On Windows vcam shows an icon in the notification area: a click opens the settings page (as an
+app, in Edge or another Chromium-based browser, the default one if it is), and its
 menu turns "Start with Windows" on or off (the `vcam` value of
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) and quits vcam. `--no-tray` hides it.
+The Start menu's "vcam settings" opens the same window: it runs `vcam --open-settings`, which also
+works on Linux (e.g. from a launcher).
 
 Not on Windows yet: the low-light frame rate setting, and camera controls on VCam itself.
 

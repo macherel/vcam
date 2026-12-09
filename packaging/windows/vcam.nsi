@@ -24,7 +24,6 @@ Unicode true
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\vcam"
 ; "Start with Windows", also toggled from vcam's tray icon.
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
-!define SETTINGS_URL "http://127.0.0.1:8137/"
 
 Name "vcam ${VERSION}"
 OutFile "${OUTFILE}"
@@ -44,8 +43,9 @@ VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 Bruno Macherel, GPL-3.0-or-
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Start vcam now"
 !define MUI_FINISHPAGE_RUN_FUNCTION StartVcam
-!define MUI_FINISHPAGE_SHOWREADME "${SETTINGS_URL}"
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "Open vcam's settings page (once vcam runs)"
+!define MUI_FINISHPAGE_SHOWREADME ""
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION OpenSettings
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Open vcam's settings (once vcam runs)"
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 
 !insertmacro MUI_PAGE_LICENSE "${STAGE}\LICENSE"
@@ -81,6 +81,11 @@ FunctionEnd
 ; Started through Explorer, so that vcam runs as the user, not as administrator like the installer.
 Function StartVcam
   Exec '"$WINDIR\explorer.exe" "$SMPROGRAMS\vcam\vcam.lnk"'
+FunctionEnd
+
+; Also through Explorer, so that the browser doesn't run as administrator.
+Function OpenSettings
+  Exec '"$WINDIR\explorer.exe" "$SMPROGRAMS\vcam\vcam settings.lnk"'
 FunctionEnd
 
 Function StopVcam
@@ -142,7 +147,12 @@ Section "vcam (required)" SecMain
 
   CreateDirectory "$SMPROGRAMS\vcam"
   !insertmacro VcamShortcut "$SMPROGRAMS\vcam\vcam.lnk"
-  WriteINIStr "$SMPROGRAMS\vcam\vcam settings.url" "InternetShortcut" "URL" "${SETTINGS_URL}"
+  ; The settings page, as an app window when a Chromium-based browser (such as Edge, which
+  ; comes with Windows) is installed. conhost --headless: no console window.
+  Delete "$SMPROGRAMS\vcam\vcam settings.url" ; older versions' shortcut
+  CreateShortcut "$SMPROGRAMS\vcam\vcam settings.lnk" "$SYSDIR\conhost.exe" \
+    '--headless "$INSTDIR\vcam.exe" --open-settings' "$INSTDIR\vcam.exe" 0 SW_SHOWMINIMIZED "" \
+    "vcam's settings"
   CreateShortcut "$SMPROGRAMS\vcam\Uninstall vcam.lnk" "$INSTDIR\uninstall.exe"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
