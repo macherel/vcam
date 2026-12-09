@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "crates/vcam-shm", "crates/vcam-camera-windows"]
+
 [package]
 name = "vcam"
 version = "0.1.0"
@@ -38,3 +41,18 @@ tower = { version = "0.5", features = ["util"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 linuxvideo = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+vcam-shm = { path = "crates/vcam-shm" }
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_Security",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

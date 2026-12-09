@@ -8,11 +8,15 @@ mod capture;
 mod control;
 mod effects;
 mod live;
+#[cfg(windows)]
+mod mf;
 mod nekos;
 mod output;
 mod overlay;
 mod persist;
 mod segment;
+#[cfg(windows)]
+mod tray;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -50,8 +54,10 @@ struct Args {
     #[arg(long, default_value_t = 6, value_parser = clap::value_parser!(u32).range(1..=30))]
     blur_radius: u32,
 
-    /// Real camera device. Default: the saved one (if it can be opened), else /dev/video0.
-    #[arg(long, default_value = "/dev/video0")]
+    /// Real camera: a /dev/video* device on Linux, a symbolic link from `GET /api/devices` (or
+    /// `default`, the first camera) on Windows. Default: the saved one (if it can be opened),
+    /// else /dev/video0 on Linux and `default` elsewhere.
+    #[arg(long, default_value = DEFAULT_INPUT)]
     input: PathBuf,
 
     /// Camera pixel format. `auto` prefers MJPEG and falls back to YUYV, then NV12, then GREY
@@ -59,9 +65,9 @@ struct Args {
     #[arg(long, value_enum, default_value_t = capture::InputFormat::Auto)]
     input_format: capture::InputFormat,
 
-    /// v4l2loopback device to write to. Default: the saved one (if it can be opened), else
-    /// /dev/video10.
-    #[arg(long, default_value = "/dev/video10")]
+    /// Virtual camera: the v4l2loopback device to write to on Linux (default: the saved one, if
+    /// it can be opened, else /dev/video10). Windows has only one, VCam.
+    #[arg(long, default_value = DEFAULT_OUTPUT)]
     output: PathBuf,
 
     /// Camera and output width (the web UI / API can set them separately). Default: saved.
@@ -82,8 +88,9 @@ struct Args {
     #[arg(long)]
     model: Option<PathBuf>,
 
-    /// ONNX Runtime shared library. Default: lib/libonnxruntime.so next to the executable or in
-    /// the source tree (see scripts/fetch-onnxruntime.sh).
+    /// ONNX Runtime shared library. Default: lib/libonnxruntime.so (lib\onnxruntime.dll on
+    /// Windows) next to the executable or in the source tree (see scripts/fetch-onnxruntime.sh,
+    /// or scripts\fetch-onnxruntime.ps1 on Windows).
     #[arg(long)]
     onnxruntime: Option<PathBuf>,
 
@@ -128,6 +135,11 @@ struct Args {
     #[arg(long)]
     no_http: bool,
 
+    /// Don't show the notification-area (tray) icon (Windows).
+    #[cfg(windows)]
+    #[arg(long)]
+    no_tray: bool,
+
     /// Where settings changed in the web UI / API are saved and restored from. Default:
     /// $XDG_CONFIG_HOME/vcam (~/.config/vcam) on Linux, ~/Library/Application Support/vcam on
     /// macOS, %APPDATA%\vcam on Windows.
@@ -151,13 +163,28 @@ struct Args {
 
 const RVM_MODEL: &str = "models/rvm_mobilenetv3_fp32.onnx";
 const MEDIAPIPE_MODEL: &str = "models/mediapipe_selfie_segmentation_landscape.onnx";
+#[cfg(windows)]
+const ONNXRUNTIME_LIB: &str = "lib/onnxruntime.dll";
+#[cfg(target_os = "macos")]
+const ONNXRUNTIME_LIB: &str = "lib/libonnxruntime.dylib";
+#[cfg(not(any(windows, target_os = "macos")))]
 const ONNXRUNTIME_LIB: &str = "lib/libonnxruntime.so";
+
+/// The camera and virtual camera used when none is given or saved.
+#[cfg(target_os = "linux")]
+const DEFAULT_INPUT: &str = "/dev/video0";
+#[cfg(target_os = "linux")]
+const DEFAULT_OUTPUT: &str = "/dev/video10";
+#[cfg(not(target_os = "linux"))]
+const DEFAULT_INPUT: &str = "default";
+#[cfg(not(target_os = "linux"))]
+const DEFAULT_OUTPUT: &str = "VCam";
 
 fn default_onnxruntime() -> Result<PathBuf> {
     assets::find(ONNXRUNTIME_LIB).ok_or_else(|| {
         anyhow::anyhow!(
-            "ONNX Runtime not found (looked for {}). Run scripts/fetch-onnxruntime.sh or pass \
-             --onnxruntime",
+            "ONNX Runtime not found (looked for {}). Run scripts/fetch-onnxruntime.sh (.ps1 on \
+             Windows) or pass --onnxruntime",
             assets::searched(ONNXRUNTIME_LIB)
         )
     })
@@ -551,6 +578,19 @@ fn main() -> Result<()> {
     if !args.no_http {
         api::serve(args.http, shared.clone())?;
     }
+    #[cfg(windows)]
+    let _tray = if args.no_tray {
+        None
+    } else {
+        let mut addr = args.http;
+        if addr.ip().is_unspecified() {
+            addr.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+        }
+        let url = (!args.no_http).then(|| format!("http://{addr}/"));
+        tray::spawn(url)
+            .inspect_err(|e| log::warn!("no tray icon: {e:#}"))
+            .ok()
+    };
 
     let mut engine = Engine {
         shared: shared.clone(),
@@ -1439,7 +1479,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let model = std::env::var("VCAM_TEST_MODEL")
             .unwrap_or_else(|_| "models/mediapipe_selfie_segmentation_landscape.onnx".into());
-        let env = segment::init_runtime(&root.join("lib/libonnxruntime.so"))?;
+        let env = segment::init_runtime(&root.join(ONNXRUNTIME_LIB))?;
         let mut seg = segment::Segmenter::new(
             &env,
             &root.join(model),

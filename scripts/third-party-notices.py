@@ -4,12 +4,14 @@
 
 """Generates THIRD_PARTY_NOTICES.txt for a vcam release.
 
-Lists everything shipped with or compiled into the binary, with license texts:
-- the Rust crates linked into `vcam` (normal dependencies only, from `cargo metadata`),
+Lists everything shipped with or compiled into the binaries, with license texts:
+- the Rust crates linked into `vcam` (and on Windows the virtual camera DLL): normal
+  dependencies only, for the target platform, from `cargo metadata`,
 - ONNX Runtime (its license and third-party notices are in lib/ next to the library),
 - the segmentation models.
 
-Usage: scripts/third-party-notices.py [OUTPUT]   (default: stdout)
+Usage: scripts/third-party-notices.py [--target TRIPLE] [OUTPUT]   (default: stdout,
+       x86_64-unknown-linux-gnu)
 """
 
 import json
@@ -47,7 +49,7 @@ Maneki-neko artwork (web/nekos/*.svg, embedded in the binary)
   Original artwork made for vcam; same license as vcam (GPL-3.0-or-later).
 
 {RULE}
-ONNX Runtime (lib/libonnxruntime.so.*)
+ONNX Runtime (in lib/)
 {RULE}
 
   Copyright (c) Microsoft Corporation
@@ -62,24 +64,41 @@ Swagger UI (served at /docs, embedded in the binary)
   https://github.com/swagger-api/swagger-ui
   License: Apache-2.0 (text below, with the Rust crates; bundled via utoipa-swagger-ui-vendored)
 
+"""
+
+CRATES = f"""\
 {RULE}
-Rust crates compiled into the vcam binary
+Rust crates compiled into vcam
 {RULE}
 """
 
+# Only the Windows installer carries it (the zip does not): it runs it to install the runtime.
+VCREDIST = f"""\
+{RULE}
+Microsoft Visual C++ Redistributable (Windows installer only)
+{RULE}
 
-def shipped_crates():
+  Copyright (c) Microsoft Corporation
+  VC_redist.x64.exe, run by the installer to install the Visual C++ runtime and then deleted.
+  Redistributed unmodified, as the Microsoft Visual Studio license terms allow for this file.
+  https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist
+
+"""
+
+
+def shipped_crates(target):
     meta = json.loads(
         subprocess.check_output(
             ["cargo", "metadata", "--format-version", "1", "--locked",
-             "--filter-platform", "x86_64-unknown-linux-gnu"],
+             "--filter-platform", target],
             cwd=ROOT,
         )
     )
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
-    root = meta["resolve"]["root"]
-    seen, stack = set(), [root]
+    # Every workspace member is part of vcam (the program, the Windows camera DLL...).
+    members = set(meta["workspace_members"])
+    seen, stack = set(), list(members)
     while stack:
         pid = stack.pop()
         if pid in seen:
@@ -89,13 +108,17 @@ def shipped_crates():
             # kind None = normal dependency; build and dev dependencies are not shipped.
             if any(k["kind"] is None for k in dep["dep_kinds"]):
                 stack.append(dep["pkg"])
-    seen.discard(root)
+    seen -= members
     return sorted((packages[p] for p in seen), key=lambda p: (p["name"], p["version"]))
 
 
 def main():
-    out = [HEADER]
-    for p in shipped_crates():
+    args = sys.argv[1:]
+    target = "x86_64-unknown-linux-gnu"
+    if args[:1] == ["--target"] and len(args) >= 2:
+        target, args = args[1], args[2:]
+    out = [HEADER] + ([VCREDIST] if "windows" in target else []) + [CRATES]
+    for p in shipped_crates(target):
         crate_dir = os.path.dirname(p["manifest_path"])
         out.append(f"\n{'-' * 78}\n{p['name']} {p['version']}\n  License: {p['license']}\n")
         if p.get("repository"):
@@ -109,8 +132,8 @@ def main():
             with open(os.path.join(crate_dir, f), encoding="utf-8", errors="replace") as fh:
                 out.append(f"\n--- {f} ---\n{fh.read().rstrip()}\n")
     text = "".join(out)
-    if len(sys.argv) > 1:
-        with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    if args:
+        with open(args[0], "w", encoding="utf-8") as fh:
             fh.write(text)
     else:
         sys.stdout.write(text)

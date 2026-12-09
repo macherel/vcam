@@ -5,17 +5,23 @@
 //!
 //! How a virtual camera is made depends on the OS, so the code for it lives in a backend module:
 //! - [`v4l2loopback`] (Linux): a v4l2loopback device.
+//! - [`mediafoundation`] (Windows 11): a Media Foundation virtual camera, whose media source is
+//!   vcam's DLL (`crates/vcam-camera-windows`), fed through shared memory.
 //! - [`unsupported`] (everything else, for now): fails to open. macOS will need a CoreMediaIO
-//!   Camera Extension, Windows a Media Foundation virtual camera.
+//!   Camera Extension.
 
 use anyhow::Result;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+mod mediafoundation;
+#[cfg(not(any(target_os = "linux", windows)))]
 mod unsupported;
 #[cfg(target_os = "linux")]
 mod v4l2loopback;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+use mediafoundation as backend;
+#[cfg(not(any(target_os = "linux", windows)))]
 use unsupported as backend;
 #[cfg(target_os = "linux")]
 use v4l2loopback as backend;
@@ -39,7 +45,8 @@ pub trait VirtualCamera {
     fn poll_readers(&self) -> Option<u32>;
 }
 
-/// Opens the virtual camera `device` (a v4l2loopback device path on Linux) for frames of
+/// Opens the virtual camera `device` (a v4l2loopback device path on Linux; ignored on Windows,
+/// where there is only VCam) for frames of
 /// `width` x `height`, announcing `fps` frames per second to the apps.
 pub fn open(device: &str, width: u32, height: u32, fps: u32) -> Result<Box<dyn VirtualCamera>> {
     backend::open(device, width, height, fps)

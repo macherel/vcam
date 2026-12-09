@@ -1,0 +1,26 @@
+[package]
+name = "vcam-camera-windows"
+version = "0.1.0"
+edition = "2024"
+description = "The VCam virtual camera on Windows: a Media Foundation media source fed by vcam"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "vcam_camera"
+crate-type = ["cdylib"]
+
+[target.'cfg(windows)'.dependencies]
+vcam-shm = { path = "../vcam-shm" }
+windows-core = "0.101"
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_SystemServices",
+    "Win32_System_Variant",
+] }

@@ -5,6 +5,7 @@
 //!
 //! The code that talks to the camera depends on the OS and lives in a backend module:
 //! - [`v4l2`] (Linux): V4L2 mmap streaming.
+//! - [`mediafoundation`] (Windows): a Media Foundation source reader.
 //! - [`unsupported`] (everything else, for now): no cameras.
 //!
 //! A backend negotiates a format with the camera and hands each raw camera buffer to a
@@ -34,12 +35,16 @@ use zune_jpeg::JpegDecoder;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+mod mediafoundation;
+#[cfg(not(any(target_os = "linux", windows)))]
 mod unsupported;
 #[cfg(target_os = "linux")]
 mod v4l2;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+use mediafoundation as backend;
+#[cfg(not(any(target_os = "linux", windows)))]
 use unsupported as backend;
 #[cfg(target_os = "linux")]
 use v4l2 as backend;
@@ -81,7 +86,7 @@ pub enum InputFormat {
 
 impl InputFormat {
     /// How to name the format(s) this value asks for in an error message.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
     fn describe(self) -> &'static str {
         match self {
             InputFormat::Auto => "any supported format (MJPEG, YUYV, NV12, GREY)",
@@ -93,6 +98,7 @@ impl InputFormat {
     }
 }
 
+// Windows doesn't read `steady_framerate` yet; other systems read nothing.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct CaptureConfig<'a> {
     pub device: &'a Path,
@@ -167,13 +173,36 @@ pub fn list_devices() -> DeviceList {
     backend::list_devices()
 }
 
+/// Chooses the frame size to request among the camera's `sizes` (width, height, highest frame
+/// rate if known), within the requested size: those that reach `fps` first (unknown rates are
+/// assumed to), then the same aspect ratio as requested, then the largest. `None` if no size
+/// fits.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+pub(crate) fn pick_size(
+    sizes: &[(u32, u32, Option<f32>)],
+    want_w: u32,
+    want_h: u32,
+    fps: u32,
+) -> Option<(u32, u32)> {
+    let want_aspect = want_w as f32 / want_h as f32;
+    sizes
+        .iter()
+        .filter(|&&(w, h, _)| w <= want_w && h <= want_h && w % 2 == 0 && h % 2 == 0)
+        .max_by_key(|&&(w, h, max_fps)| {
+            let fast_enough = max_fps.is_none_or(|f| f >= fps as f32 * 0.95);
+            let same_aspect = (w as f32 / h as f32 - want_aspect).abs() < 0.02;
+            (fast_enough, same_aspect, w as u64 * h as u64)
+        })
+        .map(|&(w, h, _)| (w, h))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Delivery: shared by the backends
 // ---------------------------------------------------------------------------------------------
 
 /// How the camera encodes its frames, with the row stride (bytes per line) of uncompressed ones.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub(crate) enum Encoding {
     Mjpeg,
     Yuyv { stride: usize },
@@ -189,7 +218,7 @@ pub(crate) struct Outlet {
     height: u32,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 impl Outlet {
     /// Starts delivering frames of `width` x `height` in `encoding`.
     pub fn delivery(self, width: u32, height: u32, encoding: Encoding) -> Delivery {
@@ -253,7 +282,7 @@ pub(crate) struct Delivery {
     spare: Option<Vec<u8>>,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 impl Delivery {
     /// Decodes one camera buffer, scales it to the output size and passes it on. Corrupt buffers
     /// are dropped, and so are frames that arrive while the consumer is still busy with the
@@ -549,6 +578,21 @@ mod tests {
             assert!(close(&row[..6], &[255, 0, 0, 255, 0, 0]));
             assert!(close(&row[6..], &[0; 6]));
         }
+    }
+
+    #[test]
+    fn size_choice_prefers_frame_rate_then_aspect_then_area() {
+        let sizes = [
+            (1920, 1080, Some(30.0)), // too large
+            (1280, 720, Some(10.0)),  // too slow
+            (960, 720, Some(30.0)),   // 4:3
+            (640, 360, Some(30.0)),
+            (800, 450, None), // unknown rate: assumed fast enough
+        ];
+        assert_eq!(pick_size(&sizes, 1280, 720, 30), Some((800, 450)));
+        assert_eq!(pick_size(&sizes[..4], 1280, 720, 30), Some((640, 360)));
+        assert_eq!(pick_size(&sizes[..4], 1280, 720, 10), Some((1280, 720)));
+        assert_eq!(pick_size(&sizes, 320, 240, 30), None);
     }
 
     /// Frames go out at the output size, and one arriving while the consumer is busy is dropped

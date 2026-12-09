@@ -348,28 +348,25 @@ pub(super) fn list_devices() -> DeviceList {
     list
 }
 
-/// Chooses the frame size to request for `fmt`, among sizes within the requested one: those that
-/// reach `fps` first, then the same aspect ratio as requested, then the largest. Falls back to the
+/// Chooses the frame size to request for `fmt` (see [`super::pick_size`]). Falls back to the
 /// requested size (the driver then picks the closest it supports).
 fn pick_size(device: &Device, fmt: PixelFormat, want_w: u32, want_h: u32, fps: u32) -> (u32, u32) {
-    let sizes: Vec<(u32, u32)> = match device.frame_sizes(fmt) {
-        Ok(FrameSizes::Discrete(list)) => list.iter().map(|s| (s.width(), s.height())).collect(),
+    let sizes: Vec<(u32, u32, Option<f32>)> = match device.frame_sizes(fmt) {
+        Ok(FrameSizes::Discrete(list)) => list
+            .iter()
+            .map(|s| {
+                let (w, h) = (s.width(), s.height());
+                let max_fps = device
+                    .frame_intervals(fmt, w, h)
+                    .ok()
+                    .map(|i| 1.0 / interval_secs(&i));
+                (w, h, max_fps)
+            })
+            .collect(),
         // Stepwise/continuous ranges: the driver adjusts the requested size itself.
         _ => return (want_w, want_h),
     };
-    let fast_enough = |(w, h): (u32, u32)| match device.frame_intervals(fmt, w, h) {
-        Ok(ivals) => 1.0 / interval_secs(&ivals) >= fps as f32 * 0.95,
-        Err(_) => true, // unknown: assume it's fine
-    };
-    let want_aspect = want_w as f32 / want_h as f32;
-    sizes
-        .into_iter()
-        .filter(|&(w, h)| w <= want_w && h <= want_h && w % 2 == 0 && h % 2 == 0)
-        .max_by_key(|&(w, h)| {
-            let same_aspect = (w as f32 / h as f32 - want_aspect).abs() < 0.02;
-            (fast_enough((w, h)), same_aspect, w as u64 * h as u64)
-        })
-        .unwrap_or((want_w, want_h))
+    super::pick_size(&sizes, want_w, want_h, fps).unwrap_or((want_w, want_h))
 }
 
 /// The frame rates a camera offers for one size, highest first, as whole fps. For a range

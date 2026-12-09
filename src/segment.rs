@@ -52,7 +52,7 @@ pub fn init_runtime(onnxruntime: &Path) -> Result<Environment> {
     Ok(ort::init_from(onnxruntime)
         .map_err(|e| {
             anyhow!(
-                "loading ONNX Runtime from {}: {e} (run scripts/fetch-onnxruntime.sh)",
+                "loading ONNX Runtime from {}: {e} (run scripts/fetch-onnxruntime.sh, or .ps1 on Windows)",
                 onnxruntime.display()
             )
         })?

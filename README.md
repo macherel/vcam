@@ -2,7 +2,7 @@
 
 A virtual webcam for Linux that reads your real camera, finds you in the picture, and blurs or
 replaces the background. Any app (Zoom, Teams, Meet in Chrome or Firefox, OBS…) can pick it like
-a normal camera.
+a normal camera. A Windows 11 version is in progress: see [Windows](#windows-experimental).
 
 Written in Rust, CPU only. Two segmentation models are supported:
 
@@ -68,6 +68,54 @@ its service. Your settings stay in `~/.config/vcam`; delete that folder too to s
 
 **Working on vcam while the service runs**: stop the service first (`systemctl --user stop vcam`).
 Otherwise two vcams fight over the camera and the virtual camera.
+
+## Windows (experimental)
+
+vcam also builds for Windows 11, where the camera is read through Media Foundation and VCam is a
+Windows virtual camera (`MFCreateVirtualCamera`, which Windows 10 doesn't have). **It has not been
+tested on Windows yet**: it builds and passes its checks, but expect rough edges.
+
+The virtual camera's frames are served by a small DLL,
+[crates/vcam-camera-windows](crates/vcam-camera-windows), which the Windows Camera Frame Server
+service loads when an app opens VCam. It copies vcam's frames out of memory shared with vcam
+([crates/vcam-shm](crates/vcam-shm)) and tells vcam how many apps are watching, so the real
+camera only runs while someone is. The DLL must be registered for the whole machine, which needs
+administrator rights once, at install.
+
+Packaging from Linux, as a zip and an installer (`vcam-<version>-setup.exe`, made with NSIS):
+
+```bash
+rustup target add x86_64-pc-windows-gnu
+sudo apt install mingw-w64 nsis
+./scripts/fetch-onnxruntime.sh --windows
+./scripts/fetch-vcredist.sh    # Microsoft's Visual C++ runtime installer, run by ours
+./scripts/package-windows.sh   # → dist/vcam-<version>-windows-x86_64.zip and dist/vcam-<version>-setup.exe
+```
+
+The installer ([packaging/windows/vcam.nsi](packaging/windows/vcam.nsi)) installs to
+`C:\Program Files\vcam`, registers the camera, installs or updates the Visual C++ runtime that
+ONNX Runtime needs, adds Start menu shortcuts and optionally starts vcam at login; it uninstalls
+from Settings > Apps. Neither it nor vcam is signed, so Windows warns
+about an unknown publisher ("More info", then "Run anyway").
+
+Or on Windows (Rust, Python and Git installed), as a zip only:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\fetch-onnxruntime.ps1
+powershell -ExecutionPolicy Bypass -File scripts\fetch-rvm.ps1        # optional, recommended
+powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1  # → dist\vcam-<version>-windows-x86_64.zip
+```
+
+Installing from the zip instead: `powershell -ExecutionPolicy Bypass -File .\install.ps1 -Startup`
+copies vcam to `C:\Program Files\vcam`, registers the camera and starts vcam now and at login
+(with no window; log in `%LOCALAPPDATA%\vcam\vcam.log`). Its `README.txt` has the details.
+Settings are kept in `%APPDATA%\vcam`.
+
+On Windows vcam shows an icon in the notification area: a click opens the settings page, and its
+menu turns "Start with Windows" on or off (the `vcam` value of
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) and quits vcam. `--no-tray` hides it.
+
+Not on Windows yet: the low-light frame rate setting, and camera controls on VCam itself.
 
 ## Building from source
 
@@ -393,8 +441,10 @@ Segmentation of frame N+1 runs while frame N is composited, so the frame rate de
 slower of the two stages rather than their sum. Each mask always travels with its own frame, so
 it never lags behind the image. The cost is about one frame of extra latency.
 
-- **Capture** ([src/capture.rs](src/capture.rs)): reads MJPEG (or YUYV/NV12/GREY) over V4L2 mmap
-  streaming and converts it to RGB on its own thread. The channel holds only one frame: if
+- **Capture** ([src/capture/](src/capture/)): reads MJPEG (or YUYV/NV12/GREY) and converts it to
+  RGB on its own thread. Talking to the camera is a backend per OS: V4L2 mmap streaming on Linux
+  ([v4l2.rs](src/capture/v4l2.rs)), a Media Foundation source reader on Windows
+  ([mediafoundation.rs](src/capture/mediafoundation.rs)); decoding and scaling are shared. The channel holds only one frame: if
   processing falls behind, frames are dropped instead of queued, so latency can't build up.
 - **Segmentation** ([src/segment.rs](src/segment.rs)): runs ONNX Runtime on its own thread. The
   model type is detected from its inputs.
@@ -418,9 +468,13 @@ it never lags behind the image. The cost is about one frame of extra latency.
     estimate above stands in for the real background. This keeps jaw, hand and hair edges as
     sharp as the camera image, without a fringe of the old background, in both modes and with
     both models. Matting and conversion to YUYV happen in a single pass.
-- **Output** ([src/output.rs](src/output.rs)): a small raw-ioctl V4L2 mmap streaming writer.
-  Streaming is used rather than `write()` because, with `exclusive_caps=1`, v4l2loopback can end up
-  advertising no capabilities after a `write()`-based producer exits.
+- **Output** ([src/output/](src/output/)): the `VirtualCamera` trait, with a backend per OS.
+  - **Linux** ([v4l2loopback.rs](src/output/v4l2loopback.rs)): a small raw-ioctl V4L2 mmap
+    streaming writer. Streaming is used rather than `write()` because, with `exclusive_caps=1`,
+    v4l2loopback can end up advertising no capabilities after a `write()`-based producer exits.
+  - **Windows** ([mediafoundation.rs](src/output/mediafoundation.rs)): registers VCam for as long
+    as vcam runs and copies each frame into the memory its DLL reads (see
+    [Windows](#windows-experimental)).
 
 ## Debugging
 
@@ -445,7 +499,7 @@ it never lags behind the image. The cost is about one frame of extra latency.
   other tools wrote to it with `write()`. Reload the module:
   `sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback devices=1 video_nr=10 card_label="VCam" exclusive_caps=1`
 - **"does not offer any supported format"**: the camera offers none of MJPEG, YUYV, NV12 or GREY. The
-  error lists what it does offer; a converter for that format can be added in `src/capture.rs`.
+  error lists what it does offer; a converter for that format can be added in `src/capture/`.
 - **App doesn't list VCam**: make sure `exclusive_caps=1` is set and vcam is running before the app
   opens its camera list.
 - **Undefined symbol `__isoc23_strtol` at build time**: this means the `ort` crate's own prebuilt
@@ -464,6 +518,8 @@ Third-party components:
 - [ONNX Runtime](https://onnxruntime.ai/) (MIT).
 - The MediaPipe model (Apache-2.0).
 - The RVM model (GPL-3.0).
+- On Windows, the installer carries Microsoft's Visual C++ Redistributable, unmodified, to
+  install the Visual C++ runtime.
 
 `scripts/third-party-notices.py` lists them all with their license texts.
 
@@ -472,4 +528,7 @@ Third-party components:
 - Run RVM on the Intel iGPU through the OpenVINO execution provider, to free the CPU.
 - RVM still sometimes counts a small patch of background enclosed by ear, neck and chair as
   person. The larger `rvm_resnet50` model, or a higher `--model-size`, may help at more CPU.
-- Video backgrounds, mirror mode, hot-reloading the background, and a tray or D-Bus toggle.
+- Video backgrounds, mirror mode, hot-reloading the background, and a tray or D-Bus toggle on
+  Linux.
+- macOS: a CoreMediaIO Camera Extension for the virtual camera, and AVFoundation for the camera
+  (needs an Apple Developer ID to sign the extension).
