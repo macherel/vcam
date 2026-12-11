@@ -6,7 +6,9 @@ mod assets;
 mod background;
 mod capture;
 mod control;
+mod decorations;
 mod effects;
+mod face;
 mod live;
 #[cfg(windows)]
 mod mf;
@@ -170,6 +172,7 @@ struct Args {
 
 const RVM_MODEL: &str = "models/rvm_mobilenetv3_fp32.onnx";
 const MEDIAPIPE_MODEL: &str = "models/mediapipe_selfie_segmentation_landscape.onnx";
+const FACE_MODEL: &str = "models/blaze_face_short_range.onnx";
 #[cfg(windows)]
 const ONNXRUNTIME_LIB: &str = "lib/onnxruntime.dll";
 #[cfg(target_os = "macos")]
@@ -576,6 +579,7 @@ fn main() -> Result<()> {
         camera: camera_cfg.clone(),
         output: output_cfg.clone(),
         overlay: saved.overlay.clone().unwrap_or_default(),
+        decoration: saved.decoration.clone().unwrap_or_default(),
     };
     let status = Status {
         version: env!("CARGO_PKG_VERSION").into(),
@@ -621,6 +625,10 @@ fn main() -> Result<()> {
             .ok()
     };
 
+    // Face decorations: the face model runs on the same ONNX Runtime as segmentation.
+    let decorator = decorations::Decorator::new(env.clone(), assets::find(FACE_MODEL));
+    let face_detection = decorator.available();
+    shared.update_status(|st| st.face_detection = face_detection);
     let mut engine = Engine {
         shared: shared.clone(),
         env,
@@ -649,6 +657,7 @@ fn main() -> Result<()> {
         seen_generation: shared.generation(),
         stats: Stats::default(),
         overlay: overlay::Overlay::new(nekos),
+        decorator,
         bg_scratch: Vec::new(),
         last_bg_frame: None,
     };
@@ -841,6 +850,8 @@ struct Engine {
     stats: Stats,
     /// The maneki-neko, drawn into the background (or on top in passthrough).
     overlay: overlay::Overlay,
+    /// Finds the faces and draws the decoration on them, on top of everything.
+    decorator: decorations::Decorator,
     /// Reused buffer: the new background with the maneki-neko drawn in.
     bg_scratch: Vec<u8>,
     /// The background frame shown last (image mode), held while a newly set animated
@@ -931,6 +942,14 @@ impl Engine {
             prev
         };
         let sink = self.sink.as_mut().expect("checked above");
+        let deco = &self.settings.decoration;
+        if deco.active() {
+            let (w, h) = (self.width, self.height);
+            self.decorator
+                .draw(&out_frame.rgb, w, h, sink.next_frame()?, deco);
+            self.stats.face += self.decorator.detect_time;
+            self.stats.faces = Some(self.decorator.faces as u32);
+        }
         if self.shared.preview_wanted() {
             self.shared
                 .publish_preview(self.width, self.height, sink.next_frame()?);
@@ -1034,6 +1053,7 @@ impl Engine {
                 self.idle_since = None;
                 self.shared.clear_preview();
                 self.pick_random_neko();
+                self.decorator.reset();
                 self.shared.update_status(|st| {
                     st.camera_active = false;
                     st.fps = 0.0;
@@ -1436,6 +1456,9 @@ struct Stats {
     frames: u32,
     seg: Duration,
     total: Duration,
+    /// Face detection time, and the faces found last (`None` when decorations are off).
+    face: Duration,
+    faces: Option<u32>,
     windows: u32,
 }
 
@@ -1446,6 +1469,8 @@ impl Default for Stats {
             frames: 0,
             seg: Duration::ZERO,
             total: Duration::ZERO,
+            face: Duration::ZERO,
+            faces: None,
             windows: 0,
         }
     }
@@ -1461,10 +1486,14 @@ impl Stats {
         let fps = self.frames as f64 / elapsed.as_secs_f64();
         let composite_ms = self.total.as_secs_f64() * 1000.0 / n;
         let segmentation_ms = self.seg.as_secs_f64() * 1000.0 / n;
+        let face_ms = self.face.as_secs_f64() * 1000.0 / n;
+        let faces = self.faces;
         shared.update_status(|st| {
             st.fps = fps as f32;
             st.composite_ms = composite_ms as f32;
             st.segmentation_ms = segmentation_ms as f32;
+            st.face_ms = face_ms as f32;
+            st.faces = faces;
         });
         let windows = self.windows + 1;
         if windows.is_multiple_of(5) {

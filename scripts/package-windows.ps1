@@ -48,6 +48,7 @@ New-Item -ItemType Directory -Force -Path "$stage\lib", "$stage\models", "$stage
 Copy-Item target\dist-build\release\vcam.exe, target\dist-build\release\vcam_camera.dll $stage
 Copy-Item lib\onnxruntime.dll, lib\onnxruntime-LICENSE.txt, lib\onnxruntime-ThirdPartyNotices.txt "$stage\lib"
 Copy-Item models\mediapipe_selfie_segmentation_landscape.onnx "$stage\models"
+Copy-Item models\blaze_face_short_range.onnx "$stage\models"
 if (-not $WithoutRvm) { Copy-Item models\rvm_mobilenetv3_fp32.onnx "$stage\models" }
 Copy-Item LICENSE "$stage\LICENSE"
 Copy-Item packaging\windows\install.ps1, packaging\windows\vcam-background.cmd $stage

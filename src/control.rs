@@ -17,6 +17,7 @@ use utoipa::ToSchema;
 
 use crate::background::{Background, BackgroundKind};
 use crate::capture::InputFormat;
+use crate::decorations::{self, DecorationSettings};
 use crate::live::{self, Favorite, LiveBackground, LiveStatus};
 use crate::nekos::Library;
 use crate::overlay::{OverlaySettings, SIZE_RANGE};
@@ -235,6 +236,8 @@ pub struct Settings {
     pub output: OutputSettings,
     /// The maneki-neko drawn over the output.
     pub overlay: OverlaySettings,
+    /// The decoration drawn on each face (sunglasses, a hat...), following it.
+    pub decoration: DecorationSettings,
 }
 
 /// Partial update of [`Settings`]: only the fields present are changed.
@@ -257,6 +260,18 @@ pub struct SettingsPatch {
     pub output: Option<OutputPatch>,
     /// Moves, resizes, shows or hides the maneki-neko.
     pub overlay: Option<OverlayPatch>,
+    /// Shows, hides or changes the face decoration.
+    pub decoration: Option<DecorationPatch>,
+}
+
+/// Partial face decoration change.
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecorationPatch {
+    /// The decorations worn (replaces the whole list; `[]` takes them all off).
+    pub styles: Option<Vec<String>>,
+    /// Debug: mark the face box, eyes, nose, mouth and ears found in each frame.
+    pub debug: Option<bool>,
 }
 
 /// Partial overlay change.
@@ -422,6 +437,20 @@ impl Settings {
                 ov.style = st.clone();
             }
         }
+        if let Some(d) = &patch.decoration {
+            if let Some(styles) = &d.styles {
+                if let Some(bad) = styles.iter().find(|st| !decorations::exists(st)) {
+                    return Err(PatchError::Invalid(format!(
+                        "no decoration {bad:?} (see GET /api/decorations)"
+                    )));
+                }
+                let mut styles = styles.clone();
+                styles.sort();
+                styles.dedup();
+                s.decoration.styles = styles;
+            }
+            s.decoration.debug = d.debug.unwrap_or(s.decoration.debug);
+        }
         Ok(s)
     }
 
@@ -466,6 +495,12 @@ pub struct Status {
     pub composite_ms: f32,
     /// Segmentation time per frame (runs in parallel with compositing), in ms.
     pub segmentation_ms: f32,
+    /// Whether faces can be found for decorations (needs ONNX Runtime and the face model).
+    pub face_detection: bool,
+    /// Face detection time per frame (part of `composite_ms`), in ms.
+    pub face_ms: f32,
+    /// Faces found in the last frame, `null` while decorations are off.
+    pub faces: Option<u32>,
     /// Last runtime error (e.g. a failed model switch or settings save), if any.
     pub last_error: Option<String>,
     /// Where changes are saved, `null` when saving is disabled (`--no-save`).
@@ -814,6 +849,7 @@ pub(crate) mod tests {
                 height: 720,
             },
             overlay: OverlaySettings::default(),
+            decoration: DecorationSettings::default(),
         }
     }
     const ALL: &[ModelChoice] = &[ModelChoice::Rvm, ModelChoice::Mediapipe];
@@ -992,6 +1028,32 @@ pub(crate) mod tests {
         let s = base().patched(&out, ALL).unwrap();
         assert!(base().devices_differ(&s));
         assert!(!base().devices_differ(&base()));
+    }
+
+    #[test]
+    fn decoration_patches() {
+        let p = |styles: Option<&[&str]>, debug: Option<bool>| SettingsPatch {
+            decoration: Some(DecorationPatch {
+                styles: styles.map(|l| l.iter().map(|s| s.to_string()).collect()),
+                debug,
+            }),
+            ..Default::default()
+        };
+        assert!(!base().decoration.active());
+        let s = base()
+            .patched(&p(Some(&["sunglasses", "crown", "crown"]), None), ALL)
+            .unwrap();
+        assert_eq!(s.decoration.styles, ["crown", "sunglasses"]);
+        assert!(s.decoration.active());
+        let s = s.patched(&p(None, Some(true)), ALL).unwrap();
+        assert!(s.decoration.debug);
+        assert_eq!(s.decoration.styles.len(), 2, "untouched");
+        let s = s.patched(&p(Some(&[]), Some(false)), ALL).unwrap();
+        assert!(!s.decoration.active());
+        assert!(matches!(
+            s.patched(&p(Some(&["crown", "nope"]), None), ALL),
+            Err(PatchError::Invalid(_))
+        ));
     }
 
     #[test]

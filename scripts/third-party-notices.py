@@ -32,7 +32,7 @@ vcam is licensed under the GNU General Public License v3.0 or later (see LICENSE
 It includes or uses the following third-party components.
 
 {RULE}
-Segmentation models
+Models
 {RULE}
 
 Robust Video Matting (models/rvm_mobilenetv3_fp32.onnx, if included)
@@ -45,7 +45,13 @@ MediaPipe Selfie Segmentation, landscape (models/mediapipe_selfie_segmentation_l
   https://huggingface.co/onnx-community/mediapipe_selfie_segmentation_landscape
   License: Apache-2.0 (text below, with the Rust crates)
 
-Maneki-neko artwork (web/nekos/*.svg, embedded in the binary)
+MediaPipe BlazeFace, short range (models/blaze_face_short_range.onnx)
+  Copyright Google LLC; ONNX conversion by Unity Technologies
+  https://huggingface.co/unity/inference-engine-blaze-face
+  License: Apache-2.0 (text below, with the Rust crates)
+
+Maneki-neko artwork (web/nekos/*.svg) and face decorations (web/decorations/*.svg), embedded
+in the binary
   Original artwork made for vcam; same license as vcam (GPL-3.0-or-later).
 
 {RULE}

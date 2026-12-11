@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 84">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam. Lenses centered on the eyes: 104 units apart, eye line at y=38. -->
+  <defs>
+    <linearGradient id="lens" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b2f3a"/>
+      <stop offset="0.55" stop-color="#0d0f14"/>
+      <stop offset="1" stop-color="#3a2a4a"/>
+    </linearGradient>
+  </defs>
+  <path d="M6 22 Q2 18 0 26" fill="none" stroke="#111" stroke-width="6" stroke-linecap="round"/>
+  <path d="M234 22 Q238 18 240 26" fill="none" stroke="#111" stroke-width="6" stroke-linecap="round"/>
+  <path d="M104 30 Q120 20 136 30" fill="none" stroke="#111" stroke-width="7" stroke-linecap="round"/>
+  <path d="M14 18 H110 Q114 18 113 24 L106 58 Q102 76 82 76 H40 Q20 76 16 58 L9 26 Q8 18 14 18 Z"
+        fill="url(#lens)" stroke="#111" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M226 18 H130 Q126 18 127 24 L134 58 Q138 76 158 76 H200 Q220 76 224 58 L231 26 Q232 18 226 18 Z"
+        fill="url(#lens)" stroke="#111" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M24 28 L44 28 L30 56 Z" fill="#fff" opacity="0.28"/>
+  <path d="M140 28 L160 28 L146 56 Z" fill="#fff" opacity="0.28"/>
+</svg>

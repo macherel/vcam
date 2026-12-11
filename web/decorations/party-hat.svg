@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 190">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam. Sits on top of the head. -->
+  <defs>
+    <clipPath id="cone"><path d="M70 22 L130 176 Q70 192 10 176 Z"/></clipPath>
+  </defs>
+  <path d="M70 22 L130 176 Q70 192 10 176 Z" fill="#5b6cff"/>
+  <g clip-path="url(#cone)" fill="#ffd23f">
+    <path d="M0 70 L140 40 L140 58 L0 88 Z"/>
+    <path d="M0 120 L140 90 L140 108 L0 138 Z"/>
+    <path d="M0 170 L140 140 L140 158 L0 188 Z"/>
+  </g>
+  <g clip-path="url(#cone)" fill="#ff5d8f">
+    <circle cx="52" cy="104" r="6"/><circle cx="92" cy="72" r="5"/><circle cx="96" cy="150" r="6"/>
+    <circle cx="38" cy="154" r="5"/>
+  </g>
+  <path d="M70 22 L130 176 Q70 192 10 176 Z" fill="none" stroke="#2a2f6b" stroke-width="4" stroke-linejoin="round"/>
+  <g fill="#ff5d8f" stroke="#a3204a" stroke-width="3">
+    <circle cx="70" cy="18" r="15"/>
+  </g>
+  <path d="M60 12 Q66 6 74 8" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity="0.7"/>
+</svg>

@@ -25,6 +25,7 @@ use crate::control::{
     MATTE_RESOLUTION_RANGE, Mode, ModelChoice, OutputSettings, SMOOTHING_MAX, Settings,
     WIDTH_RANGE,
 };
+use crate::decorations::{self, DecorationSettings};
 use crate::live::{Favorite, LiveBackground};
 use crate::overlay::{OverlaySettings, SIZE_RANGE};
 
@@ -45,6 +46,7 @@ pub struct Saved {
     pub camera: Option<CameraSettings>,
     pub output: Option<OutputSettings>,
     pub overlay: Option<OverlaySettings>,
+    pub decoration: Option<DecorationSettings>,
     pub live_background: Option<LiveBackground>,
 }
 
@@ -118,6 +120,15 @@ impl Saved {
             log::warn!("ignoring saved overlay settings (out of range)");
             self.overlay = None;
         }
+        if let Some(d) = &mut self.decoration {
+            d.styles.retain(|st| {
+                let known = decorations::exists(st);
+                if !known {
+                    log::warn!("ignoring the saved decoration {st:?} (unknown)");
+                }
+                known
+            });
+        }
         if let Some(Err(e)) = self.live_background.as_ref().map(|l| l.validate()) {
             log::warn!("ignoring the saved live background link: {e}");
             self.live_background = None;
@@ -183,6 +194,7 @@ impl Store {
             camera: Some(s.camera.clone()),
             output: Some(s.output.clone()),
             overlay: Some(s.overlay.clone()),
+            decoration: Some(s.decoration.clone()),
             live_background: s.live_background.clone(),
         };
         let mut json = serde_json::to_vec_pretty(&saved)?;
@@ -371,6 +383,7 @@ mod tests {
                 camera: Some(settings().camera),
                 output: Some(settings().output),
                 overlay: Some(settings().overlay),
+                decoration: Some(settings().decoration),
                 live_background: settings().live_background,
             }
         );

@@ -49,7 +49,8 @@ newer).
    watches the virtual camera.
 
 3. **Use it**: pick **VCam** as the camera in your video app, and open
-   **http://127.0.0.1:8137/** to change the background, the maneki-neko, the camera and so on.
+   **http://127.0.0.1:8137/** to change the background, the maneki-neko, the face decoration, the
+   camera and so on.
 
 **Tray icon**: vcam shows a camera icon in the top bar (KDE, most desktops, and GNOME with the
 AppIndicator extension, built into Ubuntu; elsewhere on GNOME, install "AppIndicator and
@@ -300,6 +301,41 @@ with `{"overlay": {"random": true, "disabled": ["spooky"]}}`.
 - SVG text isn't drawn (vcam is built without font support): convert text to paths first (in
   Inkscape, Path → Object to Path). Images an SVG links to are looked up next to it.
 
+## Face decorations
+
+vcam can draw decorations on your face that follow it: cat ears, a party hat, a crown, a
+Santa hat, sunglasses, a Santa beard and a mustache. Click them under "Face decoration" in the web UI. Each click puts one
+on or takes it off, so you can wear several at once (a crown with sunglasses and a mustache).
+"Off" takes them all off. They're sized to your face, follow it when you move closer or
+further away, and turn when you tilt your head. The beard and the mustache also follow your head tilting
+back or forward, and they all follow your head turning left or right: the
+ears, crown, glasses, mustache and beard wrap around it (the beard reaching to your ears), and
+pointed hats stay over the middle of your head. Everyone in the picture gets them (up to four
+faces). They're drawn on top of everything, headwear first, and they work in every mode,
+including passthrough.
+
+Faces are found by MediaPipe's [BlazeFace short-range model](https://huggingface.co/unity/inference-engine-blaze-face)
+(Apache-2.0, bundled in `models/`), on the same ONNX Runtime as segmentation. Faces are found once
+per frame, however many decorations are worn, and only while one is worn. There are two passes:
+the whole frame first, then a square around each face, so that the face fills the model's input
+and the eyes are found precisely even when your head is small in the picture. That takes about
+1.5 ms, plus 1.5 ms per face. The size comes from the face's box, which stays the same when you
+turn your head. Positions are smoothed with a One Euro filter: steady when you hold still,
+without lag when you move. A face that's lost (turned away,
+hidden) keeps its decoration for a quarter of a second, then it fades out. The model is made for
+faces within about 2 m of the camera, as in a video call.
+
+**Debug.** Tick "Show what the face detector finds" to see, on each face and in every frame, what
+the detector returns, before smoothing: the face's box (white), the eyes (red: right, green:
+left), the nose tip (blue), the mouth (yellow) and the ears (magenta: right, cyan: left). Right
+and left are the person's: their right eye is on the left of the picture. It works with or
+without decorations.
+
+The artwork is original vector art in [web/decorations/](web/decorations/), also served at
+`/decorations/<id>.svg`. API: `GET /api/decorations` lists them, and `PATCH /api/config` with
+`{"decoration": {"styles": ["crown", "sunglasses"], "debug": false}}` sets the ones worn (`[]`
+for none). `GET /api/status` shows `faces` (found in the last frame) and `face_ms`.
+
 ## Web UI and REST API
 
 While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
@@ -313,7 +349,8 @@ While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
 - the devices: camera, its format, resolution and frame rate, the virtual camera, and the output
   resolution;
 - the maneki-neko: on/off, one of twelve styles, waving, and its position and size, which you set by
-  dragging it in the preview.
+  dragging it in the preview;
+- the face decorations (several at once) and the face detector's debug view.
 
 The page also shows a live preview of what video apps receive, the camera details, fps and
 timings. Changes apply to the next frame. A model switch loads the new model in the background
@@ -332,6 +369,7 @@ The same server provides a REST API, documented with OpenAPI:
 | `GET /api/background` / `DELETE` | Thumbnail of the background / remove it |
 | `GET /api/preview` | JPEG snapshot of the current output |
 | `GET /api/devices` | Cameras (formats, sizes, frame rates) and virtual camera outputs |
+| `GET /api/decorations` | Face decorations, to use in `decoration.style` |
 | `GET /api/openapi.json` | OpenAPI 3.1 document |
 | `GET /docs` | Swagger UI, to read the docs and try requests |
 
@@ -398,7 +436,7 @@ and retries every 2 seconds.
 **Saving:** every change made in the web UI or through the API is saved to `~/.config/vcam/`
 (`$XDG_CONFIG_HOME/vcam`) and restored at the next start:
 - `settings.json` holds the mode, blur strength, smoothing, matte resolution, model, camera idle
-  timeout, camera, output and maneki-neko;
+  timeout, camera, output, maneki-neko and face decorations;
 - `background` holds the original uploaded image, animation or video.
 
 Both files are readable only by you. At startup, an option typed on the command line wins over the

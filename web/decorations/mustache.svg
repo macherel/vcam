@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 80">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam. Sits between the nose and the mouth. -->
+  <path d="M110 22
+           C 100 8, 78 6, 60 20 C 46 32, 34 44, 18 40 C 8 38, 4 30, 10 22
+           C 2 26, 0 42, 12 52 C 32 68, 70 60, 92 44 C 100 38, 106 36, 110 40
+           C 114 36, 120 38, 128 44 C 150 60, 188 68, 208 52 C 220 42, 218 26, 210 22
+           C 216 30, 212 38, 202 40 C 186 44, 174 32, 160 20 C 142 6, 120 8, 110 22 Z"
+        fill="#3a2316" stroke="#1d110a" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M100 22 C 86 14, 70 16, 58 26 M120 22 C 134 14, 150 16, 162 26" fill="none"
+        stroke="#7a4b2e" stroke-width="3" stroke-linecap="round" opacity="0.8"/>
+</svg>

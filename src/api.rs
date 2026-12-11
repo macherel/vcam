@@ -31,10 +31,11 @@ use crate::capture::{
     CameraDevice, CameraFormat, CameraSize, DeviceList, InputFormat, OutputDevice,
 };
 use crate::control::{
-    CameraPatch, CameraSettings, CameraStatus, Mode, ModelChoice, ModelStatus, OutputPatch,
-    OutputSettings, OutputStatus, OverlayPatch, PatchError, Settings, SettingsPatch, Shared,
-    Status,
+    CameraPatch, CameraSettings, CameraStatus, DecorationPatch, Mode, ModelChoice, ModelStatus,
+    OutputPatch, OutputSettings, OutputStatus, OverlayPatch, PatchError, Settings, SettingsPatch,
+    Shared, Status,
 };
+use crate::decorations::{self, DecorationInfo, DecorationSettings};
 use crate::live::{self, Favorite, LiveBackground, LiveStatus};
 use crate::nekos::{self, NekoInfo, NekoList};
 use crate::overlay::OverlaySettings;
@@ -68,7 +69,8 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         get_devices,
         get_nekos,
         add_neko,
-        delete_neko
+        delete_neko,
+        get_decorations
     ),
     components(schemas(
         Settings,
@@ -91,6 +93,9 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         OutputPatch,
         OverlaySettings,
         OverlayPatch,
+        DecorationSettings,
+        DecorationPatch,
+        DecorationInfo,
         NekoInfo,
         NekoList,
         InputFormat,
@@ -122,25 +127,35 @@ fn error(status: StatusCode, msg: impl Into<String>) -> Response {
 
 /// Builds the router (separate from [`serve`] so tests can drive it directly).
 pub fn router(shared: Arc<Shared>) -> Router {
-    // Built-in maneki-neko artwork, e.g. /nekos/kuro.svg.
-    let svg = |axum::extract::Path(file): axum::extract::Path<String>| async move {
-        match file.strip_suffix(".svg").and_then(nekos::builtin_svg) {
-            Some(svg) => (
-                [
-                    (
-                        header::CONTENT_TYPE,
-                        HeaderValue::from_static("image/svg+xml"),
-                    ),
-                    (
-                        header::CACHE_CONTROL,
-                        HeaderValue::from_static("max-age=86400"),
-                    ),
-                ],
-                svg,
-            )
-                .into_response(),
-            None => error(StatusCode::NOT_FOUND, "no such maneki-neko style"),
-        }
+    // Built-in artwork, e.g. /nekos/kuro.svg and /decorations/crown.svg.
+    let svg = |found: Option<&'static str>, what: &'static str| match found {
+        Some(svg) => (
+            [
+                (
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("image/svg+xml"),
+                ),
+                (
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("max-age=86400"),
+                ),
+            ],
+            svg,
+        )
+            .into_response(),
+        None => error(StatusCode::NOT_FOUND, format!("no such {what}")),
+    };
+    let neko_svg = move |axum::extract::Path(file): axum::extract::Path<String>| async move {
+        svg(
+            file.strip_suffix(".svg").and_then(nekos::builtin_svg),
+            "maneki-neko style",
+        )
+    };
+    let decoration_svg = move |axum::extract::Path(file): axum::extract::Path<String>| async move {
+        svg(
+            file.strip_suffix(".svg").and_then(decorations::builtin_svg),
+            "decoration",
+        )
     };
     let api = Router::new()
         .route("/status", get(get_status))
@@ -169,10 +184,12 @@ pub fn router(shared: Arc<Shared>) -> Router {
                 .post(add_neko)
                 .layer(DefaultBodyLimit::max(21 * 1024 * 1024)),
         )
-        .route("/nekos/{id}", axum::routing::delete(delete_neko));
+        .route("/nekos/{id}", axum::routing::delete(delete_neko))
+        .route("/decorations", get(get_decorations));
     Router::new()
         .route("/", get(|| async { Html(INDEX_HTML) }))
-        .route("/nekos/{file}", get(svg))
+        .route("/nekos/{file}", get(neko_svg))
+        .route("/decorations/{file}", get(decoration_svg))
         .route("/nekos/custom/{file}", get(custom_neko))
         .nest("/api", api)
         .merge(SwaggerUi::new("/docs").url("/api/openapi.json", ApiDoc::openapi()))
@@ -208,6 +225,17 @@ pub fn serve(addr: SocketAddr, shared: Arc<Shared>) -> Result<()> {
             });
         })?;
     Ok(())
+}
+
+/// Face decorations. Use an `id` as `decoration.style` in `PATCH /api/config`.
+#[utoipa::path(
+    get,
+    path = "/api/decorations",
+    tag = "config",
+    responses((status = 200, description = "Available decorations", body = Vec<DecorationInfo>))
+)]
+async fn get_decorations() -> Json<Vec<DecorationInfo>> {
+    Json(decorations::list())
 }
 
 /// Maneki-neko styles: the built-in ones, then the image files in the user's folder
@@ -1199,6 +1227,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn decorations() {
+        let app = router(shared());
+        let get = |uri: &str| Request::get(uri).body(Body::empty()).unwrap();
+        let (st, body) = call(&app, get("/api/decorations")).await;
+        assert_eq!(st, StatusCode::OK);
+        let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(list.as_array().unwrap().len() >= 5);
+        let url = list[0]["url"].as_str().unwrap().to_string();
+        let (st, svg) = call(&app, get(&url)).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(String::from_utf8(svg).unwrap().starts_with("<svg"));
+        assert_eq!(
+            call(&app, get("/decorations/nope.svg")).await.0,
+            StatusCode::NOT_FOUND
+        );
+
+        let (st, body) = call(
+            &app,
+            patch(r#"{"decoration": {"styles": ["crown", "mustache"]}}"#),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let cfg: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            cfg["decoration"]["styles"],
+            serde_json::json!(["crown", "mustache"])
+        );
+        assert_eq!(
+            call(&app, patch(r#"{"decoration": {"styles": ["nope"]}}"#))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[tokio::test]
     async fn openapi_ui_and_preview() {
         let app = router(shared());
         let (st, body) = call(
@@ -1216,6 +1280,7 @@ mod tests {
             "/api/background",
             "/api/preview",
             "/api/devices",
+            "/api/decorations",
         ] {
             assert!(
                 doc["paths"][p].is_object(),

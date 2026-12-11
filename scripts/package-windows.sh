@@ -79,6 +79,7 @@ install -m 755 "$bin/vcam.exe" "$bin/vcam_camera.dll" "$stage/"
 install -m 644 "$ort/onnxruntime.dll" "$ort/onnxruntime-LICENSE.txt" \
     "$ort/onnxruntime-ThirdPartyNotices.txt" "$stage/lib/"
 install -m 644 models/mediapipe_selfie_segmentation_landscape.onnx "$stage/models/"
+install -m 644 models/blaze_face_short_range.onnx "$stage/models/"
 if (( with_rvm )); then
     install -m 644 models/rvm_mobilenetv3_fp32.onnx "$stage/models/"
 fi

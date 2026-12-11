@@ -120,6 +120,8 @@
   .segmented button[aria-pressed="true"] { background: var(--surface); box-shadow: var(--shadow); font-weight: 600; }
   @media (prefers-color-scheme: dark) { .segmented button[aria-pressed="true"] { background: var(--border); } }
   .segmented button:disabled { color: var(--muted); cursor: not-allowed; opacity: .55; }
+  .segmented.deco button { padding: 4px 2px; }
+  .segmented.deco img { display: block; width: 100%; height: 30px; object-fit: contain; pointer-events: none; }
   button:focus-visible, input:focus-visible, .drop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   input[type="range"] { width: 100%; accent-color: var(--accent); }
@@ -415,6 +417,19 @@
     </div>
 
     <div class="field">
+      <div class="label" id="deco-label">Face decoration</div>
+      <div class="segmented deco" role="group" aria-labelledby="deco-label" id="deco">
+        <button type="button" data-value="off">Off</button>
+      </div>
+      <p class="hint" id="deco-hint"></p>
+      <label class="check"><input type="checkbox" id="deco-debug"> Show what the face detector finds (debug)</label>
+      <p class="hint" id="deco-debug-hint" hidden>Box: white · eyes: <b style="color:#ff2828">right</b>,
+        <b style="color:#28dc28">left</b> · <b style="color:#3c6eff">nose</b> ·
+        <b style="color:#e6cf00">mouth</b> · ears: <b style="color:#f0f">right</b>,
+        <b style="color:#00c8c8">left</b>. The person's right and left: their right eye is on the left of the picture.</p>
+    </div>
+
+    <div class="field">
       <div class="label" id="model-label">Model <span class="value" id="model-state"></span></div>
       <div class="segmented" role="group" aria-labelledby="model-label" id="model">
         <button type="button" data-value="rvm">RVM</button>
@@ -594,6 +609,7 @@ function render() {
   $("neko-size").disabled = !ov.enabled;
   $("neko-size-value").textContent = `${Math.round($("neko-size").value * 100)}% of the height`;
   if (!nekoDrag) placeNekoBox(ov);
+  renderDecoration();
 
   if (!uploading) {
     const kind = config.background_kind;
@@ -657,6 +673,60 @@ function renderLive() {
     : "Downloading the newest image…";
   el.style.color = ls && ls.error ? "var(--danger)" : "";
 }
+
+// --- face decorations ------------------------------------------------------------------------
+async function loadDecorations() {
+  let list;
+  try { list = await api("GET", "/decorations"); } catch { return; }
+  const group = $("deco");
+  group.replaceChildren(group.querySelector('[data-value="off"]'));
+  for (const d of list) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.value = d.id;
+    b.title = d.name;
+    b.setAttribute("aria-label", d.name);
+    const img = document.createElement("img");
+    img.src = d.url;
+    img.alt = "";
+    b.append(img);
+    group.append(b);
+  }
+  render();
+}
+
+function renderDecoration() {
+  const d = config.decoration;
+  for (const b of $("deco").querySelectorAll("button")) {
+    const on = b.dataset.value === "off" ? d.styles.length === 0 : d.styles.includes(b.dataset.value);
+    b.setAttribute("aria-pressed", String(on));
+  }
+  const available = !status || status.face_detection;
+  for (const b of $("deco").querySelectorAll("button")) {
+    b.disabled = !available && b.dataset.value !== "off";
+  }
+  $("deco-debug").checked = d.debug;
+  $("deco-debug").disabled = !available;
+  $("deco-debug-hint").hidden = !d.debug;
+  const n = status && status.faces;
+  $("deco-hint").textContent = !available
+    ? "Unavailable: face detection needs ONNX Runtime and models/blaze_face_short_range.onnx."
+    : !d.styles.length && !d.debug ? "Pick one or several: drawn on every face in the picture, following it as you move and tilt your head."
+    : !status || !status.camera_active || n === null ? "Follows every face in the picture."
+    : n === 0 ? "No face found: face the camera, in good light."
+    : `${n} face${n > 1 ? "s" : ""} found · detection ${status.face_ms.toFixed(1)} ms per frame`;
+}
+
+$("deco-debug").addEventListener("change", (e) => patch({ decoration: { debug: e.target.checked } }));
+$("deco").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b || b.disabled) return;
+  const v = b.dataset.value;
+  // Each decoration toggles: several can be worn at once.
+  const styles = config.decoration.styles;
+  const next = v === "off" ? [] : styles.includes(v) ? styles.filter((s) => s !== v) : [...styles, v];
+  patch({ decoration: { styles: next } });
+});
 
 const label = (m) => ({ rvm: "RVM", mediapipe: "MediaPipe" })[m] || m;
 
@@ -1596,13 +1666,14 @@ async function fitAppWindow() {
   const pageWidth = parseFloat(getComputedStyle(document.querySelector("main")).maxWidth) + scrollbar;
   resizeTo(Math.round(Math.min(outer(pageWidth, 0)[0], maxW)), outerHeight);
   await new Promise((r) => setTimeout(r, 150));
-  const neko = $("neko-label").closest(".field");
-  const pageHeight = neko.getBoundingClientRect().bottom + scrollY + 24;
+  const deco = $("deco-label").closest(".field");
+  const pageHeight = deco.getBoundingClientRect().bottom + scrollY + 24;
   resizeTo(outerWidth, Math.round(Math.min(outer(0, pageHeight)[1], maxH)));
 }
 
 if (appWindow) keepAppWindowOnScreen();
-refresh().then(loadDevices).then(loadNekos).then(loadFavorites).then(fitAppWindow);
+refresh().then(loadDevices).then(loadNekos).then(loadDecorations).then(loadFavorites)
+  .then(fitAppWindow);
 setInterval(refresh, 1000);
 setPreview(previewOn);
 </script>
