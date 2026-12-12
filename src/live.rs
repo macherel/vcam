@@ -4,12 +4,16 @@
 //! Backgrounds downloaded from a link, optionally refreshed: "live" backgrounds such as webcam
 //! snapshots published every few minutes.
 //!
+//! A link is an `http://` or `https://` URL, a `file://` URL, or the path of a local file
+//! (absolute, or starting with `~` for the home folder): see [`Source`].
+//!
 //! The link may contain the current local date and time: `{YYYY}`, `{YY}`, `{MM}`, `{DD}`,
 //! `{hh}`, `{mm}`. With a refresh interval of N minutes, time is divided into N-minute slots
 //! (from midnight) and the link is filled in with the start of the current slot, e.g. `{hh}-{mm}`
 //! is `17-20` at 17:24 with a 10-minute interval. Sites often publish a slot a few minutes late,
 //! so a missing image (HTTP 403/404) falls back to the previous slots.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -56,76 +60,21 @@ impl LiveBackground {
     }
 }
 
-/// Most favorite links kept.
-pub const MAX_FAVORITES: usize = 100;
-/// Longest favorite name, in characters.
-const MAX_NAME: usize = 80;
-
-/// A link kept to be used again as the background.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct Favorite {
-    /// Identifies the favorite in `DELETE /api/background/favorites/{id}`.
-    pub id: u32,
-    #[schema(example = "Grenoble Bastille")]
-    pub name: String,
-    /// The link, placeholders included.
-    #[schema(example = "https://example.com/webcam/{YYYY}/{MM}/{DD}/{hh}-{mm}.jpg")]
-    pub url: String,
-    /// Update interval in minutes, `null` to download once.
-    #[schema(minimum = 1, maximum = 1440, example = 10)]
-    pub refresh_minutes: Option<u32>,
-}
-
-impl Favorite {
-    /// Checks the link and the interval.
-    pub fn validate(&self) -> Result<(), String> {
-        LiveBackground {
-            url: self.url.clone(),
-            refresh_minutes: self.refresh_minutes.unwrap_or(1),
-        }
-        .validate()
-    }
-}
-
-/// Adds a favorite (or renames the one with the same link and interval); returns the list.
-pub fn add_favorite(
-    list: &mut Vec<Favorite>,
-    name: &str,
-    url: &str,
-    refresh_minutes: Option<u32>,
-) -> Result<(), String> {
-    let url = url.trim();
-    let mut name: String = name.trim().chars().take(MAX_NAME).collect();
-    if name.is_empty() {
-        name = default_name(url);
-    }
-    let fav = Favorite {
-        id: list.iter().map(|f| f.id).max().map_or(1, |m| m + 1),
-        name,
-        url: url.to_string(),
-        refresh_minutes,
-    };
-    fav.validate()?;
-    if let Some(f) = list
-        .iter_mut()
-        .find(|f| f.url == fav.url && f.refresh_minutes == fav.refresh_minutes)
-    {
-        f.name = fav.name;
-        return Ok(());
-    }
-    if list.len() >= MAX_FAVORITES {
-        return Err(format!("you can keep at most {MAX_FAVORITES} favorites"));
-    }
-    list.push(fav);
-    Ok(())
-}
-
 /// A name for a link: its last meaningful path segment without placeholders, e.g.
 /// `GrenobleBastille` for `https://host/GrenobleBastille/{YYYY}/{MM}/{DD}/hd/{hh}-{mm}.jpg`.
+/// Longest default name, in characters.
+const MAX_NAME: usize = 80;
+
 pub fn default_name(url: &str) -> String {
+    let decoded = url
+        .get(..7)
+        .filter(|s| s.eq_ignore_ascii_case("file://"))
+        .and_then(|_| file_url_path(&url[7..]).ok())
+        .map(|p| p.to_string_lossy().into_owned());
+    let url = decoded.as_deref().unwrap_or(url);
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
     let rest = rest.split(['?', '#']).next().unwrap_or(rest);
-    let mut parts = rest.split('/');
+    let mut parts = rest.split(['/', '\\']);
     let host = parts.next().unwrap_or(rest);
     let segment = parts
         .filter(|p| !p.contains('{'))
@@ -147,13 +96,82 @@ pub struct LiveStatus {
     pub error: Option<String>,
 }
 
-/// Checks that `url` is an http(s) link with only known placeholders.
-pub fn check_url(url: &str) -> Result<(), String> {
-    let lower = url.to_ascii_lowercase();
-    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
-        return Err("the link must start with http:// or https://".into());
+/// Where a link (placeholders filled in) points to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Source {
+    /// An `http://` or `https://` URL.
+    Http(String),
+    /// A local file: a `file://` URL, or a path that is absolute or starts with `~`.
+    File(PathBuf),
+}
+
+const LINK_KINDS: &str = "the link must start with http://, https:// or file://, or be the full \
+                          path of a file (or start with ~)";
+
+impl Source {
+    pub fn of(link: &str) -> Result<Self, String> {
+        let lower = link.get(..8).unwrap_or(link).to_ascii_lowercase();
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            return Ok(Self::Http(link.to_string()));
+        }
+        if lower.starts_with("file://") {
+            return file_url_path(&link[7..]).map(Self::File);
+        }
+        if let Some(rest) = link.strip_prefix('~') {
+            let rest = rest.trim_start_matches(['/', '\\']);
+            if rest.len() < link.len() - 1 || link == "~" {
+                let home = std::env::home_dir().ok_or("no home folder to look for ~ in")?;
+                return Ok(Self::File(home.join(rest)));
+            }
+        }
+        let path = Path::new(link);
+        if path.is_absolute() {
+            return Ok(Self::File(path.to_path_buf()));
+        }
+        Err(LINK_KINDS.into())
     }
-    expand(url, &LocalTime::default()).map(|_| ())
+}
+
+/// The path of a `file://` URL (what follows `file://`): `/path`, `localhost/path`, on Windows
+/// `/C:/path`; `%XX` escapes decoded.
+fn file_url_path(rest: &str) -> Result<PathBuf, String> {
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !rest.starts_with('/') {
+        return Err("a file:// link must be file:///full/path (no other host)".into());
+    }
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match (
+            bytes[i],
+            bytes.get(i + 1).copied().and_then(hex),
+            bytes.get(i + 2).copied().and_then(hex),
+        ) {
+            (b'%', Some(hi), Some(lo)) => {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+            }
+            (b, ..) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    let path = String::from_utf8(out).map_err(|_| "the file:// link is not valid UTF-8")?;
+    // file:///C:/x on Windows.
+    #[cfg(windows)]
+    let path = match path.as_bytes() {
+        [b'/', d, b':', ..] if d.is_ascii_alphabetic() => path[1..].to_string(),
+        _ => path,
+    };
+    Ok(PathBuf::from(path))
+}
+
+/// Checks that `url` is a supported link (see [`Source`]) with only known placeholders.
+pub fn check_url(url: &str) -> Result<(), String> {
+    Source::of(&expand(url, &LocalTime::default())?).map(|_| ())
 }
 
 /// Whether the link contains placeholders.
@@ -256,14 +274,16 @@ pub fn now() -> i64 {
 pub enum DownloadError {
     /// The server answered with this HTTP status.
     Status(u16),
+    /// There is no such local file.
+    NoFile(PathBuf),
     TooLarge,
     Other(String),
 }
 
 impl DownloadError {
     /// The image isn't there (yet): worth trying an older slot.
-    fn is_missing(&self) -> bool {
-        matches!(self, Self::Status(403 | 404 | 410))
+    pub fn is_missing(&self) -> bool {
+        matches!(self, Self::Status(403 | 404 | 410) | Self::NoFile(_))
     }
 }
 
@@ -271,25 +291,63 @@ impl std::fmt::Display for DownloadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Status(code) => write!(f, "the server answered HTTP {code}"),
+            Self::NoFile(path) => write!(f, "there is no file {}", path.display()),
             Self::TooLarge => write!(f, "the file is larger than 300 MB"),
-            Self::Other(e) => write!(f, "downloading failed: {e}"),
+            Self::Other(e) => write!(f, "{e}"),
         }
     }
 }
 
-/// Downloads an http(s) link, up to [`MAX_DOWNLOAD`] bytes.
+/// Downloads a link (see [`Source`]), up to [`MAX_DOWNLOAD`] bytes.
 pub fn download(url: &str) -> Result<Vec<u8>, DownloadError> {
+    let body = match Source::of(url).map_err(DownloadError::Other)? {
+        Source::Http(url) => download_http(&url)?,
+        Source::File(path) => read_file(&path)?,
+    };
+    if body.is_empty() {
+        return Err(DownloadError::Other(
+            "the link leads to an empty file".into(),
+        ));
+    }
+    Ok(body)
+}
+
+/// Reads a local file, up to [`MAX_DOWNLOAD`] bytes.
+fn read_file(path: &Path) -> Result<Vec<u8>, DownloadError> {
+    use std::io::Read;
+    let failed = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::NotFound => DownloadError::NoFile(path.to_path_buf()),
+        _ => DownloadError::Other(format!("reading {} failed: {e}", path.display())),
+    };
+    let file = std::fs::File::open(path).map_err(failed)?;
+    if !file.metadata().map_err(failed)?.is_file() {
+        return Err(DownloadError::Other(format!(
+            "{} is not a file",
+            path.display()
+        )));
+    }
+    let mut body = Vec::new();
+    file.take(MAX_DOWNLOAD as u64 + 1)
+        .read_to_end(&mut body)
+        .map_err(failed)?;
+    if body.len() > MAX_DOWNLOAD {
+        return Err(DownloadError::TooLarge);
+    }
+    Ok(body)
+}
+
+fn download_http(url: &str) -> Result<Vec<u8>, DownloadError> {
     let failed = |e: ureq::Error| match e {
         ureq::Error::StatusCode(code) => DownloadError::Status(code),
         ureq::Error::BodyExceedsLimit(_) => DownloadError::TooLarge,
-        e => DownloadError::Other(e.to_string()),
+        e => DownloadError::Other(format!("downloading failed: {e}")),
     };
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(120)))
         .user_agent(concat!("vcam/", env!("CARGO_PKG_VERSION")))
         .build()
         .into();
-    let body = agent
+    agent
         .get(url)
         .call()
         .map_err(failed)?
@@ -297,13 +355,7 @@ pub fn download(url: &str) -> Result<Vec<u8>, DownloadError> {
         .with_config()
         .limit(MAX_DOWNLOAD as u64)
         .read_to_vec()
-        .map_err(failed)?;
-    if body.is_empty() {
-        return Err(DownloadError::Other(
-            "the link returned an empty file".into(),
-        ));
-    }
-    Ok(body)
+        .map_err(failed)
 }
 
 /// A downloaded image of a live background.
@@ -451,6 +503,84 @@ mod tests {
     const T: i64 = 1_796_232_271;
 
     #[test]
+    fn links_to_local_files() {
+        let home = std::env::home_dir().unwrap();
+        assert_eq!(
+            Source::of("https://x/a.jpg"),
+            Ok(Source::Http("https://x/a.jpg".into()))
+        );
+        assert_eq!(
+            Source::of("HTTP://x/a.jpg"),
+            Ok(Source::Http("HTTP://x/a.jpg".into()))
+        );
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                Source::of("/tmp/a b.jpg"),
+                Ok(Source::File("/tmp/a b.jpg".into()))
+            );
+            assert_eq!(
+                Source::of("file:///tmp/a%20b.jpg"),
+                Ok(Source::File("/tmp/a b.jpg".into()))
+            );
+            assert_eq!(
+                Source::of("file://localhost/tmp/a.jpg"),
+                Ok(Source::File("/tmp/a.jpg".into()))
+            );
+        }
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                Source::of(r"C:\x\a.jpg"),
+                Ok(Source::File(r"C:\x\a.jpg".into()))
+            );
+            assert_eq!(
+                Source::of("file:///C:/x/a%20b.jpg"),
+                Ok(Source::File("C:/x/a b.jpg".into()))
+            );
+        }
+        assert_eq!(
+            Source::of("~/Pictures/a.jpg"),
+            Ok(Source::File(home.join("Pictures/a.jpg")))
+        );
+        assert!(Source::of("file://server/a.jpg").is_err());
+        assert!(Source::of("ftp://x/a.jpg").is_err());
+        assert!(Source::of("Pictures/a.jpg").is_err());
+        assert!(Source::of("~bob/a.jpg").is_err());
+        assert!(check_url("~/cams/{hh}-{mm}.jpg").is_ok());
+        assert!(check_url("~/cams/{HH}.jpg").is_err());
+        assert_eq!(default_name("~/Pictures/beach.jpg"), "beach");
+        assert_eq!(
+            default_name("file:///home/me/Pictures/Ski%20trip.png"),
+            "Ski trip"
+        );
+    }
+
+    #[test]
+    fn reads_local_files() {
+        let dir = std::env::temp_dir().join(format!("vcam-live-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.jpg");
+        std::fs::write(&file, b"bytes").unwrap();
+        assert_eq!(download(file.to_str().unwrap()).unwrap(), b"bytes");
+        let missing = download(dir.join("b.jpg").to_str().unwrap()).unwrap_err();
+        assert!(missing.is_missing(), "{missing}");
+        assert!(missing.to_string().contains("b.jpg"));
+        assert!(!download(dir.to_str().unwrap()).unwrap_err().is_missing());
+        std::fs::write(&file, b"").unwrap();
+        assert!(download(file.to_str().unwrap()).is_err());
+        // A refreshed local file falls back to older slots like a web link.
+        let live = LiveBackground {
+            url: format!("{}/{{hh}}-{{mm}}.jpg", dir.display()),
+            refresh_minutes: 10,
+        };
+        std::fs::write(dir.join("17-10.jpg"), b"older").unwrap();
+        let got = fetch_newest(&live, T, None, utc, download).unwrap();
+        assert_eq!(got.bytes, b"older");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn placeholders() {
         assert_eq!(
             utc(T),
@@ -491,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn favorites() {
+    fn default_names() {
         assert_eq!(
             default_name("https://s.example/GrenobleBastille/{YYYY}/{MM}/{DD}/hd/{hh}-{mm}.jpg"),
             "GrenobleBastille"
@@ -501,22 +631,6 @@ mod tests {
             "beach"
         );
         assert_eq!(default_name("https://example.com/{hh}.jpg"), "example.com");
-
-        let mut list = Vec::new();
-        add_favorite(&mut list, "", "https://x/cam/{hh}-{mm}.jpg", Some(10)).unwrap();
-        add_favorite(&mut list, " Beach ", "https://x/beach.jpg", None).unwrap();
-        assert_eq!(list[0].name, "cam");
-        assert_eq!((list[1].id, list[1].name.as_str()), (2, "Beach"));
-        // The same link and interval again: renamed, not duplicated.
-        add_favorite(&mut list, "Camera", "https://x/cam/{hh}-{mm}.jpg", Some(10)).unwrap();
-        assert_eq!(list.len(), 2);
-        assert_eq!(list[0].name, "Camera");
-        // Another interval is another favorite.
-        add_favorite(&mut list, "", "https://x/cam/{hh}-{mm}.jpg", Some(5)).unwrap();
-        assert_eq!(list.len(), 3);
-        assert!(add_favorite(&mut list, "", "https://x/{HH}.jpg", None).is_err());
-        assert!(add_favorite(&mut list, "", "https://x/a.jpg", Some(0)).is_err());
-        assert_eq!(list.len(), 3);
     }
 
     #[test]

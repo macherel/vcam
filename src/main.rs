@@ -9,7 +9,9 @@ mod control;
 mod decorations;
 mod effects;
 mod face;
+mod favorites;
 mod live;
+mod locate;
 #[cfg(windows)]
 mod mf;
 mod nekos;

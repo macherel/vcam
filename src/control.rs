@@ -18,7 +18,8 @@ use utoipa::ToSchema;
 use crate::background::{Background, BackgroundKind};
 use crate::capture::InputFormat;
 use crate::decorations::{self, DecorationSettings};
-use crate::live::{self, Favorite, LiveBackground, LiveStatus};
+use crate::favorites::{Arrangement, Favorites};
+use crate::live::{LiveBackground, LiveStatus};
 use crate::nekos::Library;
 use crate::overlay::{OverlaySettings, SIZE_RANGE};
 use crate::persist::Store;
@@ -717,7 +718,7 @@ pub struct Shared {
     /// Maneki-neko artwork (built-in and the user's).
     pub nekos: Library,
     /// Favorite background links.
-    favorites: Mutex<Vec<Favorite>>,
+    favorites: Mutex<Favorites>,
 }
 
 impl Shared {
@@ -738,7 +739,7 @@ impl Shared {
             .map(|s| {
                 s.load_favorites().unwrap_or_else(|e| {
                     log::warn!("ignoring the saved favorites: {e:#}");
-                    Vec::new()
+                    Favorites::default()
                 })
             })
             .unwrap_or_default();
@@ -891,30 +892,26 @@ impl Shared {
         s.clone()
     }
 
-    pub fn favorites(&self) -> Vec<Favorite> {
+    pub fn favorites(&self) -> Favorites {
         self.favorites.lock().unwrap().clone()
     }
 
-    /// Adds a favorite link (or renames it if it's already there); returns the list.
-    pub fn add_favorite(
+    /// Changes the favorites with `change`, then saves them; returns them, or `change`'s error.
+    pub fn change_favorites<T>(
         &self,
-        name: &str,
-        url: &str,
-        refresh_minutes: Option<u32>,
-    ) -> Result<Vec<Favorite>, String> {
-        let mut list = self.favorites.lock().unwrap();
-        live::add_favorite(&mut list, name, url, refresh_minutes)?;
-        self.persist("the favorites", |st| st.save_favorites(&list));
-        Ok(list.clone())
+        change: impl FnOnce(&mut Favorites) -> Result<T, String>,
+    ) -> Result<Favorites, String> {
+        let mut favs = self.favorites.lock().unwrap();
+        let mut changed = favs.clone();
+        change(&mut changed)?;
+        *favs = changed;
+        self.persist("the favorites", |st| st.save_favorites(&favs));
+        Ok(favs.clone())
     }
 
-    /// Removes a favorite; returns the list, or `None` if there's no such favorite.
-    pub fn remove_favorite(&self, id: u32) -> Option<Vec<Favorite>> {
-        let mut list = self.favorites.lock().unwrap();
-        let i = list.iter().position(|f| f.id == id)?;
-        list.remove(i);
-        self.persist("the favorites", |st| st.save_favorites(&list));
-        Some(list.clone())
+    /// Puts the favorites where `layout` says; returns them.
+    pub fn arrange_favorites(&self, layout: &[Arrangement]) -> Result<Favorites, String> {
+        self.change_favorites(|f| f.arrange(layout))
     }
 
     pub fn status(&self) -> Status {

@@ -202,7 +202,13 @@ try {
   check(await evaluate(`window.__previews`) > 3, "preview on again: frames are requested");
   check(await evaluate(`document.getElementById("preview").hasAttribute("src")`), "preview on again: a frame is shown");
 
-  // 8. Devices card: the frame rate menu follows what the camera offers.
+  // 8. Devices card: the frame rate menu follows what the camera offers. The card starts folded:
+  // unfold it, or Apply can't be clicked.
+  if (await evaluate(`document.getElementById("devices-card").classList.contains("folded")`)) {
+    await click("#devices-title .fold");
+    await sleep(200);
+  }
+  check(!(await evaluate(`document.getElementById("devices-body").hidden`)), "the Devices card unfolds");
   const setSelect = (id, value) => evaluate(`(() => { const el = document.getElementById(${JSON.stringify(id)});
     el.value = ${JSON.stringify(String(value))}; el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
   const options = (id) => evaluate(`[...document.getElementById(${JSON.stringify(id)}).options].map((o) => o.value)`);

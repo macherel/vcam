@@ -222,6 +222,21 @@ Uploads and downloads from a link are limited to 300 MB (and 2 minutes for a dow
 Instead of uploading a file, you can paste a link in the web UI (or use `PUT /api/background/url`).
 vcam downloads it itself, so it works with sites that don't let other web pages read their images.
 
+A link can be:
+
+- a web address: `http://…` or `https://…`;
+- a local file: a `file:///…` link, or the full path of a file on the computer running vcam, such
+  as `/home/me/Pictures/beach.jpg`, `~/Pictures/beach.jpg` or, on Windows, `C:\Users\me\beach.jpg`.
+  vcam reads it with your permissions. This is how to keep your own images in the favorites;
+  with an update interval, vcam reads the file again at that interval (handy for an image another
+  program rewrites).
+
+When you choose a file or drop one in the web UI, its path goes in the link field, ready to keep
+with ☆. Browsers don't tell web pages where a file is, so vcam looks for it: a file with the same
+name, size and bytes in your pictures, videos, downloads, desktop and documents folders, then the
+rest of your home folder (hidden folders skipped, 3 seconds at most). If it isn't found, the field
+stays empty: paste the path yourself.
+
 Choose an update interval to show a live image, such as a webcam snapshot. vcam then downloads a
 new image at that interval. The link can contain the current local date and time:
 
@@ -234,7 +249,7 @@ new image at that interval. The link can contain the current local date and time
 For example, with a 10-minute interval, at 17:24
 `https://example.com/webcam/{YYYY}/{MM}/{DD}/{hh}-{mm}.jpg`
 becomes `…/2026/12/02/17-20.jpg`. Sites often publish an image a few minutes late. When the
-newest one isn't online yet (HTTP 403 or 404), vcam shows the previous one, up to 6 intervals
+newest one isn't online yet (HTTP 403 or 404, or no such file), vcam shows the previous one, up to 6 intervals
 back, and tries again every minute. The link is saved, so it keeps updating after a restart.
 Uploading a file, downloading a link once or removing the background stops it.
 
@@ -243,6 +258,16 @@ the right to use.
 
 **Favorites.** The ☆ button next to the link keeps it, with its update interval, under a name of
 your choice; click a favorite to use it again. They're saved in `~/.config/vcam/favorites.json`.
+The list is folded under **Favorites**; unfolded, it shows 5 rows at once and scrolls for the
+others (change how many with **Advanced**). Hover a favorite to see its link; 🔄 shows its update
+interval.
+
+Favorites can be sorted into folders, and folders into folders (32 levels deep): with **Advanced**
+on, **+** creates one; a click on a folder opens or closes it. Also with **Advanced** on, drag a
+favorite or a folder by its **⋮⋮** handle to move it: between two rows, or onto a folder to put it inside. **✎** renames, **×**
+removes (a folder with everything in it).
+
+The page has no right-click menu.
 
 ## Maneki-neko
 
@@ -378,8 +403,17 @@ While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
   dragging it in the preview;
 - the face decorations (several at once) and the face detector's debug view.
 
-The page also shows a live preview of what video apps receive, the camera details, fps and
-timings. Changes apply to the next frame. A model switch loads the new model in the background
+The page shows the settings you change often: the background mode and image, favorite links,
+the maneki-neko and the face decorations. The **Settings** and **Devices** panels each have an
+**Advanced** switch for the others: blur strength, links, the cat's options and the model in
+Settings; the camera's format, resolution and frame rate, the idle delay and the output resolution
+in Devices. Help texts are hidden: hover (or tap) the **?** next to a setting to read them. The
+**Preview** (open) and **Devices** (folded) panels fold with a click on their title; a folded
+preview requests no frames, so it doesn't keep the camera on. These choices are remembered by
+the browser.
+
+The page also shows a live preview of what video apps receive and, if switched on (see
+[Features](#features)), the camera details, fps and timings. Changes apply to the next frame. A model switch loads the new model in the background
 while the current one keeps running, so the video doesn't freeze.
 
 The same server provides a REST API, documented with OpenAPI:
@@ -390,8 +424,12 @@ The same server provides a REST API, documented with OpenAPI:
 | `GET /api/config` | Current settings |
 | `PATCH /api/config` | Change settings, e.g. `{"mode": "blur", "blur_radius": 12}` |
 | `PUT /api/background` | Upload a background: image, animated GIF/WebP/PNG, or video |
-| `GET /api/background/favorites` / `POST` / `DELETE …/{id}` | Favorite links: list, add (`{"name", "url", "refresh_minutes"}`), remove |
-| `PUT /api/background/url` | Download the background from a link, once or every few minutes: `{"url": "https://…/{hh}-{mm}.jpg", "refresh_minutes": 10}` |
+| `GET /api/background/favorites` / `POST` | Favorite links, in folders (a folder has `items`): list, add (`{"name", "url", "refresh_minutes", "folder"}`) |
+| `POST /api/background/favorites/folders` | New folder: `{"name", "parent"}` |
+| `PATCH /api/background/favorites/{id}` / `DELETE` | Rename a favorite or folder (`{"name"}`), remove it (a folder with its contents) |
+| `PUT /api/background/favorites/order` | Move favorites and folders: the whole tree, ids only: `[{"id": 4, "items": [{"id": 1}]}, {"id": 2}]` |
+| `GET /api/background/locate?name=…&size=…` | Where a file chosen in the web page is on this computer: `{"path"}`, or 404 |
+| `PUT /api/background/url` | Download (or read, for a local file) the background from a link, once or every few minutes: `{"url": "https://…/{hh}-{mm}.jpg", "refresh_minutes": 10}` |
 | `GET /api/background` / `DELETE` | Thumbnail of the background / remove it |
 | `GET /api/preview` | JPEG snapshot of the current output |
 | `GET /api/devices` | Cameras (formats, sizes, frame rates) and virtual camera outputs |

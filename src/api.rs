@@ -36,7 +36,8 @@ use crate::control::{
     Settings, SettingsPatch, Shared, Status,
 };
 use crate::decorations::{self, DecorationInfo, DecorationSettings};
-use crate::live::{self, Favorite, LiveBackground, LiveStatus};
+use crate::favorites::{Arrangement, Favorite, FavoriteFolder, FavoriteNode, Favorites};
+use crate::live::{self, LiveBackground, LiveStatus};
 use crate::nekos::{self, NekoInfo, NekoList};
 use crate::overlay::OverlaySettings;
 
@@ -60,8 +61,12 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         patch_config,
         put_background,
         put_background_url,
+        locate_background,
         get_favorites,
         add_favorite,
+        add_favorite_folder,
+        rename_favorite,
+        arrange_favorites,
         delete_favorite,
         get_background,
         delete_background,
@@ -87,7 +92,12 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         LiveBackground,
         LiveStatus,
         Favorite,
+        FavoriteFolder,
+        FavoriteNode,
+        Arrangement,
         NewFavorite,
+        NewFavoriteFolder,
+        FavoriteRename,
         CameraSettings,
         OutputSettings,
         CameraPatch,
@@ -178,13 +188,22 @@ pub fn router(shared: Arc<Shared>) -> Router {
                 .layer(DefaultBodyLimit::max(MAX_UPLOAD)),
         )
         .route("/background/url", axum::routing::put(put_background_url))
+        .route("/background/locate", get(locate_background))
         .route(
             "/background/favorites",
             get(get_favorites).post(add_favorite),
         )
         .route(
+            "/background/favorites/order",
+            axum::routing::put(arrange_favorites),
+        )
+        .route(
+            "/background/favorites/folders",
+            axum::routing::post(add_favorite_folder),
+        )
+        .route(
             "/background/favorites/{id}",
-            axum::routing::delete(delete_favorite),
+            axum::routing::delete(delete_favorite).patch(rename_favorite),
         )
         .route("/preview", get(get_preview))
         .route("/devices", get(get_devices))
@@ -631,19 +650,21 @@ fn set_background(
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BackgroundUrl {
-    /// An `http` or `https` link to an image, animation or video file. It may contain the
-    /// current local date and time: `{YYYY}`, `{YY}`, `{MM}`, `{DD}`, `{hh}`, `{mm}`.
+    /// A link to an image, animation or video file: `http://`, `https://` or `file://`, or the
+    /// path of a file on the computer running vcam (absolute, or starting with `~`). It may
+    /// contain the current local date and time: `{YYYY}`, `{YY}`, `{MM}`, `{DD}`, `{hh}`, `{mm}`.
     #[schema(example = "https://example.com/webcam/{YYYY}/{MM}/{DD}/{hh}-{mm}.jpg")]
     url: String,
     /// Download a new image every this many minutes (1-1440; images only). `{mm}` is then
     /// rounded down to a multiple of it, counted from midnight, and when the newest image isn't
-    /// published yet (HTTP 403 or 404), the previous ones are used. Leave it out to download
-    /// once.
+    /// published yet (HTTP 403 or 404, or no such file), the previous ones are used. Leave it out
+    /// to download once.
     #[schema(minimum = 1, maximum = 1440, example = 10)]
     refresh_minutes: Option<u32>,
 }
 
-/// Sets the background from a link: vcam downloads the file (max 300 MB, 2 minutes) and uses it
+/// Sets the background from a link: vcam downloads or reads the file (max 300 MB, 2 minutes for a
+/// download) and uses it
 /// as with `PUT /api/background`, once or every `refresh_minutes`. Does not change the mode by
 /// itself.
 #[utoipa::path(
@@ -653,10 +674,11 @@ pub struct BackgroundUrl {
     request_body = BackgroundUrl,
     responses(
         (status = 200, description = "Background stored; the updated configuration", body = Settings),
-        (status = 400, description = "Not an http(s) link, an unknown placeholder, or not a decodable image, animation or video", body = ApiError),
+        (status = 400, description = "Not a supported link, an unknown placeholder, or not a decodable image, animation or video", body = ApiError),
+        (status = 404, description = "No such local file", body = ApiError),
         (status = 413, description = "File larger than 300 MB", body = ApiError),
         (status = 415, description = "A video, but ffmpeg is not installed", body = ApiError),
-        (status = 502, description = "The download failed", body = ApiError)
+        (status = 502, description = "The download or reading failed", body = ApiError)
     )
 )]
 async fn put_background_url(
@@ -689,6 +711,7 @@ fn background_from_url(
         .map_err(|e| {
             let status = match e {
                 live::DownloadError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+                live::DownloadError::NoFile(_) => StatusCode::NOT_FOUND,
                 _ => StatusCode::BAD_GATEWAY,
             };
             let hint = if live::is_template(&live.url) && req.refresh_minutes.is_some() {
@@ -709,15 +732,87 @@ fn background_from_url(
     set_background(shared, &fetched.bytes, refreshed)
 }
 
-/// The favorite background links.
+/// Query of `GET /api/background/locate`.
+#[derive(serde::Deserialize, utoipa::IntoParams)]
+struct LocateQuery {
+    /// The file's name, without its folder.
+    name: String,
+    /// Its size, in bytes.
+    size: u64,
+}
+
+/// Where a file is on this computer.
+#[derive(Serialize, ToSchema)]
+pub struct Located {
+    /// Its full path, usable as a link in `PUT /api/background/url` and the favorites.
+    #[schema(example = "/home/me/Pictures/beach.jpg")]
+    path: String,
+}
+
+/// Finds where a file chosen or dropped in the web page is on this computer (browsers don't
+/// tell): a file with this name and size (and the same bytes as the current background, when it
+/// has this size, i.e. was just uploaded), in the user's
+/// pictures, videos, downloads, desktop and documents folders, then the rest of the home folder
+/// (hidden folders skipped; at most 3 seconds of search).
+#[utoipa::path(
+    get,
+    path = "/api/background/locate",
+    tag = "config",
+    params(LocateQuery),
+    responses(
+        (status = 200, description = "Found", body = Located),
+        (status = 404, description = "Not found", body = ApiError)
+    )
+)]
+async fn locate_background(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Query(q): axum::extract::Query<LocateQuery>,
+) -> Response {
+    if let Some(off) = feature_off(&shared, Features::links, "background links") {
+        return off;
+    }
+    let found = tokio::task::spawn_blocking(move || {
+        // Just uploaded: the current background has its bytes, so the file found must too.
+        let uploaded = shared
+            .store()
+            .map(|s| s.background_path())
+            .filter(|p| p.metadata().is_ok_and(|m| m.is_file() && m.len() == q.size));
+        crate::locate::find(&q.name, q.size, uploaded.as_deref())
+    })
+    .await;
+    match found {
+        Ok(Some(path)) => Json(Located {
+            path: path.to_string_lossy().into_owned(),
+        })
+        .into_response(),
+        Ok(None) => error(
+            StatusCode::NOT_FOUND,
+            "this file wasn't found in your folders",
+        ),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Answers with the favorites, or the error of a change to them.
+fn favorites_result(result: Result<Favorites, String>) -> Response {
+    match result {
+        Ok(favs) => Json(favs.0).into_response(),
+        Err(e) if e.starts_with("no such") => error(StatusCode::NOT_FOUND, e),
+        Err(e) if e.contains("reload them") => error(StatusCode::CONFLICT, e),
+        Err(e) => error(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+/// The favorite background links, in folders: a list of links and folders, in order, a folder
+/// having its own list in `items`.
 #[utoipa::path(
     get,
     path = "/api/background/favorites",
     tag = "config",
-    responses((status = 200, description = "The favorites, oldest first", body = Vec<Favorite>))
+    responses((status = 200, description = "The favorites", body = Vec<FavoriteNode>))
 )]
 async fn get_favorites(State(shared): State<Arc<Shared>>) -> Response {
-    Json(shared.favorites()).into_response()
+    Json(shared.favorites().0).into_response()
 }
 
 /// A link to keep as a favorite.
@@ -733,18 +828,21 @@ pub struct NewFavorite {
     /// As in `PUT /api/background/url`.
     #[schema(minimum = 1, maximum = 1440, example = 10)]
     refresh_minutes: Option<u32>,
+    /// The id of the folder to put it in (at the end); by default, the top level.
+    folder: Option<u32>,
 }
 
 /// Keeps a link as a favorite (use it with `PUT /api/background/url`). Adding the same link
-/// and interval again renames it. At most 100 favorites.
+/// and interval again renames it, where it is.
 #[utoipa::path(
     post,
     path = "/api/background/favorites",
     tag = "config",
     request_body = NewFavorite,
     responses(
-        (status = 200, description = "The updated favorites", body = Vec<Favorite>),
-        (status = 400, description = "Invalid link or interval, or too many favorites", body = ApiError)
+        (status = 200, description = "The updated favorites", body = Vec<FavoriteNode>),
+        (status = 400, description = "Invalid link or interval, or too many favorites", body = ApiError),
+        (status = 404, description = "No such folder", body = ApiError)
     )
 )]
 async fn add_favorite(State(shared): State<Arc<Shared>>, Json(req): Json<NewFavorite>) -> Response {
@@ -752,37 +850,124 @@ async fn add_favorite(State(shared): State<Arc<Shared>>, Json(req): Json<NewFavo
         return off;
     }
     let name = req.name.unwrap_or_default();
+    // Checking a local link reads nothing, but a slow home folder lookup (`~`) may block.
     match tokio::task::spawn_blocking(move || {
-        shared.add_favorite(&name, &req.url, req.refresh_minutes)
+        shared.change_favorites(|f| f.add_link(&name, &req.url, req.refresh_minutes, req.folder))
     })
     .await
     {
-        Ok(Ok(list)) => Json(list).into_response(),
-        Ok(Err(e)) => error(StatusCode::BAD_REQUEST, e),
+        Ok(result) => favorites_result(result),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
-/// Removes a favorite link (the background itself is not changed).
+/// A folder of favorites to create.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewFavoriteFolder {
+    /// Up to 80 characters.
+    #[schema(example = "Webcams")]
+    name: String,
+    /// The id of the folder to put it in (at the end); by default, the top level.
+    parent: Option<u32>,
+}
+
+/// Creates an empty folder of favorites, at most 32 levels deep.
+#[utoipa::path(
+    post,
+    path = "/api/background/favorites/folders",
+    tag = "config",
+    request_body = NewFavoriteFolder,
+    responses(
+        (status = 200, description = "The updated favorites", body = Vec<FavoriteNode>),
+        (status = 400, description = "No name, too many folders or too deep", body = ApiError),
+        (status = 404, description = "No such parent folder", body = ApiError)
+    )
+)]
+async fn add_favorite_folder(
+    State(shared): State<Arc<Shared>>,
+    Json(req): Json<NewFavoriteFolder>,
+) -> Response {
+    if let Some(off) = feature_off(&shared, Features::links, "background links") {
+        return off;
+    }
+    favorites_result(shared.change_favorites(|f| f.add_folder(&req.name, req.parent)))
+}
+
+/// A new name for a favorite or a folder.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FavoriteRename {
+    /// Up to 80 characters.
+    #[schema(example = "Grenoble")]
+    name: String,
+}
+
+/// Renames a favorite or a folder.
+#[utoipa::path(
+    patch,
+    path = "/api/background/favorites/{id}",
+    tag = "config",
+    params(("id" = u32, Path, description = "The favorite's or folder's id")),
+    request_body = FavoriteRename,
+    responses(
+        (status = 200, description = "The updated favorites", body = Vec<FavoriteNode>),
+        (status = 400, description = "Empty name", body = ApiError),
+        (status = 404, description = "No such favorite or folder", body = ApiError)
+    )
+)]
+async fn rename_favorite(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Path(id): axum::extract::Path<u32>,
+    Json(req): Json<FavoriteRename>,
+) -> Response {
+    favorites_result(shared.change_favorites(|f| f.rename(id, &req.name)))
+}
+
+/// Moves favorites and folders: send where each of them goes, as a list in order, folders with
+/// their own list in `items` (the same shape as `GET /api/background/favorites`, with only the
+/// ids).
+#[utoipa::path(
+    put,
+    path = "/api/background/favorites/order",
+    tag = "config",
+    request_body(content = Vec<Arrangement>,
+        example = json!([{"id": 4, "items": [{"id": 3}, {"id": 1}]}, {"id": 2}])),
+    responses(
+        (status = 200, description = "The rearranged favorites", body = Vec<FavoriteNode>),
+        (status = 400, description = "Folders too deep", body = ApiError),
+        (status = 409, description = "Not each favorite and folder once (they changed meanwhile)", body = ApiError)
+    )
+)]
+async fn arrange_favorites(
+    State(shared): State<Arc<Shared>>,
+    Json(layout): Json<Vec<Arrangement>>,
+) -> Response {
+    favorites_result(shared.arrange_favorites(&layout))
+}
+
+/// Removes a favorite, or a folder with all it contains (the background itself is not changed).
 #[utoipa::path(
     delete,
     path = "/api/background/favorites/{id}",
     tag = "config",
-    params(("id" = u32, Path, description = "The favorite's id")),
+    params(("id" = u32, Path, description = "The favorite's or folder's id")),
     responses(
-        (status = 200, description = "The updated favorites", body = Vec<Favorite>),
-        (status = 404, description = "No such favorite", body = ApiError)
+        (status = 200, description = "The updated favorites", body = Vec<FavoriteNode>),
+        (status = 404, description = "No such favorite or folder", body = ApiError)
     )
 )]
 async fn delete_favorite(
     State(shared): State<Arc<Shared>>,
     axum::extract::Path(id): axum::extract::Path<u32>,
 ) -> Response {
-    match tokio::task::spawn_blocking(move || shared.remove_favorite(id)).await {
-        Ok(Some(list)) => Json(list).into_response(),
-        Ok(None) => error(StatusCode::NOT_FOUND, "no such favorite"),
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    favorites_result(shared.change_favorites(|f| {
+        if f.remove(id) {
+            Ok(())
+        } else {
+            Err("no such favorite or folder".to_string())
+        }
+    }))
 }
 
 /// Thumbnail of the current background (first frame for animations and videos).
@@ -1159,12 +1344,50 @@ mod tests {
             list
         );
 
+        // A folder; the favorite moved into it, renamed.
+        let (st, body) = call(
+            &app,
+            json(
+                "POST",
+                "/api/background/favorites/folders",
+                r#"{"name":"Cams"}"#,
+            ),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let tree: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let folder = tree[1]["id"].as_u64().unwrap();
+        assert_eq!(tree[1]["items"], serde_json::json!([]));
+        let layout = format!(r#"[{{"id":{folder},"items":[{{"id":{id}}}]}}]"#);
+        let (st, body) = call(
+            &app,
+            json("PUT", "/api/background/favorites/order", &layout),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let rename = json(
+            "PATCH",
+            &format!("/api/background/favorites/{id}"),
+            r#"{"name":"Bastille"}"#,
+        );
+        let (_, body) = call(&app, rename).await;
+        let tree: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(tree[0]["items"][0]["name"], "Bastille");
+        // Not each one once: refused.
+        let stale = json(
+            "PUT",
+            "/api/background/favorites/order",
+            &format!(r#"[{{"id":{id}}}]"#),
+        );
+        assert_eq!(call(&app, stale).await.0, StatusCode::CONFLICT);
+
         let del = |id: u64| {
             Request::delete(format!("/api/background/favorites/{id}"))
                 .body(Body::empty())
                 .unwrap()
         };
-        let (st, body) = call(&app, del(id)).await;
+        // Removing the folder removes what it contains.
+        let (st, body) = call(&app, del(folder)).await;
         assert_eq!((st, &body[..]), (StatusCode::OK, &b"[]"[..]));
         assert_eq!(call(&app, del(id)).await.0, StatusCode::NOT_FOUND);
     }

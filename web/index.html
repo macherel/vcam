@@ -108,6 +108,7 @@
   .field .value { font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
   /* anywhere: long paths (settings file, cat folder) wrap instead of widening the column. */
   .hint { color: var(--muted); font-size: 13px; margin-top: 6px; overflow-wrap: anywhere; }
+  .hint:empty { display: none; }
 
   .segmented {
     display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px;
@@ -139,10 +140,14 @@
   }
   .drop .text { font-size: 14px; font-weight: 500; min-width: 0; }
   .drop .text small { display: block; color: var(--muted); font-size: 12px; }
-  .link-btn {
-    border: 0; background: none; color: var(--danger); font: inherit; font-size: 13px; padding: 0;
-    cursor: pointer; margin-top: 8px;
+  /* The current background's remove cross, in the drop zone's top-right corner. */
+  .drop-wrap { position: relative; }
+  .drop-wrap .drop { padding-right: 34px; }
+  .remove-bg {
+    position: absolute; top: 5px; right: 5px; width: 24px; height: 24px; border: 0; border-radius: 50%;
+    background: none; color: var(--muted); font: 600 16px/24px system-ui, sans-serif; cursor: pointer; padding: 0;
   }
+  .remove-bg:hover { background: var(--danger); color: #fff; }
 
   dl.stats { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; font-size: 14px; }
   dl.stats dt { color: var(--muted); }
@@ -174,6 +179,7 @@
     border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px;
   }
   .url-form input { flex: 1 0 100%; }
+  .url-form input.over { border-color: var(--accent); outline: 2px dashed var(--accent); outline-offset: 1px; }
   .url-form select { flex: 1; width: auto; }
   .url-form .btn { padding: 7px 14px; }
   .star-btn {
@@ -181,16 +187,65 @@
     font: 18px/1 system-ui, sans-serif; padding: 0 10px; cursor: pointer;
   }
   .star-btn:hover { color: var(--accent); border-color: var(--accent); }
-  .favs { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  .favs:empty { display: none; }
-  .favs li { display: flex; align-items: center; gap: 4px; border-radius: 8px; }
+  /* Favorites: folded under their header; unfolded, --fav-rows of them show, the rest scroll
+     (whole rows: they have a fixed height and the scrolling snaps to them). */
+  .favs-box { margin-top: 10px; border: 1px solid var(--border); border-radius: 10px; padding: 6px 8px; }
+  .favs-box[hidden] { display: none; }
+  .favs-head { display: flex; align-items: center; gap: 8px; }
+  .favs-toggle {
+    display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; border: 0; background: none;
+    color: var(--muted); font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .favs-toggle:hover { color: var(--text); }
+  .favs-toggle svg { transition: transform .15s; }
+  .favs-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  .favs-rows { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .favs-rows input { width: 48px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 2px 4px; }
+  .favs {
+    --fav-rows: 5; --fav-row: 32px; --fav-gap: 4px;
+    list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr);
+    gap: var(--fav-gap); max-height: calc(var(--fav-rows) * var(--fav-row) + (var(--fav-rows) - 1) * var(--fav-gap));
+    overflow-y: auto; scroll-snap-type: y mandatory; overscroll-behavior: contain;
+  }
+  .favs li { display: flex; align-items: center; gap: 4px; border-radius: 8px; height: var(--fav-row); scroll-snap-align: start; }
   .favs li:hover, .favs li.current { background: var(--surface-2); }
   .fav-use {
-    flex: 1; min-width: 0; display: block; text-align: left; border: 0; background: none; color: var(--text);
-    font: inherit; font-size: 14px; padding: 6px 8px; cursor: pointer; border-radius: 8px;
+    flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; text-align: left; border: 0;
+    background: none; color: var(--text); font: inherit; font-size: 14px; padding: 0 8px; cursor: pointer; border-radius: 8px;
   }
-  .fav-use small { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .favs li.current .fav-use::before { content: "★ "; color: var(--accent); }
+  .fav-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fav-every { flex: none; color: var(--muted); font-size: 12px; }
+  .favs li.current .fav-name::before { content: "★ "; color: var(--accent); }
+  /* The tree: rows indented by their depth; a handle to drag them, actions on hover. */
+  .favs li { padding-left: calc(var(--depth, 0) * 16px); position: relative; }
+  .fav-handle {
+    flex: none; display: flex; align-items: center; justify-content: center; width: 16px; height: 100%; color: var(--muted);
+    cursor: grab; opacity: 0; font-size: 12px; letter-spacing: -2px;
+  }
+  .favs li:hover .fav-handle { opacity: 1; }
+  .fav-folder .fav-chev { flex: none; display: inline-flex; color: var(--muted); }
+  .fav-folder .fav-chev svg { transition: transform .15s; }
+  .fav-folder[aria-expanded="false"] .fav-chev svg { transform: rotate(-90deg); }
+  .fav-count { flex: none; color: var(--muted); font-size: 12px; font-weight: 400; }
+  .fav-act {
+    flex: none; width: 26px; height: 26px; border: 0; border-radius: 50%; background: none; color: var(--muted);
+    font: 14px/26px system-ui, sans-serif; cursor: pointer; opacity: 0; padding: 0;
+  }
+  .favs li:hover .fav-act, .fav-act:focus-visible { opacity: 1; }
+  .fav-act:hover { background: var(--border); color: var(--text); }
+  @media (hover: none) { .fav-act, .fav-handle { opacity: 1; } }
+  .favs li.dragging { opacity: .4; }
+  .favs li.drop-before::before, .favs li.drop-after::after {
+    content: ""; position: absolute; left: calc(var(--depth, 0) * 16px); right: 0; height: 2px; background: var(--accent);
+  }
+  .favs li.drop-before::before { top: -3px; }
+  .favs li.drop-after::after { bottom: -3px; }
+  .favs li.drop-into { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .favs-new {
+    border: 1px solid var(--border); border-radius: 6px; background: none; color: var(--muted);
+    font: inherit; font-size: 12px; padding: 1px 6px; cursor: pointer;
+  }
+  .favs-new:hover { color: var(--text); border-color: var(--accent); }
   .fav-del {
     flex: none; width: 26px; height: 26px; border: 0; border-radius: 50%; background: none; color: var(--muted);
     font: 600 16px/26px system-ui, sans-serif; cursor: pointer; opacity: 0;
@@ -286,6 +341,35 @@
   .picker-list [role="option"].left-out .neko-name { text-decoration: line-through; }
   .check { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 10px; }
 
+  /* Advanced settings: only shown with the card's "Advanced" on. */
+  .card:not(.show-advanced) .advanced { display: none !important; }
+  /* Help texts never show in the page: their "?" shows them in a tooltip. */
+  .help { display: none; }
+  .help-tip {
+    position: fixed; z-index: 50; max-width: min(320px, calc(100vw - 16px)); padding: 8px 10px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text);
+    font-size: 12.5px; line-height: 1.45; box-shadow: 0 6px 24px rgb(0 0 0 / .25);
+    pointer-events: none; text-transform: none; letter-spacing: 0; font-weight: 400;
+  }
+  .help-tip p { margin: 0; }
+  .help-tip p + p { margin-top: 6px; }
+  .help-btn {
+    display: inline-grid; place-items: center; width: 17px; height: 17px; margin: 0 auto 0 6px;
+    padding: 0; border: 1px solid var(--border); border-radius: 50%; background: none;
+    color: var(--muted); font: 600 11px/1 system-ui, sans-serif; cursor: pointer;
+    vertical-align: 1px; text-transform: none; letter-spacing: 0; flex: none;
+  }
+  .help-btn:hover, .help-btn:focus-visible, .help-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+  /* Cards that fold: the title is the button. */
+  .card h2 .fold {
+    display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none;
+    color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer;
+  }
+  .card h2 .fold:hover { color: var(--text); }
+  .card h2 .fold svg { transition: transform .15s; }
+  .card h2 .fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  .card.folded > h2, .card.folded > .card-head { margin-bottom: 0; }
+  .card.folded .card-head .switch { display: none; }
   /* Feature flags, behind the Konami code. */
   dialog.flags {
     width: min(420px, calc(100vw - 32px)); padding: 18px; border: 1px solid var(--border);
@@ -324,6 +408,7 @@
           <input type="checkbox" id="preview-on" checked> Live preview
         </label>
       </div>
+      <div class="fold-body" id="preview-body">
       <div class="preview">
         <img id="preview" draggable="false" alt="Live output of the virtual camera">
         <div id="neko-box" class="neko-box" tabindex="0" hidden
@@ -333,7 +418,8 @@
         <div id="preview-overlay" class="overlay">Waiting for frames…</div>
         <div class="drop-target" aria-hidden="true">Drop to use as the background</div>
       </div>
-      <p class="hint" id="out-hint">This is what video apps receive from the virtual camera. Drop an image or a video on it to use it as the background.</p>
+      <p class="hint help" id="out-hint" data-help="preview-title">This is what video apps receive from the virtual camera. Drop an image or a video on it to use it as the background.</p>
+      </div>
     </section>
 
     <section class="card" id="status-card" aria-labelledby="status-title" hidden>
@@ -358,7 +444,12 @@
 
   <div class="side">
   <section class="card" id="settings-card" aria-labelledby="settings-title">
-    <h2 id="settings-title">Settings</h2>
+    <div class="card-head">
+      <h2 id="settings-title">Settings</h2>
+      <label class="switch" title="Settings you rarely change: blur strength, links, the cat's options, the model…">
+        <input type="checkbox" id="settings-advanced"> Advanced
+      </label>
+    </div>
 
     <div class="field">
       <div class="label" id="mode-label">Background</div>
@@ -369,22 +460,26 @@
       </div>
     </div>
 
-    <div class="field" id="blur-field">
+    <div class="field advanced" id="blur-field">
       <label for="blur">Blur strength <span class="value" id="blur-value"></span></label>
       <input type="range" id="blur" min="1" max="30" step="1">
     </div>
 
     <div class="field" id="bg-field">
-      <div class="label">Background image</div>
+      <div class="label" id="bg-label">Background image</div>
+      <div class="drop-wrap">
       <label class="drop" id="drop" tabindex="0">
         <span class="placeholder" id="thumb-ph" aria-hidden="true">🖼</span>
         <img id="thumb" draggable="false" alt="Current background" hidden>
         <span class="text"><span id="drop-title">Choose or drop a file</span><small id="drop-hint">Image, animated GIF or video · fills the frame</small></span>
         <input type="file" id="file" accept="image/jpeg,image/png,image/webp,image/gif,video/*" class="sr-only">
       </label>
+      <button type="button" class="remove-bg" id="remove-bg" title="Remove the background image"
+              aria-label="Remove the background image" hidden>×</button>
+      </div>
       <div id="links-field">
-      <form class="url-form" id="url-form">
-        <input type="text" id="bg-url" placeholder="…or paste a link" aria-label="Background image link"
+      <form class="url-form advanced" id="url-form">
+        <input type="text" id="bg-url" placeholder="…or paste a link or a file path" aria-label="Background image link or file path"
                aria-describedby="url-hint" autocomplete="off" spellcheck="false" required>
         <select id="bg-refresh" aria-label="Download the link">
           <option value="">Download once</option>
@@ -399,11 +494,18 @@
         <button type="button" class="star-btn" id="url-fav" title="Keep this link as a favorite" aria-label="Keep this link as a favorite">☆</button>
         <button type="submit" class="btn" id="url-go">Use</button>
       </form>
-      <ul class="favs" id="favs" aria-label="Favorite links"></ul>
-      <p class="hint" id="url-hint">Links can contain the date and time: {YYYY} {MM} {DD} {hh} {mm}, with minutes rounded down to the update interval. If the newest image isn't online yet, the previous one is shown.</p>
+      <div class="favs-box" id="favs-box" hidden>
+        <div class="favs-head">
+          <button type="button" class="favs-toggle" id="favs-toggle" aria-expanded="false" aria-controls="favs"><svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span id="favs-title">Favorites</span></button>
+          <button type="button" class="favs-new advanced" id="favs-new-folder" title="New folder" aria-label="New folder" hidden>+</button>
+          <label class="favs-rows advanced" id="favs-rows-field" hidden>Show <input type="number" id="favs-rows" min="1" max="50" value="5"> at once</label>
+        </div>
+        <ul class="favs" id="favs" aria-label="Favorite links" hidden></ul>
+      </div>
+      <p class="hint help advanced" data-help="bg-label">A link can be a web address (http://, https://), a file:// link or the full path of a file on this computer, such as ~/Pictures/beach.jpg: keep it with ☆ to find it in the favorites.</p>
+      <p class="hint help advanced" id="url-hint" data-help="bg-label">Links can contain the date and time: {YYYY} {MM} {DD} {hh} {mm}, with minutes rounded down to the update interval. If the newest image isn't online yet, the previous one is shown.</p>
       <p class="hint" id="live-state" hidden></p>
       </div>
-      <button type="button" class="link-btn" id="remove-bg" hidden>Remove image</button>
     </div>
 
     <div class="field" id="neko-field">
@@ -427,13 +529,15 @@
           <button type="button" data-value="on">On</button>
         </div>
       </div>
+      <div class="advanced">
       <label class="check"><input type="checkbox" id="neko-wave"> <span id="neko-wave-label">Beckoning paw</span></label>
       <label class="check" title="Each time an app starts using the virtual camera, another cat is picked among the styles"><input type="checkbox" id="neko-random"> A random cat each time the camera turns on</label>
       <p class="hint" id="neko-random-hint" hidden></p>
       <label class="sub" for="neko-size" style="display:flex;justify-content:space-between;margin-top:12px">Size <span class="value" id="neko-size-value"></span></label>
       <input type="range" id="neko-size" min="0.05" max="1" step="0.01">
-      <p class="hint">It sits in the background, behind you. Drag it in the preview to move it; drag its corner to resize.</p>
-      <p class="hint" id="neko-folder-hint" hidden></p>
+      </div>
+      <p class="hint help" data-help="neko-label">It sits in the background, behind you. Drag it in the preview to move it; drag its corner to resize.</p>
+      <p class="hint help" id="neko-folder-hint" data-help="neko-label" hidden></p>
     </div>
 
     <div class="field" id="deco-field">
@@ -441,24 +545,25 @@
       <div class="segmented deco" role="group" aria-labelledby="deco-label" id="deco">
         <button type="button" data-value="off">Off</button>
       </div>
+      <p class="hint help" data-help="deco-label">Pick one or several: drawn on every face in the picture, following it as you move and tilt your head.</p>
       <p class="hint" id="deco-hint"></p>
-      <label class="check" id="deco-debug-row"><input type="checkbox" id="deco-debug"> Show what the face detector finds (debug)</label>
-      <p class="hint" id="deco-debug-hint" hidden>Box: white · eyes: <b style="color:#ff2828">right</b>,
+      <label class="check advanced" id="deco-debug-row"><input type="checkbox" id="deco-debug"> Show what the face detector finds (debug)</label>
+      <p class="hint advanced" id="deco-debug-hint" hidden>Box: white · eyes: <b style="color:#ff2828">right</b>,
         <b style="color:#28dc28">left</b> · <b style="color:#3c6eff">nose</b> ·
         <b style="color:#e6cf00">mouth</b> · ears: <b style="color:#f0f">right</b>,
         <b style="color:#00c8c8">left</b>. The person's right and left: their right eye is on the left of the picture.</p>
     </div>
 
-    <div class="field" id="model-field">
+    <div class="field advanced" id="model-field">
       <div class="label" id="model-label">Model <span class="value" id="model-state"></span></div>
       <div class="segmented" role="group" aria-labelledby="model-label" id="model">
         <button type="button" data-value="rvm">RVM</button>
         <button type="button" data-value="mediapipe">MediaPipe</button>
       </div>
-      <p class="hint">RVM: best edges, more CPU. MediaPipe: fast, coarser edges.</p>
+      <p class="hint help" data-help="model-label">RVM: best edges, more CPU. MediaPipe: fast, coarser edges.</p>
     </div>
 
-    <div class="field" id="matte-field">
+    <div class="field advanced" id="matte-field">
       <div class="label" id="matte-label">Matte resolution</div>
       <div class="segmented" role="group" aria-labelledby="matte-label" id="matte">
         <button type="button" data-value="360">360p</button>
@@ -466,25 +571,31 @@
         <button type="button" data-value="720">720p</button>
         <button type="button" data-value="1080">1080p</button>
       </div>
-      <p class="hint">Higher: sharper hair edges, more CPU. Can't exceed the output resolution.</p>
+      <p class="hint help" data-help="matte-label">Higher: sharper hair edges, more CPU. Can't exceed the output resolution.</p>
     </div>
 
-    <div class="field" id="smoothing-field">
-      <label for="smoothing">Mask smoothing <span class="value" id="smoothing-value"></span></label>
+    <div class="field advanced" id="smoothing-field">
+      <label for="smoothing" id="smoothing-label">Mask smoothing <span class="value" id="smoothing-value"></span></label>
       <input type="range" id="smoothing" min="0" max="0.95" step="0.05">
-      <p class="hint">Steadier edges vs. less lag when moving (MediaPipe only).</p>
+      <p class="hint help" data-help="smoothing-label">Steadier edges vs. less lag when moving (MediaPipe only).</p>
     </div>
 
-    <p class="hint save-hint" id="save-hint"></p>
+    <p class="hint help save-hint" id="save-hint" data-help="settings-title"></p>
   </section>
 
   <section class="card" id="devices-card" aria-labelledby="devices-title">
-    <h2 id="devices-title">Devices</h2>
+    <div class="card-head">
+      <h2 id="devices-title">Devices</h2>
+      <label class="switch" title="Settings you rarely change: format, frame rate, resolutions, idle delay…">
+        <input type="checkbox" id="devices-advanced"> Advanced
+      </label>
+    </div>
+    <div class="fold-body" id="devices-body">
     <div class="field">
       <label for="cam-device">Camera</label>
       <select id="cam-device"></select>
     </div>
-    <div class="field row">
+    <div class="field row advanced">
       <div>
         <label class="sub" for="cam-format">Format</label>
         <select id="cam-format"></select>
@@ -494,34 +605,35 @@
         <select id="cam-fps"></select>
       </div>
     </div>
-    <div class="field">
-      <label class="sub" for="cam-size">Camera resolution</label>
+    <div class="field advanced">
+      <label class="sub" for="cam-size" id="cam-size-label">Camera resolution</label>
       <select id="cam-size"></select>
-      <p class="hint">Scaled to the output resolution; safe to change during a call.</p>
-      <label class="check"><input type="checkbox" id="cam-steady"> Steady frame rate in low light</label>
-      <p class="hint" id="cam-steady-hint">In the dark, the camera keeps its full frame rate (picture a bit darker)
+      <p class="hint help" data-help="cam-size-label">Scaled to the output resolution; safe to change during a call.</p>
+      <label class="check" id="cam-steady-label"><input type="checkbox" id="cam-steady"> Steady frame rate in low light</label>
+      <p class="hint help" id="cam-steady-hint" data-help="cam-steady-label">In the dark, the camera keeps its full frame rate (picture a bit darker)
         instead of slowing down to brighten it.</p>
     </div>
-    <div class="field">
-      <label class="sub" for="cam-idle">Turn the camera off</label>
+    <div class="field advanced">
+      <label class="sub" for="cam-idle" id="cam-idle-label">Turn the camera off</label>
       <select id="cam-idle"></select>
-      <p class="hint">After the last app stops using the virtual camera. A short delay avoids
+      <p class="hint help" data-help="cam-idle-label">After the last app stops using the virtual camera. A short delay avoids
         turning the camera off and on when an app briefly restarts its stream.</p>
     </div>
     <div class="field">
       <label for="out-device">Virtual camera</label>
       <select id="out-device"></select>
     </div>
-    <div class="field">
-      <label class="sub" for="out-size">Output resolution</label>
+    <div class="field advanced">
+      <label class="sub" for="out-size" id="out-size-label">Output resolution</label>
       <select id="out-size"></select>
-      <p class="hint">What video apps receive. May be refused while an app is using the camera.</p>
+      <p class="hint help" data-help="out-size-label">What video apps receive. May be refused while an app is using the camera.</p>
     </div>
     <div class="actions">
       <button type="button" class="btn" id="dev-apply" disabled>Apply</button>
       <button type="button" class="btn-quiet" id="dev-reset" hidden>Cancel</button>
       <span class="spacer" style="flex:1"></span>
       <button type="button" class="btn-quiet" id="dev-refresh">Rescan devices</button>
+    </div>
     </div>
   </section>
   </div>
@@ -678,6 +790,7 @@ function render() {
   }
   renderLive();
   renderFavorites();
+  updateHelpButtons();
 }
 
 const every = (m) => m === 1 ? "every minute" : m === 60 ? "every hour" : m === 1440 ? "every day"
@@ -757,8 +870,7 @@ function renderDecoration() {
   const n = status && status.faces;
   $("deco-hint").textContent = !available
     ? "Unavailable: face detection needs ONNX Runtime and models/blaze_face_short_range.onnx."
-    : !d.styles.length && !debug ? "Pick one or several: drawn on every face in the picture, following it as you move and tilt your head."
-    : !status || !status.camera_active || n === null ? "Follows every face in the picture."
+    : (!d.styles.length && !debug) || !status || !status.camera_active || n === null ? ""
     : n === 0 ? "No face found: face the camera, in good light."
     : `${n} face${n > 1 ? "s" : ""} found · detection ${status.face_ms.toFixed(1)} ms per frame`;
 }
@@ -862,7 +974,10 @@ slider("blur", "blur_radius", (v) => parseInt(v, 10));
 slider("smoothing", "smoothing", (v) => parseFloat(v));
 
 let uploading = false;
-async function upload(file) {
+/// Uploads a chosen or dropped file. Then, unless its link is known already (`locate: false`),
+/// asks vcam where the file is (browsers don't tell) and puts its path in the link field, so it
+/// can be kept with ☆.
+async function upload(file, { locate = true } = {}) {
   if (!file || uploading) return;
   const isImage = /^image\/(jpeg|png|webp|gif)$/.test(file.type);
   const isVideo = file.type.startsWith("video/") || /\.(mp4|m4v|webm|mov|mkv|avi)$/i.test(file.name);
@@ -878,23 +993,34 @@ async function upload(file) {
     toast("That file is larger than 300 MB");
     return;
   }
-  await setBackground(isVideo ? "Uploading and checking the video…" : "Uploading…",
+  const ok = await setBackground(isVideo ? "Uploading and checking the video…" : "Uploading…",
     () => api("PUT", "/background", file, { "content-type": file.type || "application/octet-stream" }));
+  if (ok && locate && config.features.background_image && config.features.background_links) {
+    let path = "";
+    try {
+      path = (await api("GET", `/background/locate?name=${encodeURIComponent(file.name)}&size=${file.size}`)).path;
+    } catch {} // not in the user's folders: no link to show
+    showLink(path);
+  }
 }
-/// Downloads the background from a link (vcam fetches it: browsers can't read most sites' images).
-/// `minutes`: refresh interval, or nothing to download once.
-async function useUrl(url, minutes) {
+/// Links vcam can read: web links, file:// links and paths of files on the computer running vcam.
+const isLink = (url) => /^(https?|file):\/\//i.test(url) || /^(~|\/|\\\\|[a-z]:[\\/])/i.test(url);
+const LINK_KINDS = "an http://, https:// or file:// link, or the full path of a file";
+
+/// Downloads the background from a link (vcam fetches it: browsers can't read most sites' images,
+/// nor local files). `minutes`: refresh interval, or nothing to download once.
+async function useUrl(url, minutes, { keep = false } = {}) {
   url = (url || "").trim();
   if (!url || uploading) return;
-  if (!/^https?:\/\//i.test(url)) {
-    toast("Please use an http:// or https:// link");
+  if (!isLink(url)) {
+    toast(`Please use ${LINK_KINDS}`);
     return;
   }
   const body = minutes ? { url, refresh_minutes: minutes } : { url };
-  const ok = await setBackground("Downloading…",
+  const ok = await setBackground(/^https?:/i.test(url) ? "Downloading…" : "Reading…",
     () => api("PUT", "/background/url", JSON.stringify(body), { "content-type": "application/json" }));
   // A live link stays in the form (it's the current setting); a one-off one is done.
-  if (ok && !minutes) $("bg-url").value = "";
+  if (ok && !minutes && !keep) $("bg-url").value = "";
   if (ok) { liveShown = null; $("bg-url").blur(); }
 }
 /// Runs a background change, shows progress, then switches to image mode. Returns whether it worked.
@@ -922,7 +1048,8 @@ $("url-form").addEventListener("submit", (e) => { e.preventDefault(); useUrl($("
 let favorites = [];
 /// A name for a link: its last meaningful path segment without placeholders (as vcam does).
 function nameOf(url) {
-  const rest = url.replace(/^[a-z]+:\/\//i, "").split(/[?#]/)[0].split("/");
+  const rest = url.replace(/^[a-z]+:\/\//i, "").split(/[?#]/)[0].split(/[\/\\]/)
+    .map((p) => { try { return decodeURIComponent(p); } catch { return p; } });
   const host = rest.shift();
   const seg = rest.filter((p) => !p.includes("{")).map((p) => p.replace(/\.[^.]*$/, ""))
     .filter((p) => (p.match(/\p{L}/gu) || []).length >= 3).pop();
@@ -933,69 +1060,327 @@ async function loadFavorites() {
   renderFavorites();
 }
 let favsKey = null;
+/// An update interval, short: "10 min", "1 h", "1 d".
+const shortEvery = (m) => m % 1440 === 0 ? `${m / 1440} d` : m % 60 === 0 ? `${m / 60} h` : `${m} min`;
+
+// Folded by default; how many show at once (the rest scroll) is set in Advanced. Both are
+// remembered in this browser.
+function setFavsOpen(open) {
+  $("favs-toggle").setAttribute("aria-expanded", String(open));
+  $("favs").hidden = !open;
+  $("favs-rows-field").hidden = !open;
+  $("favs-new-folder").hidden = !open;
+}
+$("favs-toggle").addEventListener("click", () => {
+  const open = $("favs-toggle").getAttribute("aria-expanded") !== "true";
+  store("vcam.fold.favorites", open ? "open" : "folded");
+  setFavsOpen(open);
+});
+function setFavsRows(n) {
+  n = Math.min(50, Math.max(1, Math.round(n) || 5));
+  $("favs-rows").value = n;
+  $("favs").style.setProperty("--fav-rows", n);
+  return n;
+}
+$("favs-rows").addEventListener("change", (e) => store("vcam.favorites.rows", String(setFavsRows(+e.target.value))));
+
+// The favorites are a tree: links and folders ({id, name, items}), shown as a flat list of rows
+// (so each row has the same height), indented by depth. Open folders are remembered here.
+const isFolder = (n) => Array.isArray(n.items);
+let openFolders = new Set(); // read at startup, with the other view settings
+const saveOpenFolders = () => store("vcam.favorites.open", JSON.stringify([...openFolders]));
+function* favLinks(nodes) {
+  for (const n of nodes) if (isFolder(n)) yield* favLinks(n.items); else yield n;
+}
+/// The node `id`, its parent's list and its index there.
+function favFind(nodes, id) {
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i].id === id) return { node: nodes[i], list: nodes, index: i };
+    if (isFolder(nodes[i])) { const f = favFind(nodes[i].items, id); if (f) return f; }
+  }
+  return null;
+}
+const favContains = (node, id) => isFolder(node) && node.items.some((n) => n.id === id || favContains(n, id));
+const arrangement = (nodes) => nodes.map((n) => isFolder(n) ? { id: n.id, items: arrangement(n.items) } : { id: n.id });
+
+/// Sends the new arrangement of `tree` (a changed copy of the favorites).
+async function arrangeFavorites(tree) {
+  try {
+    favorites = await api("PUT", "/background/favorites/order", JSON.stringify(arrangement(tree)),
+      { "content-type": "application/json" });
+  } catch (e) {
+    toast(e.message);
+    await loadFavorites();
+    return;
+  }
+  renderFavorites();
+}
+/// Moves `id` before or after `targetId`, or into the folder `targetId` (at the end).
+function moveFavorite(id, targetId, where) {
+  if (id === targetId) return;
+  const tree = structuredClone(favorites);
+  const from = favFind(tree, id);
+  if (!from || favContains(from.node, targetId)) return; // not into itself
+  from.list.splice(from.index, 1);
+  if (targetId === null) {
+    tree.push(from.node);
+  } else {
+    const to = favFind(tree, targetId);
+    if (where === "into") {
+      to.node.items.push(from.node);
+      openFolders.add(to.node.id);
+      saveOpenFolders();
+    } else {
+      to.list.splice(to.index + (where === "after" ? 1 : 0), 0, from.node);
+    }
+  }
+  arrangeFavorites(tree);
+}
+
+async function favRequest(method, path, body) {
+  try {
+    favorites = await api(method, path, body && JSON.stringify(body), body && { "content-type": "application/json" });
+    renderFavorites();
+    return true;
+  } catch (e) { toast(e.message); return false; }
+}
+$("favs-new-folder").addEventListener("click", async () => {
+  const name = prompt("Name of the new folder:");
+  if (name && name.trim()) await favRequest("POST", "/background/favorites/folders", { name });
+});
+
+function actionButton(text, label, onClick) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "fav-act";
+  b.textContent = text;
+  b.title = b.ariaLabel = label;
+  b.addEventListener("click", (e) => { e.stopPropagation(); onClick(); });
+  return b;
+}
+
+let favDrag = null; // the id being dragged
+function favRow(n, depth, lb) {
+  const li = document.createElement("li");
+  li.style.setProperty("--depth", depth);
+  li.dataset.id = n.id;
+  li.setAttribute("role", "treeitem");
+  li.setAttribute("aria-level", depth + 1);
+  const folder = isFolder(n);
+  // Drag handle: the row can only be dragged from it.
+  const handle = document.createElement("span");
+  handle.className = "fav-handle advanced";
+  handle.textContent = "⋮⋮";
+  handle.title = "Drag to move";
+  handle.setAttribute("aria-hidden", "true");
+  handle.addEventListener("pointerdown", () => { li.draggable = true; });
+  const use = document.createElement("button");
+  use.type = "button";
+  use.className = "fav-use";
+  const name = document.createElement("span");
+  name.className = "fav-name";
+  name.textContent = n.name;
+  if (folder) {
+    const open = openFolders.has(n.id);
+    li.classList.add("fav-folder");
+    li.setAttribute("aria-expanded", String(open));
+    const chev = document.createElement("span");
+    chev.className = "fav-chev";
+    chev.innerHTML = `<svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+    const count = document.createElement("span");
+    count.className = "fav-count";
+    count.textContent = [...favLinks(n.items)].length;
+    use.append(chev, name, count);
+    use.title = open ? "Close the folder" : "Open the folder";
+    use.addEventListener("click", () => {
+      if (open) openFolders.delete(n.id); else openFolders.add(n.id);
+      saveOpenFolders();
+      focusAfterRender = n.id;
+      favsKey = null;
+      renderFavorites();
+    });
+  } else {
+    li.classList.toggle("current", !!lb && lb.url === n.url && lb.refresh_minutes === n.refresh_minutes);
+    // The link only shows on hover.
+    use.title = n.refresh_minutes ? `${n.url}\nUpdated ${every(n.refresh_minutes)}` : n.url;
+    use.append(name);
+    if (n.refresh_minutes) {
+      const when = document.createElement("span");
+      when.className = "fav-every";
+      when.textContent = `🔄 ${shortEvery(n.refresh_minutes)}`;
+      when.setAttribute("aria-label", `updated ${every(n.refresh_minutes)}`);
+      use.append(when);
+    }
+    use.addEventListener("click", () => {
+      $("bg-url").value = n.url;
+      $("bg-refresh").value = n.refresh_minutes ? String(n.refresh_minutes) : "";
+      useUrl(n.url, n.refresh_minutes);
+    });
+  }
+  const rename = actionButton("✎", `Rename "${n.name}"`, async () => {
+    const name = prompt(folder ? "Name of the folder:" : "Name of this favorite:", n.name);
+    if (name && name.trim() && name !== n.name) await favRequest("PATCH", `/background/favorites/${n.id}`, { name });
+  });
+  const del = actionButton("×", folder ? `Delete the folder "${n.name}"` : `Remove "${n.name}" from the favorites`, async () => {
+    const inside = folder ? [...favLinks(n.items)].length : 0;
+    if (folder && (inside || n.items.length) &&
+        !confirm(`Delete the folder "${n.name}" and the ${inside} favorite${inside === 1 ? "" : "s"} in it?`)) return;
+    await favRequest("DELETE", `/background/favorites/${n.id}`);
+  });
+  del.classList.add("fav-del");
+  li.append(handle, use, rename, del);
+
+  // Dragging: before or after a row, or into a folder (its middle).
+  li.addEventListener("dragstart", (e) => {
+    favDrag = n.id;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("application/x-vcam-favorite", String(n.id));
+    requestAnimationFrame(() => li.classList.add("dragging"));
+  });
+  li.addEventListener("dragend", () => {
+    favDrag = null;
+    li.draggable = false;
+    li.classList.remove("dragging");
+    clearDropMarks();
+  });
+  li.addEventListener("dragover", (e) => {
+    if (favDrag === null || favDrag === n.id) return;
+    const dragged = favFind(favorites, favDrag);
+    if (dragged && favContains(dragged.node, n.id)) return; // into itself
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = "move";
+    const r = li.getBoundingClientRect();
+    const y = (e.clientY - r.top) / r.height;
+    const where = folder ? (y < .3 ? "before" : y > .7 ? "after" : "into") : (y < .5 ? "before" : "after");
+    clearDropMarks();
+    li.classList.add(`drop-${where}`);
+    li.dataset.where = where;
+  });
+  li.addEventListener("dragleave", () => li.classList.remove("drop-before", "drop-after", "drop-into"));
+  li.addEventListener("drop", (e) => {
+    if (favDrag === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const id = favDrag, where = li.dataset.where;
+    clearDropMarks();
+    if (where) moveFavorite(id, n.id, where);
+  });
+  return li;
+}
+function clearDropMarks() {
+  for (const el of $("favs").querySelectorAll(".drop-before, .drop-after, .drop-into")) {
+    el.classList.remove("drop-before", "drop-after", "drop-into");
+  }
+}
+// Below the last row: to the end of the top level.
+$("favs").addEventListener("dragover", (e) => {
+  if (favDrag === null) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "move";
+  clearDropMarks();
+});
+$("favs").addEventListener("drop", (e) => {
+  if (favDrag === null) return;
+  e.preventDefault();
+  moveFavorite(favDrag, null);
+});
+
+let focusAfterRender = null;
 function renderFavorites() {
   const ul = $("favs");
+  const links = [...favLinks(favorites)].length;
+  $("favs-box").hidden = !favorites.length;
+  $("favs-title").textContent = `Favorites (${links})`;
   const lb = config && config.live_background;
   // Rebuilt only when something changed, so the polling doesn't steal focus or hover.
   const key = JSON.stringify([favorites, lb]);
-  if (key === favsKey) return;
+  if (key === favsKey || favDrag !== null) return;
   favsKey = key;
-  ul.replaceChildren(...favorites.map((f) => {
-    const li = document.createElement("li");
-    li.classList.toggle("current", !!lb && lb.url === f.url && lb.refresh_minutes === f.refresh_minutes);
-    const use = document.createElement("button");
-    use.type = "button";
-    use.className = "fav-use";
-    use.title = `Use ${f.url}`;
-    use.append(f.name);
-    const small = document.createElement("small");
-    small.textContent = (f.refresh_minutes ? `Updated ${every(f.refresh_minutes)} · ` : "") + f.url;
-    use.append(small);
-    use.addEventListener("click", () => {
-      $("bg-url").value = f.url;
-      $("bg-refresh").value = f.refresh_minutes ? String(f.refresh_minutes) : "";
-      useUrl(f.url, f.refresh_minutes);
-    });
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "fav-del";
-    del.textContent = "×";
-    del.title = del.ariaLabel = `Remove "${f.name}" from the favorites`;
-    del.addEventListener("click", async () => {
-      try {
-        favorites = await api("DELETE", `/background/favorites/${f.id}`);
-        renderFavorites();
-      } catch (e) { toast(e.message); }
-    });
-    li.append(use, del);
-    return li;
-  }));
+  const rows = [];
+  const add = (nodes, depth) => {
+    for (const n of nodes) {
+      rows.push(favRow(n, depth, lb));
+      if (isFolder(n) && openFolders.has(n.id)) add(n.items, depth + 1);
+    }
+  };
+  add(favorites, 0);
+  ul.setAttribute("role", "tree");
+  ul.replaceChildren(...rows);
+  if (focusAfterRender !== null) {
+    const row = ul.querySelector(`li[data-id="${focusAfterRender}"]`);
+    row?.querySelector(document.activeElement?.classList.contains("fav-handle") ? ".fav-handle" : ".fav-use")?.focus();
+    focusAfterRender = null;
+  }
 }
 $("url-fav").addEventListener("click", async () => {
   const url = $("bg-url").value.trim();
-  if (!/^https?:\/\//i.test(url)) {
-    toast("Type or paste an http:// or https:// link first");
+  if (!isLink(url)) {
+    toast(`Type or paste ${LINK_KINDS} first`);
     $("bg-url").focus();
     return;
   }
   const minutes = parseInt($("bg-refresh").value, 10) || null;
-  const known = favorites.find((f) => f.url === url && f.refresh_minutes === minutes);
+  const known = [...favLinks(favorites)].find((f) => f.url === url && f.refresh_minutes === minutes);
   const name = prompt("Name of this favorite:", known ? known.name : nameOf(url));
   if (name === null) return;
-  try {
-    favorites = await api("POST", "/background/favorites",
-      JSON.stringify({ name, url, refresh_minutes: minutes }), { "content-type": "application/json" });
-    renderFavorites();
+  if (await favRequest("POST", "/background/favorites", { name, url, refresh_minutes: minutes })) {
     toast(known ? "Favorite renamed" : "Added to the favorites");
-  } catch (e) { toast(e.message); }
+  }
 });
 
-/// A dropped file, or else a dropped link (e.g. an image dragged from another web page).
-function dropped(dt) {
-  if (dt.files && dt.files.length) return upload(dt.files[0]);
+/// The link of a dragged image: its web address, or for a file, its file:// link when the
+/// browser tells it (Chromium doesn't for files from the file manager).
+function linkOf(dt) {
   const uri = (dt.getData("text/uri-list") || "").split(/\r?\n/).find((l) => l && !l.startsWith("#"));
-  return useUrl(uri || dt.getData("text/plain"));
+  const link = (uri || dt.getData("text/plain") || "").trim();
+  return isLink(link) ? link : "";
 }
+/// Puts a dropped image's link in the link field, so it can be kept with ☆.
+function showLink(link) {
+  $("bg-url").value = link;
+  $("bg-refresh").value = "";
+}
+/// A dropped image: its link goes in the link field. A file is uploaded (an image dragged from a
+/// web page comes with its file too); a link alone is downloaded.
+function dropped(dt) {
+  const link = linkOf(dt);
+  if (link) showLink(link);
+  if (dt.files && dt.files.length) return upload(dt.files[0], { locate: !link });
+  if (link) return useUrl(link, null, { keep: true });
+  const text = (dt.getData("text/plain") || "").trim();
+  if (text) toast(`Please drop an image, or ${LINK_KINDS}`);
+}
+// The link field takes dropped images and links too: it gets their link, to use or keep with ☆.
+const urlField = $("bg-url");
+const dragsSomething = (e) => e.dataTransfer &&
+  Array.from(e.dataTransfer.types).some((t) => ["Files", "text/uri-list", "text/plain"].includes(t));
+urlField.addEventListener("dragover", (e) => {
+  if (!dragsSomething(e)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  e.dataTransfer.dropEffect = "copy";
+  urlField.classList.add("over");
+});
+urlField.addEventListener("dragleave", () => urlField.classList.remove("over"));
+urlField.addEventListener("drop", (e) => {
+  e.preventDefault(); // replace the field's text instead of inserting at the caret
+  e.stopPropagation();
+  urlField.classList.remove("over");
+  const link = linkOf(e.dataTransfer);
+  if (link) {
+    showLink(link);
+    urlField.focus();
+  } else if (e.dataTransfer.files && e.dataTransfer.files.length) {
+    // The browser hides where the file is (until it's dropped a second time): ask vcam.
+    const file = e.dataTransfer.files[0];
+    api("GET", `/background/locate?name=${encodeURIComponent(file.name)}&size=${file.size}`)
+      .then((r) => { showLink(r.path); urlField.focus(); })
+      .catch(() => toast("This file wasn't found in your folders: paste its path instead (e.g. ~/Pictures/beach.jpg)"));
+  } else {
+    toast(`Please drop an image, or ${LINK_KINDS}`);
+  }
+});
 $("file").addEventListener("change", (e) => { upload(e.target.files[0]); e.target.value = ""; });
 const drop = $("drop");
 drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } });
@@ -1637,7 +2022,7 @@ function schedulePreview(ms) {
 }
 
 async function previewLoop() {
-  if (!previewOn) return;
+  if (!previewOn || previewFolded) return;
   if (document.hidden) { schedulePreview(500); return; }
   try {
     const res = await fetch(`/api/preview?t=${Date.now()}`, { cache: "no-store" });
@@ -1678,6 +2063,149 @@ function setPreview(on) {
   if (config) placeNekoBox(config.overlay);
 }
 $("preview-on").addEventListener("change", (e) => setPreview(e.target.checked));
+
+// --- folding cards, advanced settings, help ----------------------------------------------------
+// Remembered in this browser. A folded preview requests no frames (like "Live preview" off).
+let previewFolded = false;
+const stored = (key, fallback) => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
+const store = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
+
+function setupFold(card, titleId, bodyId, key, openByDefault, onToggle) {
+  const title = $(titleId);
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "fold";
+  btn.setAttribute("aria-controls", bodyId);
+  btn.innerHTML = `<svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+  btn.append(title.textContent);
+  title.replaceChildren(btn);
+  const apply = (open) => {
+    btn.setAttribute("aria-expanded", String(open));
+    $(bodyId).hidden = !open;
+    $(card).classList.toggle("folded", !open);
+    onToggle?.(open);
+  };
+  btn.addEventListener("click", () => {
+    const open = btn.getAttribute("aria-expanded") !== "true";
+    store(key, open ? "open" : "folded");
+    apply(open);
+  });
+  apply(stored(key, openByDefault ? "open" : "folded") === "open");
+}
+
+setupFold("preview-card", "preview-title", "preview-body", "vcam.fold.preview", true, (open) => {
+  previewFolded = !open;
+  if (open && previewOn) {
+    $("preview-overlay").textContent = "Waiting for frames…";
+    $("preview-overlay").hidden = false;
+    schedulePreview(0);
+  } else if (!open) {
+    clearTimeout(previewTimer);
+  }
+  if (open && config) placeNekoBox(config.overlay);
+});
+setupFold("devices-card", "devices-title", "devices-body", "vcam.fold.devices", false);
+
+// Each card has its own "Advanced" switch.
+function setupAdvanced(card, inputId, key) {
+  const apply = (on) => {
+    $(card).classList.toggle("show-advanced", on);
+    $(inputId).checked = on;
+    updateHelpButtons();
+  };
+  $(inputId).addEventListener("change", (e) => {
+    store(key, e.target.checked ? "on" : "off");
+    apply(e.target.checked);
+  });
+  return () => apply(stored(key, "off") === "on");
+}
+
+// Help texts are hidden; hovering (or focusing, or tapping) the "?" next to what they explain
+// shows them in a tooltip. Read when shown, as some are filled in later.
+const helpButtons = [];
+const helpTip = document.createElement("div");
+helpTip.className = "help-tip";
+helpTip.id = "help-tip";
+helpTip.setAttribute("role", "tooltip");
+helpTip.hidden = true;
+document.body.append(helpTip);
+let helpShownBy = null;
+
+function showHelp(btn, texts) {
+  const shown = texts.filter((p) => !p.hidden && p.textContent.trim());
+  if (!shown.length) return hideHelp();
+  helpTip.replaceChildren(...shown.map((p) => {
+    const q = document.createElement("p");
+    q.innerHTML = p.innerHTML;
+    return q;
+  }));
+  helpTip.hidden = false;
+  helpShownBy = btn;
+  btn.setAttribute("aria-expanded", "true");
+  btn.setAttribute("aria-describedby", "help-tip");
+  // Below the "?", or above it when there's no room; kept within the window.
+  const b = btn.getBoundingClientRect(), t = helpTip.getBoundingClientRect();
+  const left = Math.max(8, Math.min(b.left + b.width / 2 - t.width / 2, innerWidth - t.width - 8));
+  const below = b.bottom + 6, above = b.top - 6 - t.height;
+  helpTip.style.left = `${left}px`;
+  helpTip.style.top = `${below + t.height <= innerHeight - 8 || above < 8 ? below : above}px`;
+}
+function hideHelp() {
+  helpTip.hidden = true;
+  if (helpShownBy) {
+    helpShownBy.setAttribute("aria-expanded", "false");
+    helpShownBy.removeAttribute("aria-describedby");
+  }
+  helpShownBy = null;
+}
+{
+  const groups = new Map();
+  for (const p of document.querySelectorAll(".help[data-help]")) {
+    if (!groups.has(p.dataset.help)) groups.set(p.dataset.help, []);
+    groups.get(p.dataset.help).push(p);
+  }
+  for (const [anchorId, texts] of groups) {
+    const anchor = $(anchorId);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "help-btn";
+    btn.textContent = "?";
+    btn.setAttribute("aria-expanded", "false");
+    const what = anchor.textContent.trim().replace(/\s+/g, " ");
+    btn.setAttribute("aria-label", `Help: ${what}`);
+    btn.addEventListener("mouseenter", () => showHelp(btn, texts));
+    btn.addEventListener("mouseleave", hideHelp);
+    btn.addEventListener("focus", () => showHelp(btn, texts));
+    btn.addEventListener("blur", hideHelp);
+    btn.addEventListener("click", (e) => {
+      e.preventDefault(); // inside a label: don't tick its checkbox
+      // Touch screens have no hover: a tap shows it, another tap hides it.
+      if (helpShownBy === btn && e.pointerType !== "mouse") hideHelp();
+      else showHelp(btn, texts);
+    });
+    anchor.insertBefore(btn, anchor.querySelector(":scope > .value"));
+    helpButtons.push([btn, texts]);
+  }
+  addEventListener("keydown", (e) => { if (e.key === "Escape") hideHelp(); });
+  addEventListener("scroll", hideHelp, { passive: true, capture: true });
+  addEventListener("resize", hideHelp);
+}
+
+/// A "?" shows only when something it explains can show.
+function updateHelpButtons() {
+  const off = (p) => p.closest(".advanced") && !p.closest(".card")?.classList.contains("show-advanced");
+  for (const [btn, texts] of helpButtons) {
+    btn.hidden = texts.every((p) => p.closest("[hidden]") || off(p));
+    if (btn.hidden && helpShownBy === btn) hideHelp();
+  }
+}
+setupAdvanced("settings-card", "settings-advanced", "vcam.advanced")();
+setupAdvanced("devices-card", "devices-advanced", "vcam.advanced.devices")();
+setFavsOpen(stored("vcam.fold.favorites", "folded") === "open");
+setFavsRows(+stored("vcam.favorites.rows", "5"));
+try { openFolders = new Set(JSON.parse(stored("vcam.favorites.open", "[]"))); } catch {}
+favsKey = null;
+if (favorites.length) renderFavorites();
 
 // Opened as an app window (vcam's tray icon, vcam --open-settings): fit the window to the page's
 // full width, and to its height down to the maneki-neko settings, within maxAppWindow(). Once
@@ -1747,6 +2275,9 @@ $("flags-close").addEventListener("click", () => $("flags").close());
 
 const KONAMI = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "b", "a"];
 let konami = 0;
+// No right-click menu anywhere in the page.
+document.addEventListener("contextmenu", (e) => e.preventDefault());
+
 document.addEventListener("keydown", (e) => {
   // Not while typing a link or choosing in a list.
   if (e.target.matches("input[type=text], input:not([type]), textarea, select")) return;
@@ -1777,8 +2308,8 @@ async function fitAppWindow() {
   resizeTo(Math.round(Math.min(outer(pageWidth, 0)[0], maxW)), outerHeight);
   await new Promise((r) => setTimeout(r, 150));
   // Down to the face decorations, or the last of the fields before them that shows.
-  const last = ["deco-field", "neko-field", "bg-field", "blur-field"].map($).find((f) => !f.hidden)
-    || $("mode").closest(".field");
+  const last = ["deco-field", "neko-field", "bg-field", "blur-field"].map($)
+    .find((f) => f.getClientRects().length) || $("mode").closest(".field");
   const pageHeight = last.getBoundingClientRect().bottom + scrollY + 24;
   resizeTo(outerWidth, Math.round(Math.min(outer(0, pageHeight)[1], maxH)));
 }
