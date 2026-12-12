@@ -5,7 +5,7 @@
 //!
 //! Layout of the config directory (see [`Store::default_dir`]):
 //! - `settings.json`: mode, blur strength, smoothing, matte resolution, model, camera idle timeout, camera and
-//!   output devices, maneki-neko, live background link;
+//!   output devices, maneki-neko, face decorations, live background link, features switched on;
 //! - `background`: the original uploaded image, animation or video file (re-fitted to the output
 //!   size at startup);
 //! - `favorites.json`: favorite background links.
@@ -21,7 +21,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::control::{
-    BLUR_RADIUS_RANGE, CameraSettings, FPS_RANGE, HEIGHT_RANGE, IdleTimeout,
+    BLUR_RADIUS_RANGE, CameraSettings, FPS_RANGE, Features, HEIGHT_RANGE, IdleTimeout,
     MATTE_RESOLUTION_RANGE, Mode, ModelChoice, OutputSettings, SMOOTHING_MAX, Settings,
     WIDTH_RANGE,
 };
@@ -48,6 +48,7 @@ pub struct Saved {
     pub overlay: Option<OverlaySettings>,
     pub decoration: Option<DecorationSettings>,
     pub live_background: Option<LiveBackground>,
+    pub features: Option<Features>,
 }
 
 impl Saved {
@@ -196,6 +197,7 @@ impl Store {
             overlay: Some(s.overlay.clone()),
             decoration: Some(s.decoration.clone()),
             live_background: s.live_background.clone(),
+            features: Some(s.features),
         };
         let mut json = serde_json::to_vec_pretty(&saved)?;
         json.push(b'\n');
@@ -385,6 +387,7 @@ mod tests {
                 overlay: Some(settings().overlay),
                 decoration: Some(settings().decoration),
                 live_background: settings().live_background,
+                features: Some(settings().features),
             }
         );
         assert_eq!(store.load_background().unwrap(), b"image bytes");

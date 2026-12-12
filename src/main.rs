@@ -580,6 +580,7 @@ fn main() -> Result<()> {
         output: output_cfg.clone(),
         overlay: saved.overlay.clone().unwrap_or_default(),
         decoration: saved.decoration.clone().unwrap_or_default(),
+        features: saved.features.unwrap_or_default(),
     };
     let status = Status {
         version: env!("CARGO_PKG_VERSION").into(),
@@ -652,7 +653,7 @@ fn main() -> Result<()> {
         loading: None,
         in_flight: false,
         blur: Box::new(Blur::new(w, h, blur_radius as usize)),
-        settings: shared.settings(),
+        settings: shared.settings().effective(),
         background: shared.background(),
         seen_generation: shared.generation(),
         stats: Stats::default(),
@@ -1267,7 +1268,7 @@ impl Engine {
             return;
         }
         self.seen_generation = generation;
-        let old = std::mem::replace(&mut self.settings, self.shared.settings());
+        let old = std::mem::replace(&mut self.settings, self.shared.settings().effective());
         self.background = self.shared.background();
         self.update_playback();
         let s = &self.settings;

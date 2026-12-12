@@ -31,9 +31,9 @@ use crate::capture::{
     CameraDevice, CameraFormat, CameraSize, DeviceList, InputFormat, OutputDevice,
 };
 use crate::control::{
-    CameraPatch, CameraSettings, CameraStatus, DecorationPatch, Mode, ModelChoice, ModelStatus,
-    OutputPatch, OutputSettings, OutputStatus, OverlayPatch, PatchError, Settings, SettingsPatch,
-    Shared, Status,
+    CameraPatch, CameraSettings, CameraStatus, DecorationPatch, Features, FeaturesPatch, Mode,
+    ModelChoice, ModelStatus, OutputPatch, OutputSettings, OutputStatus, OverlayPatch, PatchError,
+    Settings, SettingsPatch, Shared, Status,
 };
 use crate::decorations::{self, DecorationInfo, DecorationSettings};
 use crate::live::{self, Favorite, LiveBackground, LiveStatus};
@@ -70,7 +70,8 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         get_nekos,
         add_neko,
         delete_neko,
-        get_decorations
+        get_decorations,
+        reset_features
     ),
     components(schemas(
         Settings,
@@ -96,6 +97,8 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         DecorationSettings,
         DecorationPatch,
         DecorationInfo,
+        Features,
+        FeaturesPatch,
         NekoInfo,
         NekoList,
         InputFormat,
@@ -123,6 +126,13 @@ pub struct ApiError {
 
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(ApiError { error: msg.into() })).into_response()
+}
+
+/// A 409 if the feature `on` picks is switched off.
+fn feature_off(shared: &Shared, on: impl Fn(&Features) -> bool, name: &str) -> Option<Response> {
+    Features::check(on(&shared.settings().features), name)
+        .err()
+        .map(patch_error)
 }
 
 /// Builds the router (separate from [`serve`] so tests can drive it directly).
@@ -185,7 +195,8 @@ pub fn router(shared: Arc<Shared>) -> Router {
                 .layer(DefaultBodyLimit::max(21 * 1024 * 1024)),
         )
         .route("/nekos/{id}", axum::routing::delete(delete_neko))
-        .route("/decorations", get(get_decorations));
+        .route("/decorations", get(get_decorations))
+        .route("/features", axum::routing::delete(reset_features));
     Router::new()
         .route("/", get(|| async { Html(INDEX_HTML) }))
         .route("/nekos/{file}", get(neko_svg))
@@ -465,6 +476,25 @@ async fn patch_config(
     }
 }
 
+/// Switches every feature back to its default: all on but the face decorations. Their settings
+/// are kept.
+#[utoipa::path(
+    delete,
+    path = "/api/features",
+    tag = "config",
+    responses((status = 200, description = "Updated configuration", body = Settings))
+)]
+async fn reset_features(State(shared): State<Arc<Shared>>) -> Response {
+    let patch = SettingsPatch {
+        features: Some(Features::default().into()),
+        ..Default::default()
+    };
+    match shared.update_settings(&patch) {
+        Ok(s) => Json(s).into_response(),
+        Err(e) => patch_error(e),
+    }
+}
+
 fn patch_error(e: PatchError) -> Response {
     match e {
         PatchError::Invalid(m) => error(StatusCode::BAD_REQUEST, m),
@@ -515,6 +545,9 @@ async fn get_devices() -> Response {
     )
 )]
 async fn put_background(State(shared): State<Arc<Shared>>, body: Bytes) -> Response {
+    if let Some(off) = feature_off(&shared, |f| f.background_image, "background image") {
+        return off;
+    }
     if body.is_empty() {
         return error(
             StatusCode::BAD_REQUEST,
@@ -630,6 +663,9 @@ async fn put_background_url(
     State(shared): State<Arc<Shared>>,
     Json(req): Json<BackgroundUrl>,
 ) -> Response {
+    if let Some(off) = feature_off(&shared, Features::links, "background links") {
+        return off;
+    }
     let result =
         tokio::task::spawn_blocking(move || background_from_url(&shared, req, live::now())).await;
     match result {
@@ -712,6 +748,9 @@ pub struct NewFavorite {
     )
 )]
 async fn add_favorite(State(shared): State<Arc<Shared>>, Json(req): Json<NewFavorite>) -> Response {
+    if let Some(off) = feature_off(&shared, Features::links, "background links") {
+        return off;
+    }
     let name = req.name.unwrap_or_default();
     match tokio::task::spawn_blocking(move || {
         shared.add_favorite(&name, &req.url, req.refresh_minutes)
@@ -1259,6 +1298,69 @@ mod tests {
                 .await
                 .0,
             StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[tokio::test]
+    async fn features_switch_off_and_back_to_their_defaults() {
+        let app = router(shared());
+        let (st, body) = call(
+            &app,
+            patch(r#"{"features": {"background_image": false, "maneki_neko": false}}"#),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let cfg: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(cfg["features"]["background_image"], false);
+        // Switched off: refused.
+        let upload = Request::put("/api/background")
+            .body(Body::from(vec![1u8; 10]))
+            .unwrap();
+        assert_eq!(call(&app, upload).await.0, StatusCode::CONFLICT);
+        let link = Request::put("/api/background/url")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"url": "https://example.com/a.jpg"}"#))
+            .unwrap();
+        assert_eq!(call(&app, link).await.0, StatusCode::CONFLICT);
+        for p in [r#"{"mode": "image"}"#, r#"{"overlay": {"enabled": true}}"#] {
+            assert_eq!(call(&app, patch(p)).await.0, StatusCode::CONFLICT, "{p}");
+        }
+        assert_eq!(
+            call(&app, patch(r#"{"features": {"nope": true}}"#)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        // Back to the defaults: the effects on, the face detector's debug off.
+        let reset = Request::delete("/api/features")
+            .body(Body::empty())
+            .unwrap();
+        let (st, body) = call(&app, reset).await;
+        assert_eq!(st, StatusCode::OK);
+        let cfg: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            cfg["features"],
+            serde_json::json!({
+                "blur": true,
+                "background_image": true,
+                "background_links": true,
+                "maneki_neko": true,
+                "face_decorations": true,
+                "face_debug": false,
+                "model_choice": false,
+                "title_bar": false,
+                "status_panel": false
+            })
+        );
+        assert_eq!(
+            call(&app, patch(r#"{"decoration": {"styles": ["crown"]}}"#))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            call(&app, patch(r#"{"decoration": {"debug": true}}"#))
+                .await
+                .0,
+            StatusCode::CONFLICT
         );
     }
 

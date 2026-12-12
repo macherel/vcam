@@ -338,6 +338,30 @@ The artwork is original vector art in [web/decorations/](web/decorations/), also
 `{"decoration": {"styles": ["crown", "sunglasses"], "debug": false}}` sets the ones worn (`[]`
 for none). `GET /api/status` shows `faces` (found in the last frame) and `face_ms`.
 
+## Features
+
+Some features can be switched off, to keep the settings page simple. In the web UI, type the
+Konami code (↑ ↑ ↓ ↓ ← → ← → B A, outside of a text field) to open the features panel:
+
+| Feature | | Default |
+|---|---|---|
+| `blur` | The Blur mode | on |
+| `background_image` | The Image mode: an image, animation or video behind you | on |
+| `background_links` | Backgrounds from a link (once or updated at regular intervals) and favorite links | on |
+| `maneki_neko` | The maneki-neko | on |
+| `face_decorations` | Face decorations (and finding faces) | on |
+| `face_debug` | Showing what the face detector finds (needs `face_decorations`) | off |
+| `model_choice` | Choosing the segmentation model (switched off, the model in use is kept) | off |
+| `title_bar` | The web UI's title bar | off |
+| `status_panel` | The web UI's Status panel | off |
+
+A feature switched off is hidden in the web UI, refused by the API (409) and has no effect: with
+the Blur or Image mode switched off while in use, the camera image is passed through unchanged.
+Its settings are kept, and are back when it's switched on again. "Restore the defaults" in the
+panel (or `DELETE /api/features`) switches every feature back to its default. The API equivalent
+of the panel is `PATCH /api/config` with e.g. `{"features": {"face_decorations": true}}`; the
+features are saved with the other settings.
+
 ## Web UI and REST API
 
 While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
@@ -371,7 +395,8 @@ The same server provides a REST API, documented with OpenAPI:
 | `GET /api/background` / `DELETE` | Thumbnail of the background / remove it |
 | `GET /api/preview` | JPEG snapshot of the current output |
 | `GET /api/devices` | Cameras (formats, sizes, frame rates) and virtual camera outputs |
-| `GET /api/decorations` | Face decorations, to use in `decoration.style` |
+| `GET /api/decorations` | Face decorations, to use in `decoration.styles` |
+| `DELETE /api/features` | Switch every feature back to its default (see [Features](#features)) |
 | `GET /api/openapi.json` | OpenAPI 3.1 document |
 | `GET /docs` | Swagger UI, to read the docs and try requests |
 

@@ -353,7 +353,7 @@ pub fn spawn(shared: Arc<Shared>) {
         let mut last_try: Option<(LiveBackground, Instant)> = None;
         loop {
             std::thread::sleep(Duration::from_secs(5));
-            let Some(live) = shared.settings().live_background else {
+            let Some(live) = shared.settings().effective().live_background else {
                 last_try = None;
                 continue;
             };

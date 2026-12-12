@@ -285,12 +285,30 @@
   .picker-list [role="option"].left-out img { opacity: .35; filter: grayscale(1); }
   .picker-list [role="option"].left-out .neko-name { text-decoration: line-through; }
   .check { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 10px; }
+
+  /* Feature flags, behind the Konami code. */
+  dialog.flags {
+    width: min(420px, calc(100vw - 32px)); padding: 18px; border: 1px solid var(--border);
+    border-radius: var(--radius); background: var(--surface); color: var(--text);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, .25);
+  }
+  dialog.flags::backdrop { background: rgba(0, 0, 0, .35); }
+  dialog.flags h2 {
+    font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+    margin: 0 0 4px; font-weight: 600;
+  }
+  dialog.flags .flag { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--border); cursor: pointer; }
+  dialog.flags .flag:first-of-type { border-top: 0; }
+  dialog.flags .flag input { margin-top: 3px; accent-color: var(--accent); }
+  dialog.flags .flag small { display: block; color: var(--muted); font-size: 13px; }
+  dialog.flags .flag .default { color: var(--muted); font-size: 12px; font-weight: 400; margin-left: 6px; }
+  dialog.flags .actions { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
   .save-hint { border-top: 1px solid var(--border); padding-top: 12px; margin: 22px 0 0; overflow-wrap: anywhere; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>
 </head>
 <body>
-<header>
+<header id="title-bar" hidden>
   <h1>vcam</h1>
   <span id="live" class="pill"><span class="dot"></span><span id="live-text">connecting…</span></span>
   <span class="spacer"></span>
@@ -318,7 +336,7 @@
       <p class="hint" id="out-hint">This is what video apps receive from the virtual camera. Drop an image or a video on it to use it as the background.</p>
     </section>
 
-    <section class="card" id="status-card" aria-labelledby="status-title">
+    <section class="card" id="status-card" aria-labelledby="status-title" hidden>
       <h2 id="status-title">Status</h2>
       <div id="error" class="alert" role="alert" hidden></div>
       <div class="metrics">
@@ -351,12 +369,12 @@
       </div>
     </div>
 
-    <div class="field">
+    <div class="field" id="blur-field">
       <label for="blur">Blur strength <span class="value" id="blur-value"></span></label>
       <input type="range" id="blur" min="1" max="30" step="1">
     </div>
 
-    <div class="field">
+    <div class="field" id="bg-field">
       <div class="label">Background image</div>
       <label class="drop" id="drop" tabindex="0">
         <span class="placeholder" id="thumb-ph" aria-hidden="true">🖼</span>
@@ -364,6 +382,7 @@
         <span class="text"><span id="drop-title">Choose or drop a file</span><small id="drop-hint">Image, animated GIF or video · fills the frame</small></span>
         <input type="file" id="file" accept="image/jpeg,image/png,image/webp,image/gif,video/*" class="sr-only">
       </label>
+      <div id="links-field">
       <form class="url-form" id="url-form">
         <input type="text" id="bg-url" placeholder="…or paste a link" aria-label="Background image link"
                aria-describedby="url-hint" autocomplete="off" spellcheck="false" required>
@@ -383,10 +402,11 @@
       <ul class="favs" id="favs" aria-label="Favorite links"></ul>
       <p class="hint" id="url-hint">Links can contain the date and time: {YYYY} {MM} {DD} {hh} {mm}, with minutes rounded down to the update interval. If the newest image isn't online yet, the previous one is shown.</p>
       <p class="hint" id="live-state" hidden></p>
+      </div>
       <button type="button" class="link-btn" id="remove-bg" hidden>Remove image</button>
     </div>
 
-    <div class="field">
+    <div class="field" id="neko-field">
       <div class="label" id="neko-label">Maneki-neko</div>
       <div class="neko-row">
         <div class="picker" id="neko-picker">
@@ -416,20 +436,20 @@
       <p class="hint" id="neko-folder-hint" hidden></p>
     </div>
 
-    <div class="field">
+    <div class="field" id="deco-field">
       <div class="label" id="deco-label">Face decoration</div>
       <div class="segmented deco" role="group" aria-labelledby="deco-label" id="deco">
         <button type="button" data-value="off">Off</button>
       </div>
       <p class="hint" id="deco-hint"></p>
-      <label class="check"><input type="checkbox" id="deco-debug"> Show what the face detector finds (debug)</label>
+      <label class="check" id="deco-debug-row"><input type="checkbox" id="deco-debug"> Show what the face detector finds (debug)</label>
       <p class="hint" id="deco-debug-hint" hidden>Box: white · eyes: <b style="color:#ff2828">right</b>,
         <b style="color:#28dc28">left</b> · <b style="color:#3c6eff">nose</b> ·
         <b style="color:#e6cf00">mouth</b> · ears: <b style="color:#f0f">right</b>,
         <b style="color:#00c8c8">left</b>. The person's right and left: their right eye is on the left of the picture.</p>
     </div>
 
-    <div class="field">
+    <div class="field" id="model-field">
       <div class="label" id="model-label">Model <span class="value" id="model-state"></span></div>
       <div class="segmented" role="group" aria-labelledby="model-label" id="model">
         <button type="button" data-value="rvm">RVM</button>
@@ -509,6 +529,17 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+<dialog class="flags" id="flags" aria-labelledby="flags-title">
+  <h2 id="flags-title">Features</h2>
+  <p class="hint" style="margin:0 0 8px">Features switched off are hidden and have no effect. Their settings are kept.</p>
+  <div id="flags-list"></div>
+  <div class="actions">
+    <button type="button" class="btn-quiet" id="flags-reset">Restore the defaults</button>
+    <span style="flex:1"></span>
+    <button type="button" class="btn" id="flags-close">Close</button>
+  </div>
+</dialog>
+
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -553,9 +584,12 @@ function setPressed(groupId, value) {
 
 function render() {
   if (!config) return;
-  setPressed("mode", config.mode);
+  const ft = config.features;
+  const modeOn = { blur: ft.blur, image: ft.background_image, passthrough: true };
+  setPressed("mode", modeOn[config.mode] ? config.mode : "passthrough");
   const segAvailable = config.model !== null;
   for (const b of $("mode").querySelectorAll("button")) {
+    b.hidden = !modeOn[b.dataset.value];
     b.disabled = (b.dataset.value !== "passthrough" && !segAvailable) ||
                  (b.dataset.value === "image" && !config.has_background_image);
     b.title = b.disabled && b.dataset.value === "image" ? "Upload a background image first" : "";
@@ -567,6 +601,15 @@ function render() {
   $("blur-value").textContent = $("blur").value;
   $("smoothing-value").textContent = Number($("smoothing").value).toFixed(2);
   $("blur").disabled = config.mode !== "blur";
+  $("blur-field").hidden = !ft.blur;
+  $("bg-field").hidden = !ft.background_image;
+  $("links-field").hidden = !ft.background_links;
+  $("neko-field").hidden = !ft.maneki_neko;
+  $("deco-field").hidden = !ft.face_decorations;
+  $("model-field").hidden = !ft.model_choice;
+  $("title-bar").hidden = !ft.title_bar;
+  $("status-card").hidden = !ft.status_panel;
+  renderFlags();
 
   const available = status ? status.available_models : [];
   setPressed("model", config.model);
@@ -705,13 +748,16 @@ function renderDecoration() {
   for (const b of $("deco").querySelectorAll("button")) {
     b.disabled = !available && b.dataset.value !== "off";
   }
-  $("deco-debug").checked = d.debug;
+  // The debug is in effect only with its feature on.
+  const debug = d.debug && config.features.face_debug;
+  $("deco-debug-row").hidden = !config.features.face_debug;
+  $("deco-debug").checked = debug;
   $("deco-debug").disabled = !available;
-  $("deco-debug-hint").hidden = !d.debug;
+  $("deco-debug-hint").hidden = !debug;
   const n = status && status.faces;
   $("deco-hint").textContent = !available
     ? "Unavailable: face detection needs ONNX Runtime and models/blaze_face_short_range.onnx."
-    : !d.styles.length && !d.debug ? "Pick one or several: drawn on every face in the picture, following it as you move and tilt your head."
+    : !d.styles.length && !debug ? "Pick one or several: drawn on every face in the picture, following it as you move and tilt your head."
     : !status || !status.camera_active || n === null ? "Follows every face in the picture."
     : n === 0 ? "No face found: face the camera, in good light."
     : `${n} face${n > 1 ? "s" : ""} found · detection ${status.face_ms.toFixed(1)} ms per frame`;
@@ -1024,8 +1070,9 @@ function clampNeko(o) {
 
 function placeNekoBox(o) {
   const box = $("neko-box");
-  box.hidden = !o.enabled;
-  if (!o.enabled) return;
+  const shown = o.enabled && config.features.maneki_neko;
+  box.hidden = !shown;
+  if (!shown) return;
   const r = imageRect();
   const c = clampNeko(o);
   box.style.left = `${r.left + c.x * r.width}px`;
@@ -1651,6 +1698,69 @@ function keepAppWindowOnScreen() {
   }
 }
 
+// --- feature flags, behind the Konami code -----------------------------------------------------
+const FLAGS = [
+  ["blur", "Background blur", "The Blur mode."],
+  ["background_image", "Background image", "The Image mode: an image, animation or video behind you."],
+  ["background_links", "Backgrounds from a link", "Downloaded once or updated at regular intervals, and favorite links. Needs the background image."],
+  ["maneki_neko", "Maneki-neko", "The beckoning cat in the background."],
+  ["face_decorations", "Face decorations", "Sunglasses, hats, a beard… following each face."],
+  ["face_debug", "Face decoration debug", "Shows what the face detector finds. Needs the face decorations."],
+  ["model_choice", "Model choice", "Choosing between RVM and MediaPipe. Switched off, the model in use is kept."],
+  ["title_bar", "Title bar", "The bar at the top of this page, with the API docs link."],
+  ["status_panel", "Status", "The Status panel: frame rate, timings, devices and model in use."],
+];
+const FLAG_DEFAULTS = {
+  blur: true, background_image: true, background_links: true, maneki_neko: true,
+  face_decorations: true, face_debug: false, model_choice: false, title_bar: false,
+  status_panel: false,
+};
+
+function renderFlags() {
+  const list = $("flags-list");
+  if (!list.children.length) {
+    for (const [key, name, about] of FLAGS) {
+      const row = document.createElement("label");
+      row.className = "flag";
+      row.innerHTML = `<input type="checkbox"><span><span class="name"></span><span class="default"></span><small></small></span>`;
+      row.querySelector("input").dataset.flag = key;
+      row.querySelector(".name").textContent = name;
+      row.querySelector(".default").textContent = FLAG_DEFAULTS[key] ? "on by default" : "off by default";
+      row.querySelector("small").textContent = about;
+      row.querySelector("input").addEventListener("change", (e) => patch({ features: { [key]: e.target.checked } }));
+      list.append(row);
+    }
+  }
+  for (const input of list.querySelectorAll("input")) {
+    input.checked = config.features[input.dataset.flag];
+    input.disabled = (input.dataset.flag === "background_links" && !config.features.background_image) ||
+      (input.dataset.flag === "face_debug" && !config.features.face_decorations);
+  }
+  $("flags-reset").disabled = FLAGS.every(([k]) => config.features[k] === FLAG_DEFAULTS[k]);
+}
+
+$("flags-reset").addEventListener("click", async () => {
+  try { config = await api("DELETE", "/features"); } catch (e) { toast(e.message); }
+  render();
+});
+$("flags-close").addEventListener("click", () => $("flags").close());
+
+const KONAMI = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "b", "a"];
+let konami = 0;
+document.addEventListener("keydown", (e) => {
+  // Not while typing a link or choosing in a list.
+  if (e.target.matches("input[type=text], input:not([type]), textarea, select")) return;
+  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  konami = key === KONAMI[konami] ? konami + 1 : key === KONAMI[0] ? 1 : 0;
+  if (konami === KONAMI.length) {
+    konami = 0;
+    if (config && !$("flags").open) {
+      renderFlags();
+      $("flags").showModal();
+    }
+  }
+});
+
 async function fitAppWindow() {
   if (!appWindow) return;
   try {
@@ -1666,8 +1776,10 @@ async function fitAppWindow() {
   const pageWidth = parseFloat(getComputedStyle(document.querySelector("main")).maxWidth) + scrollbar;
   resizeTo(Math.round(Math.min(outer(pageWidth, 0)[0], maxW)), outerHeight);
   await new Promise((r) => setTimeout(r, 150));
-  const deco = $("deco-label").closest(".field");
-  const pageHeight = deco.getBoundingClientRect().bottom + scrollY + 24;
+  // Down to the face decorations, or the last of the fields before them that shows.
+  const last = ["deco-field", "neko-field", "bg-field", "blur-field"].map($).find((f) => !f.hidden)
+    || $("mode").closest(".field");
+  const pageHeight = last.getBoundingClientRect().bottom + scrollY + 24;
   resizeTo(outerWidth, Math.round(Math.min(outer(0, pageHeight)[1], maxH)));
 }
 

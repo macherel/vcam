@@ -203,6 +203,97 @@ fn check_device(what: &str, path: &str) -> Result<(), PatchError> {
     Ok(())
 }
 
+/// Features that can be switched on or off (in the web UI, in a panel opened with the Konami
+/// code). A feature switched off is hidden in the web UI, refused by the API and has no effect;
+/// its settings are kept for when it is switched back on.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(default)]
+pub struct Features {
+    /// Blurring the background (`mode: blur`).
+    pub blur: bool,
+    /// Replacing the background with an image, animation or video (`mode: image`).
+    pub background_image: bool,
+    /// Backgrounds downloaded from a link, updated at regular intervals, and favorite links.
+    /// Needs `background_image`.
+    pub background_links: bool,
+    /// The maneki-neko.
+    pub maneki_neko: bool,
+    /// Decorations following the faces (and finding them).
+    pub face_decorations: bool,
+    /// Marking what the face detector finds (`decoration.debug`). Needs `face_decorations`.
+    pub face_debug: bool,
+    /// Choosing the segmentation model (`model`). Switched off, the model in use is kept.
+    pub model_choice: bool,
+    /// The web UI's title bar.
+    pub title_bar: bool,
+    /// The web UI's status panel (fps, timings, devices in use...).
+    pub status_panel: bool,
+}
+
+impl Default for Features {
+    fn default() -> Self {
+        Self {
+            blur: true,
+            background_image: true,
+            background_links: true,
+            maneki_neko: true,
+            face_decorations: true,
+            face_debug: false,
+            model_choice: false,
+            title_bar: false,
+            status_panel: false,
+        }
+    }
+}
+
+impl Features {
+    /// Why `feature` can't be used, if it's switched off.
+    pub fn check(on: bool, feature: &str) -> Result<(), PatchError> {
+        if on {
+            Ok(())
+        } else {
+            Err(PatchError::Conflict(format!(
+                "the {feature} feature is switched off"
+            )))
+        }
+    }
+
+    pub fn links(&self) -> bool {
+        self.background_image && self.background_links
+    }
+}
+
+/// Partial feature change.
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FeaturesPatch {
+    pub blur: Option<bool>,
+    pub background_image: Option<bool>,
+    pub background_links: Option<bool>,
+    pub maneki_neko: Option<bool>,
+    pub face_decorations: Option<bool>,
+    pub face_debug: Option<bool>,
+    pub model_choice: Option<bool>,
+    pub title_bar: Option<bool>,
+    pub status_panel: Option<bool>,
+}
+
+impl From<Features> for FeaturesPatch {
+    fn from(f: Features) -> Self {
+        Self {
+            blur: Some(f.blur),
+            background_image: Some(f.background_image),
+            background_links: Some(f.background_links),
+            maneki_neko: Some(f.maneki_neko),
+            face_decorations: Some(f.face_decorations),
+            face_debug: Some(f.face_debug),
+            model_choice: Some(f.model_choice),
+            title_bar: Some(f.title_bar),
+            status_panel: Some(f.status_panel),
+        }
+    }
+}
+
 /// The current, dynamically changeable configuration.
 #[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
 pub struct Settings {
@@ -238,6 +329,8 @@ pub struct Settings {
     pub overlay: OverlaySettings,
     /// The decoration drawn on each face (sunglasses, a hat...), following it.
     pub decoration: DecorationSettings,
+    /// Which features are switched on.
+    pub features: Features,
 }
 
 /// Partial update of [`Settings`]: only the fields present are changed.
@@ -262,6 +355,8 @@ pub struct SettingsPatch {
     pub overlay: Option<OverlayPatch>,
     /// Shows, hides or changes the face decoration.
     pub decoration: Option<DecorationPatch>,
+    /// Switches features on or off (applied before the rest of the change).
+    pub features: Option<FeaturesPatch>,
 }
 
 /// Partial face decoration change.
@@ -311,6 +406,19 @@ impl Settings {
         available: &[ModelChoice],
     ) -> Result<Self, PatchError> {
         let mut s = self.clone();
+        if let Some(f) = &patch.features {
+            let ft = &mut s.features;
+            ft.blur = f.blur.unwrap_or(ft.blur);
+            ft.background_image = f.background_image.unwrap_or(ft.background_image);
+            ft.background_links = f.background_links.unwrap_or(ft.background_links);
+            ft.maneki_neko = f.maneki_neko.unwrap_or(ft.maneki_neko);
+            ft.face_decorations = f.face_decorations.unwrap_or(ft.face_decorations);
+            ft.face_debug = f.face_debug.unwrap_or(ft.face_debug);
+            ft.model_choice = f.model_choice.unwrap_or(ft.model_choice);
+            ft.title_bar = f.title_bar.unwrap_or(ft.title_bar);
+            ft.status_panel = f.status_panel.unwrap_or(ft.status_panel);
+        }
+        let ft = s.features;
         if let Some(r) = patch.blur_radius {
             if !BLUR_RADIUS_RANGE.contains(&r) {
                 return Err(PatchError::Invalid(format!(
@@ -349,6 +457,7 @@ impl Settings {
             s.camera_idle_timeout = v;
         }
         if let Some(m) = patch.model {
+            Features::check(ft.model_choice, "model choice")?;
             if !available.contains(&m) {
                 return Err(PatchError::Conflict(format!(
                     "model {m:?} is not available (available: {available:?})"
@@ -357,6 +466,11 @@ impl Settings {
             s.model = Some(m);
         }
         if let Some(mode) = patch.mode {
+            match mode {
+                Mode::Blur => Features::check(ft.blur, "blur")?,
+                Mode::Image => Features::check(ft.background_image, "background image")?,
+                Mode::Passthrough => {}
+            }
             if mode != Mode::Passthrough && s.model.is_none() {
                 return Err(PatchError::Conflict(
                     "segmentation is unavailable (no ONNX Runtime or model), only passthrough works"
@@ -401,6 +515,7 @@ impl Settings {
             check_size("output", out.width, out.height)?;
         }
         if let Some(o) = &patch.overlay {
+            Features::check(ft.maneki_neko, "maneki-neko")?;
             let ov = &mut s.overlay;
             for (name, v) in [("x", o.x), ("y", o.y)] {
                 if v.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
@@ -438,6 +553,7 @@ impl Settings {
             }
         }
         if let Some(d) = &patch.decoration {
+            Features::check(ft.face_decorations, "face decorations")?;
             if let Some(styles) = &d.styles {
                 if let Some(bad) = styles.iter().find(|st| !decorations::exists(st)) {
                     return Err(PatchError::Invalid(format!(
@@ -449,9 +565,35 @@ impl Settings {
                 styles.dedup();
                 s.decoration.styles = styles;
             }
-            s.decoration.debug = d.debug.unwrap_or(s.decoration.debug);
+            if let Some(debug) = d.debug {
+                Features::check(ft.face_debug, "face decoration debug")?;
+                s.decoration.debug = debug;
+            }
         }
         Ok(s)
+    }
+
+    /// The settings in effect: what the features switched off would do left out (the stored
+    /// settings keep them for when they're switched back on).
+    pub fn effective(mut self) -> Self {
+        let f = self.features;
+        if (self.mode == Mode::Blur && !f.blur) || (self.mode == Mode::Image && !f.background_image)
+        {
+            self.mode = Mode::Passthrough;
+        }
+        if !f.links() {
+            self.live_background = None;
+        }
+        if !f.maneki_neko {
+            self.overlay.enabled = false;
+        }
+        if !f.face_decorations {
+            self.decoration.styles.clear();
+        }
+        if !f.face_decorations || !f.face_debug {
+            self.decoration.debug = false;
+        }
+        self
     }
 
     /// Whether going from `self` to `new` needs the camera or output to be reopened.
@@ -850,6 +992,12 @@ pub(crate) mod tests {
             },
             overlay: OverlaySettings::default(),
             decoration: DecorationSettings::default(),
+            features: Features {
+                face_decorations: true,
+                face_debug: true,
+                model_choice: true,
+                ..Features::default()
+            },
         }
     }
     const ALL: &[ModelChoice] = &[ModelChoice::Rvm, ModelChoice::Mediapipe];
@@ -1108,6 +1256,125 @@ pub(crate) mod tests {
             assert!(matches!(
                 base().patched(&p(bad), ALL),
                 Err(PatchError::Invalid(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn features_switched_off_are_refused_and_have_no_effect() {
+        let on = Settings {
+            mode: Mode::Image,
+            has_background_image: true,
+            overlay: OverlaySettings {
+                enabled: true,
+                ..Default::default()
+            },
+            decoration: DecorationSettings {
+                styles: vec!["crown".into()],
+                debug: true,
+            },
+            live_background: Some(LiveBackground {
+                url: "https://x/a.jpg".into(),
+                refresh_minutes: 10,
+            }),
+            ..base()
+        };
+        assert_eq!(on.clone().effective(), on);
+        let off = on
+            .patched(
+                &SettingsPatch {
+                    features: Some(FeaturesPatch {
+                        blur: Some(false),
+                        background_image: Some(false),
+                        maneki_neko: Some(false),
+                        face_decorations: Some(false),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                ALL,
+            )
+            .unwrap();
+        // Kept for later, but not in effect.
+        assert_eq!((off.mode, off.overlay.enabled), (Mode::Image, true));
+        let eff = off.clone().effective();
+        assert_eq!(eff.mode, Mode::Passthrough);
+        assert!(!eff.overlay.enabled);
+        assert!(eff.decoration.styles.is_empty() && !eff.decoration.debug);
+        assert_eq!(eff.live_background, None);
+        // And refused.
+        let refused = |p: SettingsPatch| {
+            assert!(matches!(off.patched(&p, ALL), Err(PatchError::Conflict(_))));
+        };
+        for mode in [Mode::Blur, Mode::Image] {
+            refused(SettingsPatch {
+                mode: Some(mode),
+                ..Default::default()
+            });
+        }
+        refused(SettingsPatch {
+            overlay: Some(OverlayPatch::default()),
+            ..Default::default()
+        });
+        refused(SettingsPatch {
+            decoration: Some(DecorationPatch::default()),
+            ..Default::default()
+        });
+        // Switching one on and using it at once works.
+        let p = SettingsPatch {
+            features: Some(FeaturesPatch {
+                blur: Some(true),
+                ..Default::default()
+            }),
+            mode: Some(Mode::Blur),
+            ..Default::default()
+        };
+        assert_eq!(off.patched(&p, ALL).unwrap().effective().mode, Mode::Blur);
+        // Only the face detector's debug, the model choice, the title bar and the status panel
+        // are off by default.
+        assert_eq!(
+            Features::default(),
+            Features {
+                face_debug: false,
+                model_choice: false,
+                title_bar: false,
+                status_panel: false,
+                ..base().features
+            }
+        );
+        // Switched off: no debug, and the model can't be chosen (the one in use is kept).
+        let plain = Settings {
+            features: Features {
+                face_decorations: true,
+                ..Features::default()
+            },
+            decoration: DecorationSettings {
+                styles: vec!["crown".into()],
+                debug: true,
+            },
+            ..base()
+        };
+        let eff = plain.clone().effective();
+        assert_eq!(
+            (eff.decoration.styles.len(), eff.decoration.debug, eff.model),
+            (1, false, plain.model)
+        );
+        for p in [
+            SettingsPatch {
+                model: Some(ModelChoice::Mediapipe),
+                ..Default::default()
+            },
+            SettingsPatch {
+                decoration: Some(DecorationPatch {
+                    debug: Some(false),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ] {
+            assert!(matches!(
+                plain.patched(&p, ALL),
+                Err(PatchError::Conflict(_))
             ));
         }
     }
