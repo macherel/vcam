@@ -1,13 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 140">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 439.8 140">
   <!-- Copyright (C) 2026 Bruno Macherel
        SPDX-License-Identifier: GPL-3.0-or-later -->
-  <!-- Original artwork for vcam. Sits on top of the head. -->
+  <!-- Original artwork for vcam, unwrapped around the top of the head: x is the distance round
+       a head of radius 1.4 eye distances (100 units per eye distance), from -90° to +90°. -->
   <g stroke="#3b2a20" stroke-width="5" stroke-linejoin="round">
-    <path d="M28 136 L52 8 Q58 0 66 8 L132 112 Z" fill="#f2a65a"/>
-    <path d="M292 136 L268 8 Q262 0 254 8 L188 112 Z" fill="#f2a65a"/>
+    <path d="M 47.6 136.0 L 96.6 8.0 Q 105.6 0.0 116.9 8.0 L 191.7 112.0 Z" fill="#f2a65a"/>
+    <path d="M 392.3 136.0 L 343.3 8.0 Q 334.2 0.0 323.0 8.0 L 248.1 112.0 Z" fill="#f2a65a"/>
   </g>
-  <path d="M50 124 L62 34 L110 112 Z" fill="#f7b7c8"/>
-  <path d="M270 124 L258 34 L210 112 Z" fill="#f7b7c8"/>
-  <path d="M60 52 L66 70 M72 64 L72 84" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity="0.7"/>
-  <path d="M260 52 L254 70 M248 64 L248 84" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity="0.7"/>
+  <path d="M 93.4 124.0 L 111.4 34.0 L 168.8 112.0 Z" fill="#f7b7c8"/>
+  <path d="M 346.5 124.0 L 328.5 34.0 L 271.0 112.0 Z" fill="#f7b7c8"/>
+  <path d="M 108.5 52.0 L 116.9 70.0 M 124.8 64.0 L 124.8 84.0" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity="0.7"/>
+  <path d="M 331.3 52.0 L 323.0 70.0 M 315.1 64.0 L 315.1 84.0" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity="0.7"/>
 </svg>

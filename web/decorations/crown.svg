@@ -1,7 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 130">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 628.3 118">
   <!-- Copyright (C) 2026 Bruno Macherel
        SPDX-License-Identifier: GPL-3.0-or-later -->
-  <!-- Original artwork for vcam. Sits on top of the head. -->
+  <!-- Original artwork for vcam, unwrapped around the head: x is the distance round a head of
+       radius 1 eye distance (100 units per eye distance), all the way round (-180° to +180°),
+       the front at x=314.2. Sits on top of the head. -->
   <defs>
     <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#ffe680"/>
@@ -9,14 +11,26 @@
       <stop offset="1" stop-color="#b87a00"/>
     </linearGradient>
   </defs>
-  <path d="M14 118 L8 34 L58 74 L110 10 L162 74 L212 34 L206 118 Z"
+  <path d="M 0.0 107 L 0.0 9 L 39.3 67 L 78.5 31 L 117.8 67 L 157.1 9 L 196.3 67 L 235.6 31 L 274.9 67 L 314.2 9 L 353.4 67 L 392.7 31 L 432.0 67 L 471.2 9 L 510.5 67 L 549.8 31 L 589.0 67 L 628.3 9 L 628.3 107 Z"
         fill="url(#gold)" stroke="#7a4f00" stroke-width="5" stroke-linejoin="round"/>
-  <rect x="12" y="96" width="196" height="24" rx="6" fill="url(#gold)" stroke="#7a4f00" stroke-width="5"/>
-  <circle cx="8" cy="30" r="9" fill="#fff3b0" stroke="#7a4f00" stroke-width="3"/>
-  <circle cx="110" cy="8" r="9" fill="#fff3b0" stroke="#7a4f00" stroke-width="3"/>
-  <circle cx="212" cy="30" r="9" fill="#fff3b0" stroke="#7a4f00" stroke-width="3"/>
-  <ellipse cx="110" cy="108" rx="12" ry="9" fill="#e0245e" stroke="#7a1030" stroke-width="3"/>
-  <ellipse cx="62" cy="108" rx="9" ry="7" fill="#1da1f2" stroke="#0b4f7a" stroke-width="3"/>
-  <ellipse cx="158" cy="108" rx="9" ry="7" fill="#17bf63" stroke="#0a5c2f" stroke-width="3"/>
-  <path d="M110 40 L124 66 L110 84 L96 66 Z" fill="#e0245e" stroke="#7a1030" stroke-width="3" stroke-linejoin="round"/>
+  <rect x="0" y="87" width="628.3" height="22" rx="6" fill="url(#gold)" stroke="#7a4f00" stroke-width="5"/>
+  <circle cx="0.0" cy="7" r="8" fill="#fff3b0" stroke="#7a4f00" stroke-width="3"/>
+  <circle cx="78.5" cy="29" r="7" fill="#fff3b0" stroke="#7a4f00" stroke-width="3"/>
+  <circle cx="157.1" cy="7" r="8" fill="#fff3b0" stroke="#7a4f00" stroke-width="3"/>
+  <circle cx="235.6" cy="29" r="7" fill="#fff3b0" stroke="#7a4f00" stroke-width="3"/>
+  <circle cx="314.2" cy="7" r="8" fill="#fff3b0" stroke="#7a4f00" stroke-width="3"/>
+  <circle cx="392.7" cy="29" r="7" fill="#fff3b0" stroke="#7a4f00" stroke-width="3"/>
+  <circle cx="471.2" cy="7" r="8" fill="#fff3b0" stroke="#7a4f00" stroke-width="3"/>
+  <circle cx="549.8" cy="29" r="7" fill="#fff3b0" stroke="#7a4f00" stroke-width="3"/>
+  <circle cx="628.3" cy="7" r="8" fill="#fff3b0" stroke="#7a4f00" stroke-width="3"/>
+  <ellipse cx="0.0" cy="98" rx="11" ry="8" fill="#e0245e" stroke="#7a1030" stroke-width="3"/>
+  <ellipse cx="78.5" cy="98" rx="8" ry="6" fill="#1da1f2" stroke="#0b4f7a" stroke-width="3"/>
+  <ellipse cx="157.1" cy="98" rx="8" ry="6" fill="#17bf63" stroke="#0a5c2f" stroke-width="3"/>
+  <ellipse cx="235.6" cy="98" rx="8" ry="6" fill="#1da1f2" stroke="#0b4f7a" stroke-width="3"/>
+  <ellipse cx="314.2" cy="98" rx="11" ry="8" fill="#e0245e" stroke="#7a1030" stroke-width="3"/>
+  <ellipse cx="392.7" cy="98" rx="8" ry="6" fill="#1da1f2" stroke="#0b4f7a" stroke-width="3"/>
+  <ellipse cx="471.2" cy="98" rx="8" ry="6" fill="#17bf63" stroke="#0a5c2f" stroke-width="3"/>
+  <ellipse cx="549.8" cy="98" rx="8" ry="6" fill="#1da1f2" stroke="#0b4f7a" stroke-width="3"/>
+  <ellipse cx="628.3" cy="98" rx="11" ry="8" fill="#e0245e" stroke="#7a1030" stroke-width="3"/>
+  <path d="M 314.2 37 L 327.2 60 L 314.2 77 L 301.2 60 Z" fill="#e0245e" stroke="#7a1030" stroke-width="3" stroke-linejoin="round"/>
 </svg>

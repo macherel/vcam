@@ -309,8 +309,10 @@ on or takes it off, so you can wear several at once (a crown with sunglasses and
 "Off" takes them all off. They're sized to your face, follow it when you move closer or
 further away, and turn when you tilt your head. The beard and the mustache also follow your head tilting
 back or forward, and they all follow your head turning left or right: the
-ears, crown, glasses, mustache and beard wrap around it (the beard reaching to your ears), and
-pointed hats stay over the middle of your head. Everyone in the picture gets them (up to four
+ears, crown, mustache and beard are drawn unwrapped around the head, like a label
+peeled off a can, so they turn with it and show their sides (the beard reaches your ears, the
+crown goes all the way round), the glasses are a rigid, gently curved frame on the bridge of
+your nose with temples back to your ears, and pointed hats stay over the middle of your head. Everyone in the picture gets them (up to four
 faces). They're drawn on top of everything, headwear first, and they work in every mode,
 including passthrough.
 

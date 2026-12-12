@@ -43,14 +43,27 @@ struct Builtin {
 /// How a decoration follows the head turning left or right.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Wrap {
-    /// Laid on the head at its size: the side turning away narrows and the other side widens
-    /// (glasses, a mustache).
-    OnHead,
-    /// Laid on the head and stretched so its edges go round to the ears (a beard).
-    ToEars,
+    /// Drawn unwrapped around the head, like a label peeled off a can: the artwork's width is
+    /// the distance round it, `span` radians on either side of the anchor, on a head of
+    /// `radius` eye distances when the head's is [`HEAD_RADIUS`]. So it can go round the sides
+    /// of the head (a beard up to the ears, all round for a crown); the side turning away
+    /// narrows and the other side widens.
+    Around { span: f32, radius: f32, on: Ring },
     /// Kept flat, over the middle of the head rather than the front of the face: looks the same
     /// from every side (a pointed hat).
     OverHead,
+    /// A pair of glasses: a rigid, gently curved frame on the bridge of the nose, and straight
+    /// temples from its hinges back to the ears. See [`GLASSES_FRONT`].
+    Glasses,
+}
+
+/// What an unwrapped decoration goes round.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ring {
+    /// The face, at the decoration's anchor (the mouth, sticking out from the head).
+    Face,
+    /// The skull, round the middle of the head (worn on top of it).
+    Skull,
 }
 
 /// Points of the face a decoration can be attached to.
@@ -63,17 +76,54 @@ enum FacePoint {
     NoseToMouth(f32),
 }
 
+/// Unwrapped artwork going `degrees` round either side of the head, at `radius` eye distances.
+const fn around(degrees: f32, radius: f32, on: Ring) -> Wrap {
+    Wrap::Around {
+        span: degrees * std::f32::consts::PI / 180.0,
+        radius,
+        on,
+    }
+}
+
+/// The width of unwrapped artwork, in eye distances.
+const fn unwrapped_width(wrap: Wrap) -> f32 {
+    match wrap {
+        Wrap::Around { span, radius, .. } => 2.0 * span * radius,
+        Wrap::OverHead | Wrap::Glasses => 0.0,
+    }
+}
+
+const CAT_EARS: Wrap = around(90.0, 1.4, Ring::Skull);
+const CROWN: Wrap = around(180.0, 1.0, Ring::Skull);
+/// Just past the ears.
+/// Just past the ears.
+/// The glasses' frame is curved round this radius (eye distances): flatter than the head, so
+/// the lens turning toward the camera does not widen. The artwork's x is the distance round it,
+/// then along the temples.
+const GLASSES_FRONT: f32 = 2.5;
+/// Where the hinges are, round the frame from the bridge (eye distances).
+const GLASSES_HINGE: f32 = 1.0616;
+/// How long the temples are drawn, from the hinge to the ear (eye distances); past it they hook
+/// down behind the ear.
+const GLASSES_TEMPLE: f32 = 1.0;
+/// The glasses' artwork width (eye distances).
+const GLASSES_WIDTH: f32 = 4.42;
+/// Just past the ears.
+const BEARD: Wrap = around(100.0, 1.25, Ring::Face);
+/// Round the lower face, narrower than the head.
+const MUSTACHE: Wrap = around(65.0, 0.85, Ring::Face);
+
 /// In drawing order (several can be worn at once): headwear first, then the face.
 const BUILTIN: [Builtin; 7] = [
     Builtin {
         id: "cat-ears",
         name: "Cat ears",
         svg: include_str!("../web/decorations/cat-ears.svg"),
-        width: 3.2,
+        width: unwrapped_width(CAT_EARS),
         anchor: [0.5, 0.9],
         at: [0.0, -0.95],
         from: FacePoint::Eyes,
-        wrap: Wrap::OnHead,
+        wrap: CAT_EARS,
     },
     Builtin {
         id: "party-hat",
@@ -89,11 +139,11 @@ const BUILTIN: [Builtin; 7] = [
         id: "crown",
         name: "Crown",
         svg: include_str!("../web/decorations/crown.svg"),
-        width: 2.0,
-        anchor: [0.5, 0.95],
+        width: unwrapped_width(CROWN),
+        anchor: [0.5, 110.0 / 118.0],
         at: [0.0, -1.1],
         from: FacePoint::Eyes,
-        wrap: Wrap::OnHead,
+        wrap: CROWN,
     },
     Builtin {
         id: "santa-hat",
@@ -109,31 +159,31 @@ const BUILTIN: [Builtin; 7] = [
         id: "sunglasses",
         name: "Sunglasses",
         svg: include_str!("../web/decorations/sunglasses.svg"),
-        width: 2.3,
-        anchor: [0.5, 38.0 / 84.0],
+        width: GLASSES_WIDTH,
+        anchor: [0.5, 0.4],
         at: [0.0, 0.0],
         from: FacePoint::Eyes,
-        wrap: Wrap::OnHead,
+        wrap: Wrap::Glasses,
     },
     Builtin {
         id: "santa-beard",
         name: "Santa beard",
         svg: include_str!("../web/decorations/santa-beard.svg"),
-        width: 2.1,
-        anchor: [0.5, 0.35],
+        width: unwrapped_width(BEARD),
+        anchor: [0.5, 0.3],
         at: [0.0, 0.0],
         from: FacePoint::NoseToMouth(1.0),
-        wrap: Wrap::ToEars,
+        wrap: BEARD,
     },
     Builtin {
         id: "mustache",
         name: "Mustache",
         svg: include_str!("../web/decorations/mustache.svg"),
-        width: 1.5,
+        width: unwrapped_width(MUSTACHE),
         anchor: [0.5, 0.35],
         at: [0.0, 0.0],
-        from: FacePoint::NoseToMouth(0.4),
-        wrap: Wrap::OnHead,
+        from: FacePoint::NoseToMouth(0.6),
+        wrap: MUSTACHE,
     },
 ];
 
@@ -293,32 +343,195 @@ impl Level {
 /// moves aside by this times the sine of the turn.
 const NOSE_DEPTH: f32 = 0.8;
 
-/// How a decoration worn on a head of radius `radius` (frame pixels) turned by `turn` (radians,
-/// toward the right of the picture) looks: maps a point's distance along the eye line from the
-/// anchor, in the picture, to its distance in the flat artwork. A cylinder seen from the front
-/// has the artwork's shape, so a point at `u` in it sits at angle `asin(u / radius)`; turned, it
-/// shows at `radius * (sin(angle + turn) - sin(turn))` from the anchor (itself on the cylinder).
-/// The side turning away shrinks, the other one grows. Also returns how squarely that point
-/// faces the camera (1 facing, 0 seen edge on). `None`: past the edge of the head, or a point of
-/// its back (the artwork only covers the front).
-fn unwrap(along: f32, radius: f32, turn: f32) -> Option<(f32, f32)> {
-    let s = along / radius + turn.sin();
-    if s.abs() > 1.0 {
-        return None;
-    }
-    let angle = s.asin() - turn;
-    (angle.abs() <= std::f32::consts::FRAC_PI_2)
-        .then(|| (radius * angle.sin(), (1.0 - s * s).sqrt()))
+/// How much deeper a head is, front to back, than wide.
+const HEAD_DEPTH: f32 = 1.25;
+/// A typical head's half width, in eye distances: what the radius of unwrapped artwork
+/// ([`Wrap::Around`]) is relative to.
+const HEAD_RADIUS: f32 = 1.25;
+/// Below this (see [`round_head`]), the side of a wrapped decoration turning away fades out:
+/// seen edge on, it would squeeze into a thin streak along the edge of the head.
+const EDGE_ON: f32 = 0.6;
+
+/// The head as the picture shows it, seen from above: an ellipse turned toward the right of the
+/// picture by an angle of cosine `c` and sine `s`, `rx` frame pixels wide on either side and
+/// `rz` deep, measured from a point at its front.
+#[derive(Clone, Copy, Debug)]
+struct Head {
+    c: f32,
+    s: f32,
+    rx: f32,
+    rz: f32,
 }
 
-/// Below this (see [`unwrap`]), the side of a wrapped decoration turning away fades out: seen
-/// edge on, it would squeeze into a thin streak along the edge of the head.
-const EDGE_ON: f32 = 0.6;
-/// How far round the head a wrapped decoration's edges go: nearly to the ears.
-const EDGE_ANGLE: f32 = 1.45;
-/// Where the outline of a wrapped decoration's artwork (the beard's sideburns) reaches, as a
-/// fraction of its half width.
-const DRAWN_EDGE: f32 = 0.9;
+impl Head {
+    /// The head of `pose`, from its front at `front` (frame pixels): the turn from the nose tip
+    /// moving aside from between the eyes, the size from the ears. A point of it at angle `a`
+    /// shows at `rx c sin(a) + rz s (cos(a) - 1)` from the front, so the ears (±90°) at
+    /// `±rx c - rz s`; the one turned toward the camera is the one to trust; facing it, both are.
+    fn of(pose: &Pose, front: [f32; 2]) -> Head {
+        let (cos, sin) = (pose.roll.cos(), pose.roll.sin());
+        let along = |p: [f32; 2], from: [f32; 2]| (p[0] - from[0]) * cos + (p[1] - from[1]) * sin;
+        let aside = along(pose.nose, [pose.x, pose.y]);
+        let turn = (aside / (NOSE_DEPTH * pose.eye_dist))
+            .clamp(-0.9, 0.9)
+            .asin();
+        let (c, s) = (turn.cos(), turn.sin());
+        let width = |e: [f32; 2]| along(e, front).abs() / (c + HEAD_DEPTH * s.abs());
+        let toward_left = (0.5 + turn * 2.0).clamp(0.0, 1.0);
+        let rx = (width(pose.ears[0]) * toward_left + width(pose.ears[1]) * (1.0 - toward_left))
+            .clamp(0.8 * pose.eye_dist, 2.0 * pose.eye_dist);
+        Head {
+            c,
+            s,
+            rx,
+            rz: rx * HEAD_DEPTH,
+        }
+    }
+
+    /// The same head, `scale` times as big, round the same middle.
+    fn scaled(self, scale: f32) -> Head {
+        Head {
+            rx: self.rx * scale,
+            rz: self.rz * scale,
+            ..self
+        }
+    }
+}
+
+/// Where a point of `head` shows, `along` the eye line from its front: returns its angle round
+/// the head from the front, and how squarely it faces the camera (1 facing, 0 seen edge on).
+/// `None`: past the edge of the head. Facing the camera, the point at angle `a` shows at
+/// `rx sin(a)`; turned, the side turning away shrinks, the other one grows.
+fn round_head(along: f32, head: Head) -> Option<(f32, f32)> {
+    let (a, b) = (head.rx * head.c, head.rz * head.s);
+    // a sin(angle) + b cos(angle) - b = along
+    let m = a.hypot(b);
+    let v = (along + b) / m;
+    (v.abs() <= 1.0).then(|| (v.asin() - b.atan2(a), (1.0 - v * v).sqrt()))
+}
+
+/// How a decoration is bent to follow the head turning: maps a point's distance along the eye
+/// line from its anchor, in the picture, to the one in the artwork (both in frame pixels), with
+/// an opacity.
+#[derive(Clone, Debug)]
+enum Bend {
+    Flat,
+    Round {
+        head: Head,
+        span: f32,
+        half: f32,
+    },
+    /// Sampled from left to right across the artwork (see [`glasses`]).
+    Glasses(Box<[Seen; GLASSES_SAMPLES]>),
+}
+
+impl Bend {
+    fn map(&self, along: f32) -> Option<(f32, f32)> {
+        match self {
+            Bend::Flat => Some((along, 1.0)),
+            &Bend::Round { head, span, half } => {
+                let (angle, facing) = round_head(along, head)?;
+                Some((angle / span * half, edge(along, head, facing)))
+            }
+            Bend::Glasses(seen) => {
+                // The part nearest the camera, among those facing it, that shows there.
+                let mut best: Option<(f32, f32, f32)> = None;
+                for pair in seen.windows(2) {
+                    let (p, q) = (pair[0], pair[1]);
+                    let (lo, hi) = (p.along.min(q.along), p.along.max(q.along));
+                    if along < lo || along > hi || hi - lo < 1e-6 {
+                        continue;
+                    }
+                    let t = (along - p.along) / (q.along - p.along);
+                    let mix = |a: f32, b: f32| a + (b - a) * t;
+                    let (depth, facing) = (mix(p.depth, q.depth), mix(p.facing, q.facing));
+                    if facing > 0.0 && best.is_none_or(|b| depth > b.1) {
+                        best = Some((mix(p.u, q.u), depth, facing));
+                    }
+                }
+                best.map(|(u, _, facing)| (u, (facing / EDGE_ON).min(1.0)))
+            }
+        }
+    }
+
+    /// How far from the anchor, along the eye line, the decoration can show.
+    fn reach(&self, flat: f32) -> f32 {
+        match self {
+            Bend::Flat => flat,
+            Bend::Round { head, .. } => head.rx + 2.0 * head.rz,
+            Bend::Glasses(seen) => seen.iter().map(|p| p.along.abs()).fold(0.0, f32::max),
+        }
+    }
+}
+
+/// The opacity of a point of a decoration bent round `head`, `along` the eye line from its
+/// front, facing the camera this squarely (see [`round_head`]): only the side turning away
+/// squeezes into a streak; facing the camera, the edges stay.
+/// A point of the glasses as seen: where it shows along the eye line from the bridge, how near
+/// the camera it is, how squarely it faces it, all for the artwork's column `u` (frame pixels
+/// from the bridge).
+#[derive(Clone, Copy, Debug, Default)]
+struct Seen {
+    along: f32,
+    depth: f32,
+    facing: f32,
+    u: f32,
+}
+
+const GLASSES_SAMPLES: usize = 97;
+
+/// The glasses on `head` (turned by its `c`, `s`), from the bridge: the front curved round
+/// [`GLASSES_FRONT`], the temples straight from its hinges to the ears, which are `head.rx` to
+/// either side of the head's middle, `head.rz` behind its front. `half` is half the artwork's
+/// width, in frame pixels.
+fn glasses(pose: &Pose, head: Head, half: f32) -> [Seen; GLASSES_SAMPLES] {
+    let e = pose.eye_dist;
+    let (r, hinge, temple) = (GLASSES_FRONT * e, GLASSES_HINGE * e, GLASSES_TEMPLE * e);
+    let (c, s) = (head.c, head.s);
+    // Head coordinates (x to the right of the picture, z toward the camera when facing it) of
+    // the frame round the bridge at `arc`, and its outward normal.
+    let front = |arc: f32| {
+        let a = arc / r;
+        ([r * a.sin(), r * (a.cos() - 1.0)], [a.sin(), a.cos()])
+    };
+    std::array::from_fn(|i| {
+        let u = half * (2.0 * i as f32 / (GLASSES_SAMPLES - 1) as f32 - 1.0);
+        let ([x, z], [nx, nz]) = if u.abs() <= hinge {
+            front(u)
+        } else {
+            let side = u.signum();
+            let (at, _) = front(side * hinge);
+            let ear = [side * head.rx, -head.rz];
+            let (dx, dz) = (ear[0] - at[0], ear[1] - at[1]);
+            let t = (u.abs() - hinge) / temple;
+            let n = dx.hypot(dz).max(1e-6);
+            // Outward: away from the head's middle.
+            (
+                [at[0] + dx * t, at[1] + dz * t],
+                [-side * dz / n, side * dx / n],
+            )
+        };
+        Seen {
+            along: x * c + z * s,
+            depth: z * c - x * s,
+            facing: nz * c - nx * s,
+            u,
+        }
+    })
+}
+
+fn edge(along: f32, head: Head, facing: f32) -> f32 {
+    let away = if along * head.s > 0.0 {
+        (head.s.abs() / 0.3).min(1.0)
+    } else {
+        0.0
+    };
+    1.0 - away * (1.0 - (facing / EDGE_ON).min(1.0))
+}
+
+/// How far in front of the eyes the bridge of the nose, where glasses rest, is: as a fraction of
+/// how far the nose tip is ([`NOSE_DEPTH`]). It moves aside with the nose when the head turns.
+const BRIDGE: f32 = 0.5;
 
 fn draw_on_face(yuyv: &mut [u8], w: usize, h: usize, sprites: &Sprites, b: &Builtin, pose: &Pose) {
     let width = b.width * pose.eye_dist;
@@ -343,62 +556,58 @@ fn draw_on_face(yuyv: &mut [u8], w: usize, h: usize, sprites: &Sprites, b: &Buil
             pose.nose[1] + (pose.mouth[1] - pose.nose[1]) * t,
         ),
     };
-    // The head turning: the nose tip moves aside from between the eyes.
-    let (radius, turn) = {
-        let aside = (pose.nose[0] - pose.x) * cos + (pose.nose[1] - pose.y) * sin;
-        let turn = (aside / (NOSE_DEPTH * pose.eye_dist))
-            .clamp(-0.9, 0.9)
-            .asin();
-        // The head's radius, from the ears: on a head turned by `turn`, they show at
-        // `radius * (±cos(turn) - sin(turn))` from the front of the face (where the decoration
-        // is attached). The ear turned toward the camera is the one to trust; facing it, both are.
-        let from_front = |e: [f32; 2]| ((e[0] - ox) * cos + (e[1] - oy) * sin).abs();
-        let (c, s) = (turn.cos(), turn.sin().abs());
-        let left = from_front(pose.ears[0]) / (c + s);
-        let right = from_front(pose.ears[1]) / (c + s);
-        let toward_left = (0.5 + turn * 2.0).clamp(0.0, 1.0);
-        let radius = left * toward_left + right * (1.0 - toward_left);
-        (radius, turn)
-    };
     let half = width * 0.5;
-    let wrap = match b.wrap {
-        Wrap::OnHead | Wrap::ToEars => {
-            // At least as wide as the artwork, so all of it fits on the head.
-            let radius = radius.clamp(half, half * 1.8);
-            // The artwork's own radius: at its size, or with its edges round to the ears.
-            let flat = match b.wrap {
-                Wrap::ToEars => half * DRAWN_EDGE / EDGE_ANGLE.sin(),
-                _ => radius,
-            };
-            Some((radius, turn, flat))
+    let eyes = [pose.x, pose.y];
+    // Moves the anchor along the eye line.
+    let mut shift = |by: f32| {
+        ox += by * cos;
+        oy += by * sin;
+    };
+    let bend = match b.wrap {
+        Wrap::Around {
+            span,
+            radius,
+            on: Ring::Face,
+        } => Bend::Round {
+            head: Head::of(pose, [ox, oy]).scaled(radius / HEAD_RADIUS),
+            span,
+            half,
+        },
+        Wrap::Around {
+            span,
+            radius,
+            on: Ring::Skull,
+        } => {
+            // Round the middle of the head: its front is that much further back (or forward),
+            // which shows when the head turns.
+            let head = Head::of(pose, eyes);
+            let ring = head.scaled(radius / HEAD_RADIUS);
+            shift((ring.rz - head.rz) * head.s);
+            Bend::Round {
+                head: ring,
+                span,
+                half,
+            }
+        }
+        Wrap::Glasses => {
+            // On the bridge of the nose, which moves aside with it.
+            let aside = (pose.nose[0] - pose.x) * cos + (pose.nose[1] - pose.y) * sin;
+            shift(aside * BRIDGE);
+            Bend::Glasses(Box::new(glasses(pose, Head::of(pose, [ox, oy]), half)))
         }
         Wrap::OverHead => {
-            // Over the middle of the head, which is behind the face: it shows this far aside.
-            let back = radius.clamp(0.8 * pose.eye_dist, 2.0 * pose.eye_dist) * turn.sin();
-            ox -= back * cos;
-            oy -= back * sin;
-            None
+            // Over the middle of the head, which is behind the face.
+            let head = Head::of(pose, eyes);
+            shift(-head.rz * head.s);
+            Bend::Flat
         }
     };
     let (px, py) = (ox + ax * cos - ay * sin, oy + ax * sin + ay * cos);
     let (sx, sy) = (b.anchor[0] * level.w as f32, b.anchor[1] * level.h as f32);
     // From the artwork's column as seen in the frame to the one to sample, and its opacity.
-    let column = |qx: f32| match wrap {
-        None => (qx, 1.0),
-        Some((radius, turn, flat)) => match unwrap((qx - sx) * k, radius, turn) {
-            Some((u, facing)) => {
-                // Only the side turning away squeezes into a streak; facing the camera, the
-                // edges stay.
-                let away = if (qx - sx) * turn > 0.0 {
-                    (turn.abs() / 0.3).min(1.0)
-                } else {
-                    0.0
-                };
-                let edge = 1.0 - away * (1.0 - (facing / EDGE_ON).min(1.0));
-                (sx + u * flat / radius / k, edge)
-            }
-            None => (f32::MIN, 0.0),
-        },
+    let column = |qx: f32| match bend.map((qx - sx) * k) {
+        Some((u, alpha)) => (sx + u / k, alpha),
+        None => (f32::MIN, 0.0),
     };
     // Frame -> sprite: q = anchor + R(-roll) (p - face point) / k.
     let to_sprite = |x: f32, y: f32| {
@@ -413,10 +622,10 @@ fn draw_on_face(yuyv: &mut [u8], w: usize, h: usize, sprites: &Sprites, b: &Buil
         let (dx, dy) = ((x - sx) * k, (y - sy) * k);
         (px + dx * cos - dy * sin, py + dx * sin + dy * cos)
     };
-    // Wrapped, the side turned toward the camera can grow up to twice the radius.
-    let (left, right) = match wrap {
-        None => (0.0, level.w as f32),
-        Some((radius, ..)) => (sx - 2.0 * radius / k, sx + 2.0 * radius / k),
+    let reach = bend.reach(half) / k;
+    let (left, right) = match bend {
+        Bend::Flat => (0.0, level.w as f32),
+        _ => (sx - reach, sx + reach),
     };
     let corners = [
         to_frame(left, 0.0),
@@ -741,7 +950,8 @@ mod tests {
             roll: 0.0,
             nose: [100.0, 76.0],
             mouth: [100.0, 92.0],
-            ears: [[0.0, 0.0]; 2],
+            // A head 1.25 eye distances round.
+            ears: [[62.5, 60.0], [137.5, 60.0]],
             alpha: 1.0,
         };
         let mut f = grey(w, h);
@@ -766,6 +976,7 @@ mod tests {
                 // Down the face is now left in the picture.
                 nose: [84.0, 60.0],
                 mouth: [68.0, 60.0],
+                ears: [[100.0, 22.5], [100.0, 97.5]],
                 ..pose
             },
         );
@@ -790,7 +1001,7 @@ mod tests {
             roll: 0.0,
             nose: [160.0, 84.0],
             mouth: [160.0, 108.0],
-            ears: [[0.0, 0.0]; 2],
+            ears: [[110.0, 70.0], [210.0, 70.0]],
             alpha: 1.0,
         };
         // Head tilted back: nose and mouth come up toward the eyes in the picture.
@@ -807,24 +1018,31 @@ mod tests {
         };
         let (t_level, t_back) = (top(&level), top(&back));
         assert!((86..=96).contains(&t_level), "{t_level}");
-        assert!((66..=76).contains(&t_back), "{t_back}");
+        assert!((64..=76).contains(&t_back), "{t_back}");
     }
 
     #[test]
-    fn wrapping_follows_the_head_turning() {
-        // Facing the camera: the artwork as drawn.
-        for a in [-50.0, -10.0, 0.0, 30.0] {
-            assert!((unwrap(a, 60.0, 0.0).unwrap().0 - a).abs() < 1e-3);
+    fn points_round_a_turned_head() {
+        let head = |turn: f32| Head {
+            c: turn.cos(),
+            s: turn.sin(),
+            rx: 60.0,
+            rz: 75.0,
+        };
+        // Facing the camera: a point at angle a shows at rx * sin(a).
+        for a in [-1.2f32, -0.3, 0.0, 0.8] {
+            let (angle, facing) = round_head(60.0 * a.sin(), head(0.0)).unwrap();
+            assert!((angle - a).abs() < 1e-3 && (facing - a.cos()).abs() < 1e-3);
         }
-        // Turned right: the right side shrinks (a point shows nearer the anchor than drawn),
-        // the left side grows, and what's past the edge of the head is gone.
-        let turn = 0.5;
-        assert!(unwrap(20.0, 60.0, turn).unwrap().0 > 20.0);
-        assert!(unwrap(-30.0, 60.0, turn).unwrap().0 > -30.0);
-        assert_eq!(unwrap(40.0, 60.0, turn), None);
-        assert!(unwrap(-80.0, 60.0, turn).is_some());
-        // The back of the head doesn't show the front's artwork again.
-        assert_eq!(unwrap(-115.0, 60.0, turn), None);
+        // Turned right by 0.5: the front of the face is at the anchor; the left ear shows at
+        // -(rx cos + rz sin); the right side of the head narrows, its edge closer than rx.
+        let turned = head(0.5);
+        assert!(round_head(0.0, turned).unwrap().0.abs() < 1e-3);
+        let ear = -(60.0 * 0.5f32.cos() + 75.0 * 0.5f32.sin());
+        let (left, _) = round_head(ear, turned).unwrap();
+        assert!((left + std::f32::consts::FRAC_PI_2).abs() < 0.01, "{left}");
+        assert!(round_head(20.0, turned).is_some());
+        assert_eq!(round_head(40.0, turned), None);
     }
 
     #[test]
@@ -864,7 +1082,7 @@ mod tests {
         let (tl, tr) = extent(&turned);
         assert!(tl > fl + 5.0 && tr < fr - 10.0, "{tl} {tr} vs {fl} {fr}");
         // Round toward the ear turned to the camera, 60 px from the mouth.
-        assert!(tl > 45.0 && tl < 64.0, "{tl}");
+        assert!(tl > 50.0 && tl < 68.0, "{tl}");
     }
 
     #[test]
@@ -894,14 +1112,16 @@ mod tests {
                 draw_on_face(&mut f, w, h, &sprites, b, p);
                 let cols: Vec<usize> = (0..w).filter(|&x| touched(&f, w, 0..h, x..x + 1)).collect();
                 let cx = match b.from {
-                    FacePoint::Eyes => p.x,
+                    // On the bridge of the nose.
+                    FacePoint::Eyes => p.x + (p.nose[0] - p.x) * BRIDGE,
                     FacePoint::NoseToMouth(t) => p.nose[0] + (p.mouth[0] - p.nose[0]) * t,
                 };
                 (cx - cols[0] as f32, *cols.last().unwrap() as f32 - cx)
             };
-            // Facing the camera: as drawn, b.width eye distances wide.
+            // Facing the camera: the glasses' temples go round to the ears, 48 px away; the
+            // mustache is 1.5 eye distances wide.
             let (fl, fr) = extent(&facing);
-            let drawn = b.width * 40.0;
+            let drawn = if id == "sunglasses" { 96.0 } else { 60.0 };
             assert!(
                 (fl + fr - drawn).abs() < drawn * 0.1,
                 "{id}: {fl} + {fr} vs {drawn}"
