@@ -1,8 +1,8 @@
 # vcam
 
-A virtual webcam for Linux that reads your real camera, finds you in the picture, and blurs or
-replaces the background. Any app (Zoom, Teams, Meet in Chrome or Firefox, OBS…) can pick it like
-a normal camera. A Windows 11 version is in progress: see [Windows](#windows-experimental).
+A virtual webcam for Linux and Windows 11 that reads your real camera, finds you in the picture,
+and blurs or replaces the background. Any app (Zoom, Teams, Meet in Chrome or Firefox, OBS…) can
+pick it like a normal camera. On Windows, see [Windows](#windows).
 
 | Camera | Blur | Background image |
 |---|---|---|
@@ -89,11 +89,10 @@ its service. Your settings stay in `~/.config/vcam`; delete that folder too to s
 **Working on vcam while the service runs**: stop the service first (`systemctl --user stop vcam`).
 Otherwise two vcams fight over the camera and the virtual camera.
 
-## Windows (experimental)
+## Windows
 
-vcam also builds for Windows 11, where the camera is read through Media Foundation and VCam is a
-Windows virtual camera (`MFCreateVirtualCamera`, which Windows 10 doesn't have). **It has not been
-tested on Windows yet**: it builds and passes its checks, but expect rough edges.
+vcam also runs on Windows 11, where the camera is read through Media Foundation and VCam is a
+Windows virtual camera (`MFCreateVirtualCamera`, which Windows 10 doesn't have).
 
 The virtual camera's frames are served by a small DLL,
 [crates/vcam-camera-windows](crates/vcam-camera-windows), which the Windows Camera Frame Server
@@ -669,7 +668,7 @@ it never lags behind the image. The cost is about one frame of extra latency.
     v4l2loopback can end up advertising no capabilities after a `write()`-based producer exits.
   - **Windows** ([mediafoundation.rs](src/output/mediafoundation.rs)): registers VCam for as long
     as vcam runs and copies each frame into the memory its DLL reads (see
-    [Windows](#windows-experimental)).
+    [Windows](#windows)).
 
 ## Debugging
 
