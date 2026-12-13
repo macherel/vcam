@@ -700,6 +700,10 @@ it never lags behind the image. The cost is about one frame of extra latency.
   ONNX Runtime was linked, which needs glibc ≥ 2.38. vcam uses `load-dynamic` with the library from
   `scripts/fetch-onnxruntime.sh` instead. Keep the `ort` features in `Cargo.toml` as they are.
 
+## Contributing
+
+Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 Copyright (C) 2026 Bruno Macherel
