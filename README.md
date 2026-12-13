@@ -581,7 +581,9 @@ delete the folder.
 
 `--http ADDR` changes the address (default `127.0.0.1:8137`) and `--no-http` disables the server.
 The API has no authentication, so keep it on `127.0.0.1`. vcam warns if it listens on another
-address.
+address. It only answers requests addressed to `localhost` or an IP address (403 otherwise), so
+that a web page can't reach it through a domain of its own that points to 127.0.0.1 (DNS
+rebinding).
 
 ## Sharing with colleagues
 

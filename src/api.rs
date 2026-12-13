@@ -279,6 +279,47 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .nest("/api", api)
         .merge(SwaggerUi::new("/docs").url("/api/openapi.json", ApiDoc::openapi()))
         .with_state(shared)
+        .layer(axum::middleware::from_fn(check_host))
+}
+
+/// Refuses requests addressed to vcam by a domain name other than `localhost`. Without it, a web
+/// page could point its own domain at 127.0.0.1 (DNS rebinding), then read the camera preview and
+/// change the settings through the API, as if it were the web UI. IP addresses stay allowed, for
+/// `--http` on another address; requests without a `Host` (not from a browser) too.
+async fn check_host(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .map(|h| h.to_str().unwrap_or(""))
+        .or_else(|| req.uri().authority().map(|a| a.as_str()));
+    if let Some(host) = host
+        && !host_allowed(host)
+    {
+        log::warn!("refused a request for host {host:?}: open vcam at http://127.0.0.1:<port>/");
+        return error(
+            StatusCode::FORBIDDEN,
+            "vcam only answers requests for localhost or an IP address, such as 127.0.0.1",
+        );
+    }
+    next.run(req).await
+}
+
+/// Whether a `Host` header names `localhost` or an IP address, with or without a port.
+fn host_allowed(host: &str) -> bool {
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        // [IPv6]:port
+        match rest.split_once(']') {
+            Some((ip, port)) if port.is_empty() || port.starts_with(':') => ip,
+            _ => return false,
+        }
+    } else {
+        match host.rsplit_once(':') {
+            Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+            Some(_) => return false,
+            None => host,
+        }
+    };
+    name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok()
 }
 
 /// One of the web UI's style sheets or scripts.
@@ -1280,6 +1321,58 @@ mod tests {
             .await
             .unwrap();
         (status, body.to_vec())
+    }
+
+    #[test]
+    fn hosts_allowed() {
+        for ok in [
+            "127.0.0.1:8137",
+            "127.0.0.1",
+            "localhost:8137",
+            "LOCALHOST",
+            "[::1]:8137",
+            "[::1]",
+            "192.168.1.20:8137",
+        ] {
+            assert!(host_allowed(ok), "{ok}");
+        }
+        for bad in [
+            "evil.example:8137",
+            "evil.example",
+            "localhost.evil.example:8137",
+            "127.0.0.1.nip.io:8137",
+            "127.0.0.1:80x",
+            "[::1",
+            "[::1]x",
+            "",
+        ] {
+            assert!(!host_allowed(bad), "{bad}");
+        }
+    }
+
+    /// A page served from another domain that resolves to 127.0.0.1 (DNS rebinding) gets nothing.
+    #[tokio::test]
+    async fn other_hosts_are_refused() {
+        let app = router(shared());
+        let get = |path: &str, host: Option<&str>| {
+            let mut req = Request::get(path);
+            if let Some(h) = host {
+                req = req.header("host", h);
+            }
+            req.body(Body::empty()).unwrap()
+        };
+        for path in ["/", "/api/config", "/api/preview", "/docs/"] {
+            let (st, _) = call(&app, get(path, Some("evil.example:8137"))).await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "{path}");
+        }
+        let mut change = patch(r#"{"blur_radius": 3}"#);
+        change
+            .headers_mut()
+            .insert("host", HeaderValue::from_static("evil.example:8137"));
+        assert_eq!(call(&app, change).await.0, StatusCode::FORBIDDEN);
+        for host in [Some("127.0.0.1:8137"), Some("localhost:8137"), None] {
+            assert_eq!(call(&app, get("/api/config", host)).await.0, StatusCode::OK);
+        }
     }
 
     fn patch(json: &str) -> Request<Body> {
