@@ -4,6 +4,8 @@ A virtual webcam for Linux and Windows 11 that reads your real camera, finds you
 and blurs or replaces the background. Any app (Zoom, Teams, Meet in Chrome or Firefox, OBS…) can
 pick it like a normal camera. On Windows, see [Windows](#windows).
 
+![A 15-second demo: the camera's picture, then the background blurred, replaced by a beach, with two maneki-neko stickers, and with sunglasses and a mustache that follow the face](docs/screenshots/demo.webp)
+
 | Camera | Blur | Background image |
 |---|---|---|
 | ![The camera's picture: a person on a sofa in a living room](docs/screenshots/camera.jpg) | ![The same picture with the room blurred](docs/screenshots/blur.jpg) | ![The same person in front of a beach](docs/screenshots/background-image.jpg) |
