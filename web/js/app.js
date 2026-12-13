@@ -3,7 +3,45 @@
 
 // Starting the page; fitting the app window.
 
-"use strict";
+import { api, dragging, render, setConfig, setRenderer, setStatus } from "./core.js";
+import { followLanguage } from "./language.js";
+import { renderBackground, renderLive } from "./background.js";
+import { loadFavorites, renderFavorites } from "./favorites.js";
+import { loadDecorations, renderDecoration } from "./decorations.js";
+import { renderStatus } from "./status.js";
+import { loadLibrary, renderStickers } from "./stickers.js";
+import "./sticker-settings.js";
+import { stickerDrag } from "./sticker-boxes.js";
+import "./image-library.js";
+import { devForm, loadDevices, renderDevices } from "./devices.js";
+import { previewOn, setPreview } from "./preview.js";
+import { updateHelpButtons } from "./layout.js";
+import { renderFeatures } from "./features.js";
+
+// What render() draws, in this order: the language first (it may reload the page), the feature
+// flags (they hide fields) before the parts, and the help buttons once the fields are shown.
+setRenderer(() => {
+  followLanguage();
+  renderFeatures();
+  renderBackground();
+  renderStickers();
+  renderDecoration();
+  renderLive();
+  renderFavorites();
+  updateHelpButtons();
+});
+
+async function refresh() {
+  try {
+    setStatus(await api("GET", "/status"));
+    if (!dragging && !stickerDrag) setConfig(await api("GET", "/config"));
+  } catch {
+    setStatus(null);
+  }
+  renderStatus();
+  render();
+  if (!devForm) renderDevices();
+}
 
 // Opened as an app window (vcam's tray icon, vcam --open-settings): fit the window to the page's
 // full width, and to its height down to the stickers' settings, within maxAppWindow(). Once

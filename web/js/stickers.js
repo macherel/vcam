@@ -3,7 +3,11 @@
 
 // Stickers: the image library's data, adding and removing stickers, the Stickers field.
 
-"use strict";
+import { tr } from "./i18n.js";
+import { $, api, config, patch, render, setPressed, toast } from "./core.js";
+import { configuring, openStickerConfig, renderStickerConfig, stickerDialog } from "./sticker-settings.js";
+import { placeStickerBoxes, stickerDrag } from "./sticker-boxes.js";
+import { renderImageManager } from "./image-library.js";
 
 // --- stickers: images in the background, each dragged in the preview -------------------------
 const BUILTIN_NAMES = {
@@ -11,16 +15,16 @@ const BUILTIN_NAMES = {
   pixel: "Pixel", ukiyo: "Ukiyo-e", cyber: "Cyber", spooky: "Spooky", watercolor: "Watercolor",
   steampunk: "Steampunk",
 };
-const BUILTIN_DESCRIPTIONS = {
+export const BUILTIN_DESCRIPTIONS = {
   classic: "white calico", kuro: "black cat, gold lines", kin: "all gold",
   sakura: "pink, cherry blossom", chibi: "round, big eyes", neon: "glowing outlines",
   pixel: "8-bit pixel art", ukiyo: "vintage woodblock print", cyber: "chrome cyborg, visor",
   spooky: "stitched, striped, big eyes", watercolor: "soft paint washes",
   steampunk: "goggles, brass gears",
 };
-const DEFAULT_TAG = "maneki-neko";
+export const DEFAULT_TAG = "maneki-neko";
 // Images from /api/stickers: the built-in cats, then the images in the user's folder.
-let library = {
+export let library = {
   folder: null,
   images: Object.keys(BUILTIN_NAMES).map((id) => ({
     id, name: tr(BUILTIN_NAMES[id]), url: `/stickers/${id}.svg`, aspect: 230 / 250, waves: true,
@@ -28,21 +32,20 @@ let library = {
   })),
   tags: [DEFAULT_TAG],
 };
-const imageInfo = (id) => library.images.find((n) => n.id === id);
-const stickerOf = (id) => config && config.stickers.items.find((s) => s.id === id);
-const aspectOf = (st) => imageInfo(st.image)?.aspect || 230 / 250;
-const disabledImages = () => (config && config.stickers.disabled) || [];
+export const setLibrary = (l) => { library = l; };
+export const imageInfo = (id) => library.images.find((n) => n.id === id);
+export const stickerOf = (id) => config && config.stickers.items.find((s) => s.id === id);
+export const aspectOf = (st) => imageInfo(st.image)?.aspect || 230 / 250;
+export const disabledImages = () => (config && config.stickers.disabled) || [];
 /// The tags of the images switched on: the ones a random sticker can pick among.
-const activeTags = () => {
+export const activeTags = () => {
   const off = disabledImages();
   return [...new Set(library.images.filter((i) => !off.includes(i.id)).flatMap((i) => i.tags))].sort();
 };
-let selectedSticker = null;     // id of the sticker the options below the list apply to
-let stickerDrag = null;         // {id, mode: "move" | "resize", startX, startY, start: sticker}
-let stickerSendTimer = null;
+export let selectedSticker = null;     // id of the sticker the options below the list apply to
 
-async function loadLibrary() {
-  try { library = await api("GET", "/stickers"); } catch { return; }
+export async function loadLibrary() {
+  try { setLibrary(await api("GET", "/stickers")); } catch { return; }
   // The built-in images' names in the language of the page.
   for (const i of library.images) if (!i.custom) i.name = tr(i.name);
   const hint = $("sticker-folder-hint");
@@ -54,13 +57,13 @@ async function loadLibrary() {
 }
 
 /// Sends changes to some stickers: {id: {x, y, ...}}.
-function updateStickers(changes) {
+export function updateStickers(changes) {
   return patch({ stickers: { update: Object.entries(changes).map(([id, c]) => ({ id: Number(id), ...c })) } });
 }
 
 /// A random image with one of `tags`, switched on, not `current`, preferably not one the other
 /// stickers show (same rule as the server's pick when the camera turns on). "" if there is none.
-function pickRandom(tags, current, avoid) {
+export function pickRandom(tags, current, avoid) {
   const off = disabledImages();
   const ok = library.images.filter((i) => i.id !== current && !off.includes(i.id) && i.tags.some((t) => tags.includes(t)));
   const fresh = ok.filter((i) => !avoid.includes(i.id));
@@ -91,7 +94,7 @@ async function addNewSticker() {
   openStickerConfig(selectedSticker);
 }
 
-function removeSticker(id) {
+export function removeSticker(id) {
   const items = config.stickers.items.filter((s) => s.id !== id);
   if (selectedSticker === id) selectedSticker = items.length ? items[items.length - 1].id : null;
   if (stickerDialog.open && configuring === id) stickerDialog.close();
@@ -99,7 +102,7 @@ function removeSticker(id) {
 }
 
 /// Turns a tag of a random sticker on or off; picks a new image if the shown one no longer fits.
-function toggleStickerTag(id, tag) {
+export function toggleStickerTag(id, tag) {
   const st = stickerOf(id);
   if (!st) return;
   const tags = st.tags.includes(tag) ? st.tags.filter((t) => t !== tag) : [...st.tags, tag];
@@ -115,7 +118,7 @@ function toggleStickerTag(id, tag) {
 }
 
 // --- the Stickers field: on/off, adding --------------------------------------------------------
-function renderStickers() {
+export function renderStickers() {
   const sts = config.stickers;
   setPressed("stickers-on", sts.enabled ? "on" : "off");
   if (!sts.items.some((s) => s.id === selectedSticker)) selectedSticker = null;
@@ -124,7 +127,7 @@ function renderStickers() {
   if ($("image-manager").open) renderImageManager();
 }
 
-function selectSticker(id) {
+export function selectSticker(id) {
   if (selectedSticker === id) return;
   selectedSticker = id;
   placeStickerBoxes();
@@ -137,7 +140,7 @@ $("stickers-on").addEventListener("click", (e) => {
 $("sticker-add").addEventListener("click", addNewSticker);
 
 /// The images the menu offers: those switched on, and the one shown even if it's switched off.
-function menuImages(current) {
+export function menuImages(current) {
   const off = disabledImages();
   return library.images.filter((n) => !off.includes(n.id) || n.id === current);
 }

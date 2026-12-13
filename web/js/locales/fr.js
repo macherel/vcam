@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The web UI in French, keyed by the English texts (see js/i18n.js).
-"use strict";
-
-TRANSLATIONS.fr = {
+export default {
   // Page
   "vcam": "vcam",
   "connecting…": "connexion…",

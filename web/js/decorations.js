@@ -3,10 +3,11 @@
 
 // Face decorations.
 
-"use strict";
+import { tr, trn } from "./i18n.js";
+import { $, api, config, num, patch, render, status } from "./core.js";
 
 // --- face decorations ------------------------------------------------------------------------
-async function loadDecorations() {
+export async function loadDecorations() {
   let list;
   try { list = await api("GET", "/decorations"); } catch { return; }
   const group = $("deco");
@@ -26,7 +27,7 @@ async function loadDecorations() {
   render();
 }
 
-function renderDecoration() {
+export function renderDecoration() {
   const d = config.decoration;
   for (const b of $("deco").querySelectorAll("button")) {
     const on = b.dataset.value === "off" ? d.styles.length === 0 : d.styles.includes(b.dataset.value);

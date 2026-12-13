@@ -3,10 +3,11 @@
 
 // The Background card: mode, blur, model; the image, by file, link or drop.
 
-"use strict";
+import { lang, tr } from "./i18n.js";
+import { $, api, config, dragging, patch, render, setConfig, setDragging, setPressed, status, toast } from "./core.js";
 
 /// The Background card: mode, blur, model, matte, the image.
-function renderBackground() {
+export function renderBackground() {
   const ft = config.features;
   const modeOn = { blur: ft.blur, image: ft.background_image, passthrough: true };
   setPressed("mode", modeOn[config.mode] ? config.mode : "passthrough");
@@ -67,12 +68,13 @@ function renderBackground() {
   }
 }
 
-const every = (m) => m === 1 ? tr("every minute") : m === 60 ? tr("every hour") : m === 1440 ? tr("every day")
+export const every = (m) => m === 1 ? tr("every minute") : m === 60 ? tr("every hour") : m === 1440 ? tr("every day")
   : m % 60 === 0 ? tr("every {n} hours", { n: m / 60 }) : tr("every {n} min", { n: m });
+let bgVersion = 0;          // cache-buster for the background thumbnail
 let liveShown = null;   // the live link last put in the form, so typing in it isn't overwritten
 
 /// The live link (in the form) and what it shows.
-function renderLive() {
+export function renderLive() {
   const lb = config.live_background;
   const key = lb ? `${lb.refresh_minutes} ${lb.url}` : null;
   if (key !== liveShown && document.activeElement !== $("bg-url")) {
@@ -104,7 +106,7 @@ function renderLive() {
   el.style.color = ls && ls.error ? "var(--danger)" : "";
 }
 
-const label = (m) => ({ rvm: "RVM", mediapipe: "MediaPipe" })[m] || m;
+export const label = (m) => ({ rvm: "RVM", mediapipe: "MediaPipe" })[m] || m;
 
 // --- controls ---------------------------------------------------------------------------
 $("mode").addEventListener("click", (e) => {
@@ -124,14 +126,14 @@ function slider(id, key, parse) {
   let timer;
   const el = $(id);
   el.addEventListener("input", () => {
-    dragging = true;
+    setDragging(true);
     render();
     clearTimeout(timer);
     timer = setTimeout(() => patch({ [key]: parse(el.value) }), 120);
   });
   el.addEventListener("change", () => {
     clearTimeout(timer);
-    dragging = false;
+    setDragging(false);
     patch({ [key]: parse(el.value) });
   });
 }
@@ -169,12 +171,12 @@ async function upload(file, { locate = true } = {}) {
   }
 }
 /// Links vcam can read: web links, file:// links and paths of files on the computer running vcam.
-const isLink = (url) => /^(https?|file):\/\//i.test(url) || /^(~|\/|\\\\|[a-z]:[\\/])/i.test(url);
-const LINK_KINDS = "an http://, https:// or file:// link, or the full path of a file";
+export const isLink = (url) => /^(https?|file):\/\//i.test(url) || /^(~|\/|\\\\|[a-z]:[\\/])/i.test(url);
+export const LINK_KINDS = "an http://, https:// or file:// link, or the full path of a file";
 
 /// Downloads the background from a link (vcam fetches it: browsers can't read most sites' images,
 /// nor local files). `minutes`: refresh interval, or nothing to download once.
-async function useUrl(url, minutes, { keep = false } = {}) {
+export async function useUrl(url, minutes, { keep = false } = {}) {
   url = (url || "").trim();
   if (!url || uploading) return;
   if (!isLink(url)) {
@@ -194,7 +196,7 @@ async function setBackground(progress, request) {
   $("drop-title").textContent = progress;
   $("url-go").disabled = true;
   try {
-    config = await request();
+    setConfig(await request());
     bgVersion++;
     render();
     await patch({ mode: "image" });
@@ -301,7 +303,7 @@ previewBox.addEventListener("drop", (e) => {
 });
 $("remove-bg").addEventListener("click", async () => {
   try {
-    config = await api("DELETE", "/background");
+    setConfig(await api("DELETE", "/background"));
     render();
   } catch (e) { toast(e.message); }
 });

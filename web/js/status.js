@@ -3,9 +3,11 @@
 
 // The Status card and the window title.
 
-"use strict";
+import { tr, trn } from "./i18n.js";
+import { $, config, status } from "./core.js";
+import { label } from "./background.js";
 
-function renderStatus() {
+export function renderStatus() {
   const live = $("live");
   if (!status) {
     live.className = "pill down";

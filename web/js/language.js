@@ -3,15 +3,16 @@
 
 // The language menu (below the cards), and following the language setting.
 
-"use strict";
+import { LANGUAGES, browserLanguage, chooseLanguage, lang, languageSetting, setLanguageSetting, tr } from "./i18n.js";
+import { $, config, patch } from "./core.js";
 
 /// Follows the language setting: reloads the page if it asks for another language.
-function followLanguage() {
+export function followLanguage() {
   const setting = config.language || "auto";
   if (setting !== languageSetting) {
     try { localStorage.setItem("vcam.language", setting); } catch {}
     if (chooseLanguage(setting) !== lang) { location.reload(); return; }
-    languageSetting = setting;
+    setLanguageSetting(setting);
   }
   // The menu's entries: Automatic (with the browser's language), then each language.
   const list = $("language-list");

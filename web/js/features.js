@@ -3,10 +3,11 @@
 
 // Feature flags, behind the Konami code.
 
-"use strict";
+import { tr } from "./i18n.js";
+import { $, api, config, patch, render, setConfig, toast } from "./core.js";
 
 /// Shows only what the switched-on features use.
-function renderFeatures() {
+export function renderFeatures() {
   const ft = config.features;
   $("blur-field").hidden = !ft.blur;
   $("bg-field").hidden = !ft.background_image;
@@ -62,7 +63,7 @@ function renderFlags() {
 }
 
 $("flags-reset").addEventListener("click", async () => {
-  try { config = await api("DELETE", "/features"); } catch (e) { toast(e.message); }
+  try { setConfig(await api("DELETE", "/features")); } catch (e) { toast(e.message); }
   render();
 });
 $("flags-close").addEventListener("click", () => $("flags").close());

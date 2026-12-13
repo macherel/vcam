@@ -3,7 +3,9 @@
 
 // The image library (the gear beside "Stickers"): adding, tags, on/off, order, deleting.
 
-"use strict";
+import { tr } from "./i18n.js";
+import { $, api, config, patch, render, setConfig, toast } from "./core.js";
+import { BUILTIN_DESCRIPTIONS, disabledImages, imageInfo, library, loadLibrary, setLibrary } from "./stickers.js";
 
 // --- adding images: the file chooser and drops --------------------------------------------------
 // Only in the image manager (the gear beside "Stickers"), not when adding a sticker.
@@ -80,7 +82,7 @@ function acceptDrops(el) {
 const manager = { dialog: $("image-manager"), list: $("image-manager-list") };
 let renderedManager = "";
 
-function renderImageManager() {
+export function renderImageManager() {
   const sts = config.stickers;
   const disabled = sts.disabled || [];
   const on = library.images.filter((n) => !disabled.includes(n.id));
@@ -211,7 +213,7 @@ async function deleteImage(id) {
   const n = imageInfo(id);
   if (!n || !n.custom || !confirm(tr("Delete \"{name}\"? The file {file} is removed from {folder}.", { name: n.name, file: id, folder: library.folder }))) return;
   try {
-    config = await api("DELETE", `/stickers/${encodeURIComponent(id)}`);
+    setConfig(await api("DELETE", `/stickers/${encodeURIComponent(id)}`));
     toast(tr("Deleted {name}", { name: n.name }));
   } catch (e) {
     toast(e.message);
@@ -362,7 +364,7 @@ async function moveImage(id, index) {
   if (from < 0 || from === index) return;
   ids.splice(index, 0, ...ids.splice(from, 1));
   // Shown at once; the server's list follows.
-  library = { ...library, images: ids.map((x) => imageInfo(x)) };
+  setLibrary({ ...library, images: ids.map((x) => imageInfo(x)) });
   render();
   await patch({ stickers: { order: ids } });
   await loadLibrary();

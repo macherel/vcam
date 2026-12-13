@@ -3,14 +3,17 @@
 
 // A sticker's settings (its gear in the preview).
 
-"use strict";
+import { tr, trn } from "./i18n.js";
+import { $, config, dragging, patch, setDragging, setPressed } from "./core.js";
+import { BUILTIN_DESCRIPTIONS, DEFAULT_TAG, activeTags, disabledImages, imageInfo, library, loadLibrary, menuImages, pickRandom, removeSticker, selectSticker, stickerOf, toggleStickerTag, updateStickers } from "./stickers.js";
+import { clampSticker, placeStickerBoxes, sendSticker } from "./sticker-boxes.js";
 
 // --- a sticker's settings (its gear in the preview) ---------------------------------------------
-const stickerDialog = $("sticker-config");
-let configuring = null;      // id of the sticker being set up
+export const stickerDialog = $("sticker-config");
+export let configuring = null;      // id of the sticker being set up
 let renderedConfig = "";
 
-async function openStickerConfig(id) {
+export async function openStickerConfig(id) {
   if (!stickerOf(id)) return;
   // The tags chosen to narrow the images down stay for the same sticker.
   if (imageFilterFor !== id) { imageFilter.clear(); imageFilterFor = id; }
@@ -29,7 +32,7 @@ async function openStickerConfig(id) {
 const imageFilter = new Set();
 let imageFilterFor = null;   // the sticker it was chosen for
 
-function renderStickerConfig() {
+export function renderStickerConfig() {
   const st = stickerOf(configuring);
   if (!st) { stickerDialog.close(); return; }
   const sts = config.stickers;
@@ -218,7 +221,7 @@ $("sticker-wave").addEventListener("change", (e) => updateStickers({ [configurin
   el.addEventListener("input", () => {
     const st = stickerOf(configuring);
     if (!st) return;
-    dragging = true;
+    setDragging(true);
     Object.assign(st, clampSticker({ ...st, size: parseFloat(el.value) }));
     placeStickerBoxes();
     $("sticker-size-value").textContent = tr("{n}% of the height", { n: Math.round(el.value * 100) });
@@ -226,7 +229,7 @@ $("sticker-wave").addEventListener("change", (e) => updateStickers({ [configurin
     timer = setTimeout(() => sendSticker(st, false), 60);
   });
   el.addEventListener("change", () => {
-    dragging = false;
+    setDragging(false);
     const st = stickerOf(configuring);
     if (st) sendSticker(st, true);
   });

@@ -3,11 +3,12 @@
 
 // The Devices card.
 
-"use strict";
+import { tr, trn } from "./i18n.js";
+import { $, api, config, render, setConfig, status, toast } from "./core.js";
 
 // --- devices --------------------------------------------------------------------------------
 let devices = { cameras: [], outputs: [] };
-let devForm = null;          // pending, not yet applied device settings (null = in sync)
+export let devForm = null;          // pending, not yet applied device settings (null = in sync)
 const OUTPUT_SIZES = [[640, 360], [854, 480], [960, 540], [1280, 720], [1600, 900], [1920, 1080]];
 // Used only for cameras that don't list their frame rates.
 const FPS_CHOICES = [10, 15, 20, 24, 25, 30, 60];
@@ -69,7 +70,7 @@ const idleText = (s) => s === "never" ? tr("Never (keep it on)")
   : s < 60 ? trn(s, "After {n} second", "After {n} seconds")
   : trn(+(s / 60).toFixed(1), "After {n} minute", "After {n} minutes");
 
-function renderDevices() {
+export function renderDevices() {
   if (!config) return;
   const d = currentDevices();
   const cams = devices.cameras;
@@ -182,7 +183,7 @@ for (const id of ["cam-device", "cam-format", "cam-size", "cam-fps", "cam-steady
   $(id).addEventListener("change", onDeviceInput);
 }
 
-async function loadDevices() {
+export async function loadDevices() {
   try { devices = await api("GET", "/devices"); } catch (e) { toast(e.message); }
   renderDevices();
 }
@@ -194,7 +195,7 @@ $("dev-apply").addEventListener("click", async () => {
   btn.disabled = true;
   btn.textContent = tr("Applying…");
   try {
-    config = await api("PATCH", "/config", JSON.stringify(devForm), { "content-type": "application/json" });
+    setConfig(await api("PATCH", "/config", JSON.stringify(devForm), { "content-type": "application/json" }));
     devForm = null;
     toast(tr("Devices updated"));
   } catch (e) {

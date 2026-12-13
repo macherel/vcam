@@ -3,17 +3,19 @@
 
 // The live preview.
 
-"use strict";
+import { tr } from "./i18n.js";
+import { $, config, preview, status } from "./core.js";
+import { placeStickerBoxes } from "./sticker-boxes.js";
 
 // --- live preview: fetch the next frame as soon as the previous one is shown ----------------
 // It can be turned off (remembered in this browser): then the page requests no frames, so it
 // doesn't keep the camera on.
 let previewUrl = null;
-let previewOn = true;
-let previewTimer = null;
+export let previewOn = true;
+export let previewTimer = null;
 try { previewOn = localStorage.getItem("vcam.preview") !== "off"; } catch {}
 
-function schedulePreview(ms) {
+export function schedulePreview(ms) {
   clearTimeout(previewTimer);
   previewTimer = setTimeout(previewLoop, ms);
 }
@@ -40,7 +42,7 @@ async function previewLoop() {
   }
 }
 
-function setPreview(on) {
+export function setPreview(on) {
   previewOn = on;
   try { localStorage.setItem("vcam.preview", on ? "on" : "off"); } catch {}
   $("preview-on").checked = on;
@@ -63,3 +65,4 @@ $("preview-on").addEventListener("change", (e) => setPreview(e.target.checked));
 
 // Remembered in this browser. A folded preview requests no frames (like "Live preview" off).
 let previewFolded = false;
+export const setPreviewFolded = (folded) => { previewFolded = folded; };

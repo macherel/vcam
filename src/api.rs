@@ -1289,7 +1289,8 @@ mod tests {
             .unwrap()
     }
 
-    /// Every file of web/css and web/js is served, and so is every one index.html loads.
+    /// Every file of web/css and web/js is served, and the page loads them all: index.html, then the
+    /// modules' imports.
     #[tokio::test]
     async fn the_page_files_are_all_served() {
         fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
@@ -1323,16 +1324,19 @@ mod tests {
         table.sort();
         assert_eq!(table, on_disk, "WEB_FILES must list web/css and web/js");
 
+        // What index.html loads, then what those modules import, relative to each module.
+        let mut todo: Vec<String> = INDEX_HTML
+            .split(['"', '\''])
+            .filter_map(|part| part.strip_prefix('/'))
+            .filter(|p| p.starts_with("css/") || p.starts_with("js/"))
+            .map(str::to_string)
+            .collect();
+        let mut loaded = std::collections::BTreeSet::new();
         let app = router(shared());
-        let mut loaded = 0;
-        for part in INDEX_HTML.split(['"', '\'']) {
-            let Some(path) = part
-                .strip_prefix('/')
-                .filter(|p| p.starts_with("css/") || p.starts_with("js/"))
-            else {
+        while let Some(path) = todo.pop() {
+            if !loaded.insert(path.clone()) {
                 continue;
-            };
-            loaded += 1;
+            }
             let res = app
                 .clone()
                 .oneshot(
@@ -1347,16 +1351,36 @@ mod tests {
                 .to_str()
                 .unwrap()
                 .to_string();
+            let js = path.ends_with(".js");
             assert!(
-                kind.starts_with(if path.ends_with(".css") {
-                    "text/css"
-                } else {
-                    "text/javascript"
-                }),
+                kind.starts_with(if js { "text/javascript" } else { "text/css" }),
                 "{path}: {kind}"
             );
+            if !js {
+                continue;
+            }
+            let dir = &path[..path.rfind('/').unwrap()];
+            let text = WEB_FILES.iter().find(|(name, _)| *name == path).unwrap().1;
+            for line in text.lines().filter(|l| l.starts_with("import ")) {
+                let target = line.split('"').nth(1).expect(line);
+                let mut parts: Vec<&str> = dir.split('/').collect();
+                for part in target.split('/') {
+                    match part {
+                        "." => {}
+                        ".." => {
+                            parts.pop();
+                        }
+                        _ => parts.push(part),
+                    }
+                }
+                todo.push(parts.join("/"));
+            }
         }
-        assert_eq!(loaded, WEB_FILES.len(), "index.html loads every file once");
+        assert_eq!(
+            loaded.into_iter().collect::<Vec<_>>(),
+            table,
+            "the page loads every file"
+        );
         let (st, _) = call(
             &app,
             Request::get("/js/nope.js").body(Body::empty()).unwrap(),

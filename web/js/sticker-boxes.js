@@ -3,7 +3,13 @@
 
 // The stickers' boxes in the preview: move, resize, set up, remove.
 
-"use strict";
+import { tr } from "./i18n.js";
+import { $, config, patch, preview, render } from "./core.js";
+import { aspectOf, imageInfo, removeSticker, selectSticker, selectedSticker, stickerOf } from "./stickers.js";
+import { configuring, openStickerConfig } from "./sticker-settings.js";
+
+export let stickerDrag = null;         // {id, mode: "move" | "resize", startX, startY, start: sticker}
+let stickerSendTimer = null;
 
 // --- the boxes in the preview: drag to move, drag the corner to resize -------------------------
 /// The rectangle (in px, relative to the preview container) where the video image is shown.
@@ -17,7 +23,7 @@ function imageRect() {
 }
 
 /// Same clamping as the server: the sticker stays fully inside the frame.
-function clampSticker(st) {
+export function clampSticker(st) {
   const r = imageRect();
   const size = Math.min(1, Math.max(0.05, st.size));
   const wFrac = Math.min(1, (size * r.height * aspectOf(st)) / r.width);
@@ -28,7 +34,7 @@ function clampSticker(st) {
   };
 }
 
-function placeStickerBoxes() {
+export function placeStickerBoxes() {
   const holder = $("sticker-boxes");
   const sts = config.stickers;
   const shown = sts.enabled && config.features.stickers ? sts.items : [];
@@ -71,7 +77,7 @@ function placeStickerBoxes() {
 }
 
 /// Sends a sticker's position/size, at most ~8 times a second while dragging.
-function sendSticker(st, final) {
+export function sendSticker(st, final) {
   const c = clampSticker(st);
   const changes = { stickers: { update: [{ id: st.id, x: +c.x.toFixed(4), y: +c.y.toFixed(4), size: +c.size.toFixed(4) }] } };
   clearTimeout(stickerSendTimer);

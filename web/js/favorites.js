@@ -3,7 +3,9 @@
 
 // Favorite links, in folders.
 
-"use strict";
+import { tr, trn } from "./i18n.js";
+import { $, api, config, store, stored, toast } from "./core.js";
+import { LINK_KINDS, every, isLink, useUrl } from "./background.js";
 
 // --- favorite links -----------------------------------------------------------------------
 let favorites = [];
@@ -16,7 +18,7 @@ function nameOf(url) {
     .filter((p) => (p.match(/\p{L}/gu) || []).length >= 3).pop();
   return seg || host;
 }
-async function loadFavorites() {
+export async function loadFavorites() {
   try { favorites = await api("GET", "/background/favorites"); } catch { favorites = []; }
   renderFavorites();
 }
@@ -251,7 +253,7 @@ $("favs").addEventListener("drop", (e) => {
 });
 
 let focusAfterRender = null;
-function renderFavorites() {
+export function renderFavorites() {
   const ul = $("favs");
   const links = [...favLinks(favorites)].length;
   $("favs-box").hidden = !favorites.length;

@@ -7,22 +7,29 @@
 // by looking each text up in these tables; the texts built by the script go through tr() and
 // trn(). The tables are keyed by the English text; {name} marks a value filled in at run time.
 // A text with a singular and a plural is keyed by its English plural and has both forms.
-"use strict";
+import fr from "./locales/fr.js";
+import de from "./locales/de.js";
 
-const LANGUAGES = { en: "English", fr: "Français", de: "Deutsch" };
+export const LANGUAGES = { en: "English", fr: "Français", de: "Deutsch" };
 
-// The translations, one file per language (js/locales/): TRANSLATIONS.fr = {...}.
-const TRANSLATIONS = {};
+// The translations, one file per language (js/locales/).
+const TRANSLATIONS = { fr, de };
 
-/// The page's language: "en", "fr" or "de".
-let lang = "en";
+/// The language setting ("auto", "en", "fr" or "de"), remembered in this browser too so the page
+/// is translated right away; the server's copy (config.language) is followed by language.js.
+export let languageSetting = "auto";
+try { languageSetting = localStorage.getItem("vcam.language") || "auto"; } catch {}
+export const setLanguageSetting = (setting) => { languageSetting = setting; };
+
+/// The page's language: "en", "fr" or "de". Changing it reloads the page.
+export const lang = chooseLanguage(languageSetting);
 
 /// The language for a setting: "auto" (or nothing) follows the browser's languages.
-function chooseLanguage(setting) {
+export function chooseLanguage(setting) {
   if (setting && setting !== "auto") return LANGUAGES[setting] ? setting : "en";
   return browserLanguage();
 }
-function browserLanguage() {
+export function browserLanguage() {
   for (const tag of navigator.languages || [navigator.language]) {
     const code = String(tag || "").slice(0, 2).toLowerCase();
     if (LANGUAGES[code]) return code;
@@ -41,7 +48,7 @@ function fillIn(text, vars) {
 }
 
 /// `text` (English) in the page's language, with its {names} filled in.
-function tr(text, vars) {
+export function tr(text, vars) {
   let s = lang === "en" ? undefined : TRANSLATIONS[lang]?.[text];
   if (Array.isArray(s)) s = s[s.length - 1];
   return fillIn(s ?? text, vars);
@@ -49,7 +56,7 @@ function tr(text, vars) {
 
 /// A text with a number: `one` (English singular) or `other` (English plural, the key), in the
 /// page's language; {n} is the number.
-function trn(n, one, other, vars) {
+export function trn(n, one, other, vars) {
   const forms = lang === "en" ? null : TRANSLATIONS[lang]?.[other];
   let s;
   if (Array.isArray(forms)) s = new Intl.PluralRules(lang).select(n) === "one" ? forms[0] : forms[1];
@@ -59,7 +66,7 @@ function trn(n, one, other, vars) {
 
 /// Translates the page's fixed texts: text nodes, and the title, aria-label, placeholder and alt
 /// attributes. Run once, on the English markup.
-function translatePage(root = document.body) {
+export function translatePage(root = document.body) {
   document.documentElement.lang = lang;
   if (lang === "en") return;
   const table = TRANSLATIONS[lang] || {};

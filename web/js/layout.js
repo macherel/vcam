@@ -3,7 +3,10 @@
 
 // Folding cards, the Advanced switches and the help tooltips.
 
-"use strict";
+import { tr } from "./i18n.js";
+import { $, config, store, stored } from "./core.js";
+import { placeStickerBoxes } from "./sticker-boxes.js";
+import { previewOn, previewTimer, schedulePreview, setPreviewFolded } from "./preview.js";
 
 // --- folding cards, advanced settings, help ----------------------------------------------------
 
@@ -31,7 +34,7 @@ function setupFold(card, titleId, bodyId, key, openByDefault, onToggle) {
 }
 
 setupFold("preview-card", "preview-title", "preview-body", "vcam.fold.preview", true, (open) => {
-  previewFolded = !open;
+  setPreviewFolded(!open);
   if (open && previewOn) {
     $("preview-overlay").textContent = tr("Waiting for frames…");
     $("preview-overlay").hidden = false;
@@ -130,7 +133,7 @@ function hideHelp() {
 }
 
 /// A "?" shows only when something it explains can show.
-function updateHelpButtons() {
+export function updateHelpButtons() {
   const off = (p) => p.closest(".advanced") && !p.closest(".card")?.classList.contains("show-advanced");
   for (const [btn, texts] of helpButtons) {
     btn.hidden = texts.every((p) => p.closest("[hidden]") || off(p));
