@@ -10,6 +10,7 @@ mod decorations;
 mod effects;
 mod face;
 mod favorites;
+mod i18n;
 mod live;
 mod locate;
 #[cfg(windows)]
@@ -611,7 +612,9 @@ fn main() -> Result<()> {
         stickers: sticker_settings,
         decoration: saved.decoration.clone().unwrap_or_default(),
         features: saved.features.unwrap_or_default(),
+        language: saved.language.unwrap_or_default(),
     };
+    i18n::set(settings.language);
     let status = Status {
         version: env!("CARGO_PKG_VERSION").into(),
         camera: camera_status(&camera_cfg, &capture.info),

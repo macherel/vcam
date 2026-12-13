@@ -27,6 +27,7 @@ use crate::control::{
 };
 use crate::decorations::{self, DecorationSettings};
 use crate::favorites::Favorites;
+use crate::i18n::Language;
 use crate::live::LiveBackground;
 use crate::overlay::{LegacyOverlay, StickerSettings};
 
@@ -53,6 +54,7 @@ pub struct Saved {
     pub decoration: Option<DecorationSettings>,
     pub live_background: Option<LiveBackground>,
     pub features: Option<Features>,
+    pub language: Option<Language>,
 }
 
 impl Saved {
@@ -201,6 +203,7 @@ impl Store {
             decoration: Some(s.decoration.clone()),
             live_background: s.live_background.clone(),
             features: Some(s.features),
+            language: Some(s.language),
         };
         let mut json = serde_json::to_vec_pretty(&saved)?;
         json.push(b'\n');
@@ -385,6 +388,7 @@ mod tests {
                 decoration: Some(settings().decoration),
                 live_background: settings().live_background,
                 features: Some(settings().features),
+                language: Some(settings().language),
             }
         );
         assert_eq!(store.load_background().unwrap(), b"image bytes");

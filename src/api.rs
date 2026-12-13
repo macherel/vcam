@@ -44,6 +44,8 @@ use crate::stickers::{self, StickerImage, StickerLibrary};
 /// Largest accepted background image upload.
 const MAX_UPLOAD: usize = 300 * 1024 * 1024;
 const INDEX_HTML: &str = include_str!("../web/index.html");
+/// The web UI's translations (French, German).
+const I18N_JS: &str = include_str!("../web/i18n.js");
 
 #[derive(OpenApi)]
 #[openapi(
@@ -223,6 +225,18 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/features", axum::routing::delete(reset_features));
     Router::new()
         .route("/", get(|| async { Html(INDEX_HTML) }))
+        .route(
+            "/i18n.js",
+            get(|| async {
+                (
+                    [(
+                        axum::http::header::CONTENT_TYPE,
+                        "text/javascript; charset=utf-8",
+                    )],
+                    I18N_JS,
+                )
+            }),
+        )
         .route("/stickers/{file}", get(sticker_svg))
         .route("/decorations/{file}", get(decoration_svg))
         .route("/stickers/custom/{file}", get(custom_sticker_image))

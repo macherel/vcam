@@ -33,6 +33,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::i18n::{self, Text};
+
 /// The icon's messages to the window.
 const WM_TRAY: u32 = WM_APP + 1;
 /// Enter or space on the focused icon.
@@ -163,8 +165,9 @@ fn add_icon(hwnd: HWND, icon: HICON) {
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     data.uCallbackMessage = WM_TRAY;
     data.hIcon = icon;
-    let tip: Vec<u16> = "vcam virtual camera".encode_utf16().collect();
-    data.szTip[..tip.len()].copy_from_slice(&tip);
+    let tip: Vec<u16> = i18n::tr(Text::ToolTip).encode_utf16().collect();
+    let n = tip.len().min(data.szTip.len() - 1);
+    data.szTip[..n].copy_from_slice(&tip[..n]);
     unsafe {
         if !Shell_NotifyIconW(NIM_ADD, &data).as_bool() {
             log::warn!("couldn't add the tray icon");
@@ -223,15 +226,17 @@ fn show_menu(hwnd: HWND) {
         } else {
             MF_STRING | MF_GRAYED
         };
-        let _ = AppendMenuW(menu, grayed, ID_SETTINGS, w!("Open settings"));
+        // Built each time it opens: it follows the language setting.
+        let label = |t: Text| HSTRING::from(i18n::tr(t));
+        let _ = AppendMenuW(menu, grayed, ID_SETTINGS, &label(Text::OpenSettings));
         let checked = if starts_with_windows() {
             MF_STRING | MF_CHECKED
         } else {
             MF_STRING
         };
-        let _ = AppendMenuW(menu, checked, ID_STARTUP, w!("Start with Windows"));
+        let _ = AppendMenuW(menu, checked, ID_STARTUP, &label(Text::StartWithWindows));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, ID_EXIT, w!("Exit"));
+        let _ = AppendMenuW(menu, MF_STRING, ID_EXIT, &label(Text::Exit));
         if has_settings {
             let _ = SetMenuDefaultItem(menu, ID_SETTINGS as u32, 0);
         }

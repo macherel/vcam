@@ -20,6 +20,7 @@ use crate::background::{Background, BackgroundKind};
 use crate::capture::InputFormat;
 use crate::decorations::{self, DecorationSettings};
 use crate::favorites::{Arrangement, Favorites};
+use crate::i18n::Language;
 use crate::live::{LiveBackground, LiveStatus};
 use crate::overlay::{MAX_STICKERS, SIZE_RANGE, Sticker, StickerSettings};
 use crate::persist::Store;
@@ -335,6 +336,9 @@ pub struct Settings {
     pub decoration: DecorationSettings,
     /// Which features are switched on.
     pub features: Features,
+    /// The language of the web UI and the tray menu: `auto` follows the browser's (for the web
+    /// UI) or the system's (for the tray menu).
+    pub language: Language,
 }
 
 /// Partial update of [`Settings`]: only the fields present are changed.
@@ -361,6 +365,7 @@ pub struct SettingsPatch {
     pub decoration: Option<DecorationPatch>,
     /// Switches features on or off (applied before the rest of the change).
     pub features: Option<FeaturesPatch>,
+    pub language: Option<Language>,
 }
 
 /// Partial face decoration change.
@@ -471,6 +476,7 @@ impl Settings {
         available: &[ModelChoice],
     ) -> Result<Self, PatchError> {
         let mut s = self.clone();
+        s.language = patch.language.unwrap_or(s.language);
         if let Some(f) = &patch.features {
             let ft = &mut s.features;
             ft.blur = f.blur.unwrap_or(ft.blur);
@@ -912,6 +918,7 @@ impl Shared {
         let new = s.patched(patch, &self.available_models)?;
         if new != *s {
             *s = new;
+            crate::i18n::set(s.language);
             self.generation.fetch_add(1, Ordering::AcqRel);
             // Under the lock, so concurrent changes are saved in order.
             self.persist("settings", |st| st.save_settings(&s));
@@ -1089,6 +1096,7 @@ pub(crate) mod tests {
                 model_choice: true,
                 ..Features::default()
             },
+            language: Language::Auto,
         }
     }
     const ALL: &[ModelChoice] = &[ModelChoice::Rvm, ModelChoice::Mediapipe];
@@ -1293,6 +1301,20 @@ pub(crate) mod tests {
             s.patched(&p(Some(&["crown", "nope"]), None), ALL),
             Err(PatchError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn the_language_is_a_setting() {
+        let s = base();
+        assert_eq!(s.language, Language::Auto);
+        let patch: SettingsPatch = serde_json::from_str(r#"{"language": "de"}"#).unwrap();
+        let s = s.patched(&patch, ALL).unwrap();
+        assert_eq!(s.language, Language::De);
+        assert_eq!(serde_json::to_value(&s).unwrap()["language"], "de");
+        // Other changes keep it.
+        let s = s.patched(&SettingsPatch::default(), ALL).unwrap();
+        assert_eq!(s.language, Language::De);
+        assert!(serde_json::from_str::<SettingsPatch>(r#"{"language": "es"}"#).is_err());
     }
 
     #[test]

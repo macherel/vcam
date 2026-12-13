@@ -47,6 +47,7 @@ linuxvideo = "0.3"
 vcam-shm = { path = "crates/vcam-shm" }
 windows = { version = "0.101", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",

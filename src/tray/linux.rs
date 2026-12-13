@@ -14,6 +14,8 @@ use ksni::blocking::TrayMethods;
 use ksni::menu::{CheckmarkItem, StandardItem};
 use ksni::{Icon, MenuItem, ToolTip};
 
+use crate::i18n::{self, Text};
+
 const UNIT: &str = "vcam.service";
 
 /// The tray icon: removed when dropped.
@@ -34,6 +36,24 @@ pub fn spawn(settings_url: Option<String>) -> anyhow::Result<Tray> {
     // At login the service may start before the desktop's tray host: the icon then shows up
     // when it appears.
     let handle = tray.assume_sni_available(true).spawn()?;
+    // The menu follows the language setting: rebuilt when it changes.
+    let watched = handle.clone();
+    std::thread::spawn(move || {
+        let mut shown = i18n::current();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let now = i18n::current();
+            if now != shown {
+                shown = now;
+                if watched.update(|_| {}).is_none() {
+                    break; // the tray is gone
+                }
+            }
+            if watched.is_closed() {
+                break;
+            }
+        }
+    });
     Ok(Tray(handle))
 }
 
@@ -57,7 +77,7 @@ impl ksni::Tray for VcamTray {
 
     fn tool_tip(&self) -> ToolTip {
         ToolTip {
-            title: "vcam virtual camera".into(),
+            title: i18n::tr(Text::ToolTip).into(),
             ..Default::default()
         }
     }
@@ -75,14 +95,14 @@ impl ksni::Tray for VcamTray {
         let unit = unit_dir();
         vec![
             StandardItem {
-                label: "Open settings".into(),
+                label: i18n::tr(Text::OpenSettings).into(),
                 enabled: self.settings_url.is_some(),
                 activate: Box::new(|this: &mut Self| this.open_settings()),
                 ..Default::default()
             }
             .into(),
             CheckmarkItem {
-                label: "Start at login".into(),
+                label: i18n::tr(Text::StartAtLogin).into(),
                 checked: unit.as_ref().is_some_and(|d| enabled(d)),
                 // Without the service, starting at login is up to the user.
                 visible: unit.as_ref().is_some_and(|d| d.join(UNIT).exists()),
@@ -92,7 +112,7 @@ impl ksni::Tray for VcamTray {
             .into(),
             MenuItem::Separator,
             StandardItem {
-                label: "Exit".into(),
+                label: i18n::tr(Text::Exit).into(),
                 icon_name: "application-exit".into(),
                 activate: Box::new(|_: &mut Self| exit()),
                 ..Default::default()

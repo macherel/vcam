@@ -50,6 +50,34 @@
     grid-template-columns: minmax(0, 1fr) 420px;
   }
   .stack > * + *, .side > * + * { margin-top: 20px; }
+  /* Below the cards: the language */
+  .page-foot {
+    max-width: 1280px; margin: -8px auto 0; padding: 0 24px 20px; box-sizing: border-box;
+    display: flex; justify-content: flex-end; align-items: center; gap: 8px; color: var(--muted); font-size: 13px;
+  }
+  /* The language: a menu of flags ("Automatic" follows the browser), opening upwards */
+  .lang-menu { position: relative; }
+  .lang-current, .lang-list [role="option"] {
+    display: flex; align-items: center; gap: 8px; font: 13px system-ui, sans-serif; color: var(--text);
+  }
+  .lang-current {
+    padding: 4px 8px 4px 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+    cursor: pointer;
+  }
+  .lang-current:hover { border-color: var(--accent); }
+  .lang-current:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .lang-current .chev { color: var(--muted); font-size: 10px; }
+  .lang-list {
+    position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 20; min-width: 100%; margin: 0; padding: 4px;
+    list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(16, 24, 40, .16); white-space: nowrap;
+  }
+  .lang-list [role="option"] { padding: 6px 10px 6px 8px; border-radius: 7px; cursor: pointer; outline: none; }
+  .lang-list [role="option"]:hover, .lang-list [role="option"]:focus-visible { background: var(--surface-2); }
+  .lang-list [role="option"][aria-selected="true"] { font-weight: 600; }
+  .lang-list [role="option"][aria-selected="true"]::after { content: "✓"; margin-left: auto; padding-left: 12px; color: var(--accent); }
+  .lang-menu svg { width: 24px; height: 16px; flex: none; display: block; border-radius: 2px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .15); }
+  .lang-menu .auto svg { opacity: .55; }
   @media (max-width: 920px) {
     /* One column: preview, background, effects, devices, status. */
     main { grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px; }
@@ -730,6 +758,15 @@
   </div>
 </main>
 
+<footer class="page-foot">
+  <span id="language-label">Language</span>
+  <div class="lang-menu">
+    <button type="button" class="lang-current" id="language" aria-haspopup="listbox" aria-expanded="false"
+            aria-controls="language-list" aria-labelledby="language-label language"></button>
+    <ul class="lang-list" id="language-list" role="listbox" aria-labelledby="language-label" hidden></ul>
+  </div>
+</footer>
+
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <dialog class="flags sticker-dialog" id="sticker-config" aria-labelledby="sticker-config-title">
@@ -784,9 +821,121 @@
   </div>
 </dialog>
 
+<script src="/i18n.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
+
+// The language: the setting (remembered here too, so the page is translated right away), or the
+// browser's. The fixed texts are translated once; changing the language reloads the page.
+let languageSetting = "auto";
+try { languageSetting = localStorage.getItem("vcam.language") || "auto"; } catch {}
+lang = chooseLanguage(languageSetting);
+translatePage();
+const num = (x, digits) => x.toLocaleString(lang, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+/// Follows the language setting: reloads the page if it asks for another language.
+function followLanguage() {
+  const setting = config.language || "auto";
+  if (setting !== languageSetting) {
+    try { localStorage.setItem("vcam.language", setting); } catch {}
+    if (chooseLanguage(setting) !== lang) { location.reload(); return; }
+    languageSetting = setting;
+  }
+  // The menu's entries: Automatic (with the browser's language), then each language.
+  const list = $("language-list");
+  if (!list.children.length) {
+    const auto = browserLanguage();
+    const entries = [["auto", tr("Automatic ({name})", { name: LANGUAGES[auto] }), auto],
+      ...Object.entries(LANGUAGES).map(([code, name]) => [code, name, code])];
+    for (const [value, name, flagOf] of entries) {
+      const li = document.createElement("li");
+      li.role = "option";
+      li.tabIndex = -1;
+      li.dataset.value = value;
+      if (value === "auto") li.classList.add("auto"); else li.lang = value;
+      li.append(flag(flagOf), name);
+      list.append(li);
+    }
+  }
+  for (const li of list.children) li.setAttribute("aria-selected", String(li.dataset.value === setting));
+  // The button shows the choice.
+  const chosen = [...list.children].find((li) => li.dataset.value === setting) || list.firstElementChild;
+  const button = $("language");
+  if (button.dataset.value !== setting) {
+    button.dataset.value = setting;
+    const chev = document.createElement("span");
+    chev.className = "chev";
+    chev.textContent = "▾";
+    chev.setAttribute("aria-hidden", "true");
+    button.classList.toggle("auto", setting === "auto");
+    button.replaceChildren(...[...chosen.childNodes].map((n) => n.cloneNode(true)), chev);
+  }
+}
+
+// The language menu: opens upwards (it's at the bottom of the page); arrows, Enter, Escape.
+function openLanguageMenu() {
+  const list = $("language-list");
+  list.hidden = false;
+  $("language").setAttribute("aria-expanded", "true");
+  (list.querySelector('[aria-selected="true"]') || list.firstElementChild).focus();
+}
+function closeLanguageMenu(refocus) {
+  const list = $("language-list");
+  if (list.hidden) return;
+  list.hidden = true;
+  $("language").setAttribute("aria-expanded", "false");
+  if (refocus) $("language").focus();
+}
+function chooseLanguageEntry(li) {
+  closeLanguageMenu(true);
+  if (li.dataset.value !== (config.language || "auto")) patch({ language: li.dataset.value });
+}
+$("language").addEventListener("click", () => {
+  if ($("language-list").hidden) openLanguageMenu(); else closeLanguageMenu(true);
+});
+$("language").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); openLanguageMenu(); }
+});
+$("language-list").addEventListener("click", (e) => {
+  const li = e.target.closest('[role="option"]');
+  if (li) chooseLanguageEntry(li);
+});
+$("language-list").addEventListener("keydown", (e) => {
+  const opts = [...$("language-list").children];
+  const i = opts.indexOf(document.activeElement);
+  const moves = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: opts.length - 1 };
+  if (e.key in moves) {
+    e.preventDefault();
+    opts[Math.max(0, Math.min(opts.length - 1, moves[e.key]))].focus();
+  } else if ((e.key === "Enter" || e.key === " ") && i >= 0) {
+    e.preventDefault();
+    chooseLanguageEntry(opts[i]);
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    closeLanguageMenu(true);
+  } else if (e.key === "Tab") {
+    closeLanguageMenu(false);
+  }
+});
+// A click elsewhere closes it.
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest(".lang-menu")) closeLanguageMenu(false);
+});
+/// A language's flag, drawn (emoji flags don't show on Windows).
+function flag(code) {
+  const svg = {
+    en: `<svg viewBox="0 0 60 40" aria-hidden="true"><g><path d="M0 0h60v40H0z" fill="#012169"/>
+      <path d="M0 0l60 40M60 0L0 40" stroke="#fff" stroke-width="8"/>
+      <path d="M0 0l60 40M60 0L0 40" stroke="#C8102E" stroke-width="3"/>
+      <path d="M30 0v40M0 20h60" stroke="#fff" stroke-width="12"/>
+      <path d="M30 0v40M0 20h60" stroke="#C8102E" stroke-width="7"/></g></svg>`,
+    fr: `<svg viewBox="0 0 3 2" aria-hidden="true"><path d="M0 0h1v2H0z" fill="#002654"/><path d="M1 0h1v2H1z" fill="#fff"/><path d="M2 0h1v2H2z" fill="#CE1126"/></svg>`,
+    de: `<svg viewBox="0 0 5 3" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h5v1H0z" fill="#000"/><path d="M0 1h5v1H0z" fill="#DD0000"/><path d="M0 2h5v1H0z" fill="#FFCE00"/></svg>`,
+  }[code];
+  const t = document.createElement("template");
+  t.innerHTML = svg;
+  return t.content.firstElementChild;
+}
 const preview = $("preview");
 let config = null;
 let status = null;
@@ -828,6 +977,7 @@ function setPressed(groupId, value) {
 
 function render() {
   if (!config) return;
+  followLanguage();
   const ft = config.features;
   const modeOn = { blur: ft.blur, image: ft.background_image, passthrough: true };
   setPressed("mode", modeOn[config.mode] ? config.mode : "passthrough");
@@ -836,7 +986,7 @@ function render() {
     b.hidden = !modeOn[b.dataset.value];
     b.disabled = (b.dataset.value !== "passthrough" && !segAvailable) ||
                  (b.dataset.value === "image" && !config.has_background_image);
-    b.title = b.disabled && b.dataset.value === "image" ? "Upload a background image first" : "";
+    b.title = b.disabled && b.dataset.value === "image" ? tr("Upload a background image first") : "";
   }
   if (!dragging) {
     $("blur").value = config.blur_radius;
@@ -860,9 +1010,9 @@ function render() {
   setPressed("model", config.model);
   for (const b of $("model").querySelectorAll("button")) {
     b.disabled = !available.includes(b.dataset.value);
-    b.title = b.disabled ? "Not installed" : "";
+    b.title = b.disabled ? tr("Not installed") : "";
   }
-  $("model-state").textContent = status && status.loading_model ? `loading ${label(status.loading_model)}…` : "";
+  $("model-state").textContent = status && status.loading_model ? tr("loading {model}…", { model: label(status.loading_model) }) : "";
   $("smoothing-field").hidden = config.model !== "mediapipe";
   $("matte-field").hidden = config.model !== "rvm";
   setPressed("matte", String(config.matte_resolution));
@@ -871,22 +1021,22 @@ function render() {
   for (const b of $("matte").querySelectorAll("button")) {
     const lines = Number(b.dataset.value);
     b.disabled = lines * lines * 16 / 9 > outPixels * 1.01 && lines !== config.matte_resolution;
-    b.title = b.disabled ? "Higher than the output resolution" : "";
+    b.title = b.disabled ? tr("Higher than the output resolution") : "";
   }
   renderStickers();
   renderDecoration();
 
   if (!uploading) {
     const kind = config.background_kind;
-    $("drop-title").textContent = kind ? "Replace the background" : "Choose or drop a file";
+    $("drop-title").textContent = kind ? tr("Replace the background") : tr("Choose or drop a file");
     const lb = config.live_background;
-    $("drop-hint").textContent = lb ? `Current: image from a link, updated ${every(lb.refresh_minutes)}` : ({
+    $("drop-hint").textContent = lb ? tr("Current: image from a link, updated {every}", { every: every(lb.refresh_minutes) }) : tr(({
       image: "Current: still image",
       animation: "Current: animation (plays in a loop)",
       video: "Current: video (plays in a loop)",
     })[kind] || (status && status.video_backgrounds === false
       ? "Image or animated GIF · fills the frame (videos need ffmpeg)"
-      : "Image, animated GIF or video · fills the frame");
+      : "Image, animated GIF or video · fills the frame"));
   }
   $("thumb").hidden = !config.has_background_image;
   $("thumb-ph").hidden = config.has_background_image;
@@ -903,8 +1053,8 @@ function render() {
   updateHelpButtons();
 }
 
-const every = (m) => m === 1 ? "every minute" : m === 60 ? "every hour" : m === 1440 ? "every day"
-  : m % 60 === 0 ? `every ${m / 60} hours` : `every ${m} min`;
+const every = (m) => m === 1 ? tr("every minute") : m === 60 ? tr("every hour") : m === 1440 ? tr("every day")
+  : m % 60 === 0 ? tr("every {n} hours", { n: m / 60 }) : tr("every {n} min", { n: m });
 let liveShown = null;   // the live link last put in the form, so typing in it isn't overwritten
 
 /// The live link (in the form) and what it shows.
@@ -922,7 +1072,7 @@ function renderLive() {
       $("bg-url").value = lb.url;
       const sel = $("bg-refresh");
       if (![...sel.options].some((o) => o.value === String(lb.refresh_minutes))) {
-        sel.add(new Option(`Update ${every(lb.refresh_minutes)}`, String(lb.refresh_minutes)));
+        sel.add(new Option(tr("Update {every}", { every: every(lb.refresh_minutes) }), String(lb.refresh_minutes)));
       }
       sel.value = String(lb.refresh_minutes);
     }
@@ -932,11 +1082,11 @@ function renderLive() {
   el.hidden = !lb;
   if (!lb) return;
   const when = ls && ls.slot
-    ? new Date(ls.slot * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })
+    ? new Date(ls.slot * 1000).toLocaleString(lang, { weekday: "short", hour: "2-digit", minute: "2-digit" })
     : null;
-  el.textContent = ls && ls.error ? `Last update failed: ${ls.error}`
-    : when ? `Showing the image of ${when}. Checks for a new one ${every(lb.refresh_minutes)}.`
-    : "Downloading the newest image…";
+  el.textContent = ls && ls.error ? tr("Last update failed: {error}", { error: ls.error })
+    : when ? tr("Showing the image of {when}. Checks for a new one {every}.", { when, every: every(lb.refresh_minutes) })
+    : tr("Downloading the newest image…");
   el.style.color = ls && ls.error ? "var(--danger)" : "";
 }
 
@@ -950,8 +1100,8 @@ async function loadDecorations() {
     const b = document.createElement("button");
     b.type = "button";
     b.dataset.value = d.id;
-    b.title = d.name;
-    b.setAttribute("aria-label", d.name);
+    b.title = tr(d.name);
+    b.setAttribute("aria-label", tr(d.name));
     const img = document.createElement("img");
     img.src = d.url;
     img.alt = "";
@@ -979,10 +1129,11 @@ function renderDecoration() {
   $("deco-debug-hint").hidden = !debug;
   const n = status && status.faces;
   $("deco-hint").textContent = !available
-    ? "Unavailable: face detection needs ONNX Runtime and models/blaze_face_short_range.onnx."
+    ? tr("Unavailable: face detection needs ONNX Runtime and models/blaze_face_short_range.onnx.")
     : (!d.styles.length && !debug) || !status || !status.camera_active || n === null ? ""
-    : n === 0 ? "No face found: face the camera, in good light."
-    : `${n} face${n > 1 ? "s" : ""} found · detection ${status.face_ms.toFixed(1)} ms per frame`;
+    : n === 0 ? tr("No face found: face the camera, in good light.")
+    : trn(n, "{n} face found · detection {ms} ms per frame", "{n} faces found · detection {ms} ms per frame",
+      { ms: num(status.face_ms, 1) });
 }
 
 $("deco-debug").addEventListener("change", (e) => patch({ decoration: { debug: e.target.checked } }));
@@ -1002,8 +1153,8 @@ function renderStatus() {
   const live = $("live");
   if (!status) {
     live.className = "pill down";
-    $("live-text").textContent = "disconnected";
-    document.title = "vcam (disconnected)";
+    $("live-text").textContent = tr("disconnected");
+    document.title = tr("vcam (disconnected)");
     return;
   }
   // The frame rate in the window title, while the camera runs.
@@ -1017,27 +1168,27 @@ function renderStatus() {
   $("s-camera").textContent = `${c.name} (${c.device})`;
   const n = status.readers;
   $("s-use").textContent =
-    n === null ? "always on (the virtual camera doesn't report its viewers)"
-    : n > 0 ? `on: ${n} app${n > 1 ? "s" : ""} using the virtual camera`
-    : config && config.camera_idle_timeout === "never" ? "always on (set to never turn off)"
-    : status.camera_active ? "on for this preview (no app is using the virtual camera)"
-    : "off: no app is using the virtual camera";
+    n === null ? tr("always on (the virtual camera doesn't report its viewers)")
+    : n > 0 ? trn(n, "on: {n} app using the virtual camera", "on: {n} apps using the virtual camera")
+    : config && config.camera_idle_timeout === "never" ? tr("always on (set to never turn off)")
+    : status.camera_active ? tr("on for this preview (no app is using the virtual camera)")
+    : tr("off: no app is using the virtual camera");
   $("s-format").textContent = `${c.format} ${c.width}×${c.height}` +
     (config && (config.camera.width !== c.width || config.camera.height !== c.height)
-      ? ` (asked ${config.camera.width}×${config.camera.height})` : "");
+      ? " " + tr("(asked {size})", { size: `${config.camera.width}×${config.camera.height}` }) : "");
   $("s-output").textContent = `${o.device} ${o.width}×${o.height}`;
   $("out-hint").textContent = o.device === "dump"
-    ? "Debug mode (--dump): frames go to a file, not to a virtual camera."
-    : `This is what video apps receive from the virtual camera (${o.device}). Drop an image or a video on it to use it as the background.`;
+    ? tr("Debug mode (--dump): frames go to a file, not to a virtual camera.")
+    : tr("This is what video apps receive from the virtual camera ({device}). Drop an image or a video on it to use it as the background.", { device: o.device });
   $("s-model").textContent = status.model
     ? `${label(status.model.choice)} · ${status.model.input_width}×${status.model.input_height}`
-    : "none (passthrough only)";
+    : tr("none (passthrough only)");
   const u = status.uptime_seconds;
   $("s-uptime").textContent = `${Math.floor(u / 3600)}h ${String(Math.floor(u / 60) % 60).padStart(2, "0")}m`;
   $("s-version").textContent = status.version;
   $("save-hint").textContent = status.settings_file
-    ? `Changes are saved to ${status.settings_file} and restored at the next start.`
-    : "Changes are not saved (vcam was started with --no-save).";
+    ? tr("Changes are saved to {file} and restored at the next start.", { file: status.settings_file })
+    : tr("Changes are not saved (vcam was started with --no-save).");
   $("error").hidden = !status.last_error;
   $("error").textContent = status.last_error || "";
 }
@@ -1095,18 +1246,18 @@ async function upload(file, { locate = true } = {}) {
   const isImage = /^image\/(jpeg|png|webp|gif)$/.test(file.type);
   const isVideo = file.type.startsWith("video/") || /\.(mp4|m4v|webm|mov|mkv|avi)$/i.test(file.name);
   if (!isImage && !isVideo) {
-    toast("Please choose an image (JPEG, PNG, WebP, GIF) or a video");
+    toast(tr("Please choose an image (JPEG, PNG, WebP, GIF) or a video"));
     return;
   }
   if (isVideo && status && !status.video_backgrounds) {
-    toast("Video backgrounds need ffmpeg, which is not installed on this computer");
+    toast(tr("Video backgrounds need ffmpeg, which is not installed on this computer"));
     return;
   }
   if (file.size > 300 * 1024 * 1024) {
-    toast("That file is larger than 300 MB");
+    toast(tr("That file is larger than 300 MB"));
     return;
   }
-  const ok = await setBackground(isVideo ? "Uploading and checking the video…" : "Uploading…",
+  const ok = await setBackground(isVideo ? tr("Uploading and checking the video…") : tr("Uploading…"),
     () => api("PUT", "/background", file, { "content-type": file.type || "application/octet-stream" }));
   if (ok && locate && config.features.background_image && config.features.background_links) {
     let path = "";
@@ -1126,11 +1277,11 @@ async function useUrl(url, minutes, { keep = false } = {}) {
   url = (url || "").trim();
   if (!url || uploading) return;
   if (!isLink(url)) {
-    toast(`Please use ${LINK_KINDS}`);
+    toast(tr("Please use {kinds}", { kinds: tr(LINK_KINDS) }));
     return;
   }
   const body = minutes ? { url, refresh_minutes: minutes } : { url };
-  const ok = await setBackground(/^https?:/i.test(url) ? "Downloading…" : "Reading…",
+  const ok = await setBackground(/^https?:/i.test(url) ? tr("Downloading…") : tr("Reading…"),
     () => api("PUT", "/background/url", JSON.stringify(body), { "content-type": "application/json" }));
   // A live link stays in the form (it's the current setting); a one-off one is done.
   if (ok && !minutes && !keep) $("bg-url").value = "";
@@ -1174,7 +1325,8 @@ async function loadFavorites() {
 }
 let favsKey = null;
 /// An update interval, short: "10 min", "1 h", "1 d".
-const shortEvery = (m) => m % 1440 === 0 ? `${m / 1440} d` : m % 60 === 0 ? `${m / 60} h` : `${m} min`;
+const shortEvery = (m) => m % 1440 === 0 ? tr("{n} d", { n: m / 1440 }) : m % 60 === 0 ? tr("{n} h", { n: m / 60 })
+  : tr("{n} min", { n: m });
 
 // Folded by default; how many show at once (the rest scroll) is set in Advanced. Both are
 // remembered in this browser.
@@ -1258,7 +1410,7 @@ async function favRequest(method, path, body) {
   } catch (e) { toast(e.message); return false; }
 }
 $("favs-new-folder").addEventListener("click", async () => {
-  const name = prompt("Name of the new folder:");
+  const name = prompt(tr("Name of the new folder:"));
   if (name && name.trim()) await favRequest("POST", "/background/favorites/folders", { name });
 });
 
@@ -1284,7 +1436,7 @@ function favRow(n, depth, lb) {
   const handle = document.createElement("span");
   handle.className = "fav-handle advanced";
   handle.textContent = "⋮⋮";
-  handle.title = "Drag to move";
+  handle.title = tr("Drag to move");
   handle.setAttribute("aria-hidden", "true");
   handle.addEventListener("pointerdown", () => { li.draggable = true; });
   const use = document.createElement("button");
@@ -1304,7 +1456,7 @@ function favRow(n, depth, lb) {
     count.className = "fav-count";
     count.textContent = [...favLinks(n.items)].length;
     use.append(chev, name, count);
-    use.title = open ? "Close the folder" : "Open the folder";
+    use.title = open ? tr("Close the folder") : tr("Open the folder");
     use.addEventListener("click", () => {
       if (open) openFolders.delete(n.id); else openFolders.add(n.id);
       saveOpenFolders();
@@ -1315,13 +1467,13 @@ function favRow(n, depth, lb) {
   } else {
     li.classList.toggle("current", !!lb && lb.url === n.url && lb.refresh_minutes === n.refresh_minutes);
     // The link only shows on hover.
-    use.title = n.refresh_minutes ? `${n.url}\nUpdated ${every(n.refresh_minutes)}` : n.url;
+    use.title = n.refresh_minutes ? `${n.url}\n${tr("Updated {every}", { every: every(n.refresh_minutes) })}` : n.url;
     use.append(name);
     if (n.refresh_minutes) {
       const when = document.createElement("span");
       when.className = "fav-every";
       when.textContent = `🔄 ${shortEvery(n.refresh_minutes)}`;
-      when.setAttribute("aria-label", `updated ${every(n.refresh_minutes)}`);
+      when.setAttribute("aria-label", tr("updated {every}", { every: every(n.refresh_minutes) }));
       use.append(when);
     }
     use.addEventListener("click", () => {
@@ -1330,14 +1482,16 @@ function favRow(n, depth, lb) {
       useUrl(n.url, n.refresh_minutes);
     });
   }
-  const rename = actionButton("✎", `Rename "${n.name}"`, async () => {
-    const name = prompt(folder ? "Name of the folder:" : "Name of this favorite:", n.name);
+  const rename = actionButton("✎", tr("Rename \"{name}\"", { name: n.name }), async () => {
+    const name = prompt(folder ? tr("Name of the folder:") : tr("Name of this favorite:"), n.name);
     if (name && name.trim() && name !== n.name) await favRequest("PATCH", `/background/favorites/${n.id}`, { name });
   });
-  const del = actionButton("×", folder ? `Delete the folder "${n.name}"` : `Remove "${n.name}" from the favorites`, async () => {
+  const del = actionButton("×", folder ? tr("Delete the folder \"{name}\"", { name: n.name })
+    : tr("Remove \"{name}\" from the favorites", { name: n.name }), async () => {
     const inside = folder ? [...favLinks(n.items)].length : 0;
     if (folder && (inside || n.items.length) &&
-        !confirm(`Delete the folder "${n.name}" and the ${inside} favorite${inside === 1 ? "" : "s"} in it?`)) return;
+        !confirm(trn(inside, "Delete the folder \"{name}\" and the {n} favorite in it?",
+          "Delete the folder \"{name}\" and the {n} favorites in it?", { name: n.name }))) return;
     await favRequest("DELETE", `/background/favorites/${n.id}`);
   });
   del.classList.add("fav-del");
@@ -1404,7 +1558,7 @@ function renderFavorites() {
   const ul = $("favs");
   const links = [...favLinks(favorites)].length;
   $("favs-box").hidden = !favorites.length;
-  $("favs-title").textContent = `Favorites (${links})`;
+  $("favs-title").textContent = tr("Favorites ({n})", { n: links });
   const lb = config && config.live_background;
   // Rebuilt only when something changed, so the polling doesn't steal focus or hover.
   const key = JSON.stringify([favorites, lb]);
@@ -1429,16 +1583,16 @@ function renderFavorites() {
 $("url-fav").addEventListener("click", async () => {
   const url = $("bg-url").value.trim();
   if (!isLink(url)) {
-    toast(`Type or paste ${LINK_KINDS} first`);
+    toast(tr("Type or paste {kinds} first", { kinds: tr(LINK_KINDS) }));
     $("bg-url").focus();
     return;
   }
   const minutes = parseInt($("bg-refresh").value, 10) || null;
   const known = [...favLinks(favorites)].find((f) => f.url === url && f.refresh_minutes === minutes);
-  const name = prompt("Name of this favorite:", known ? known.name : nameOf(url));
+  const name = prompt(tr("Name of this favorite:"), known ? known.name : nameOf(url));
   if (name === null) return;
   if (await favRequest("POST", "/background/favorites", { name, url, refresh_minutes: minutes })) {
-    toast(known ? "Favorite renamed" : "Added to the favorites");
+    toast(known ? tr("Favorite renamed") : tr("Added to the favorites"));
   }
 });
 
@@ -1462,7 +1616,7 @@ function dropped(dt) {
   if (dt.files && dt.files.length) return upload(dt.files[0], { locate: !link });
   if (link) return useUrl(link, null, { keep: true });
   const text = (dt.getData("text/plain") || "").trim();
-  if (text) toast(`Please drop an image, or ${LINK_KINDS}`);
+  if (text) toast(tr("Please drop an image, or {kinds}", { kinds: tr(LINK_KINDS) }));
 }
 // The link field takes dropped images and links too: it gets their link, to use or keep with ☆.
 const urlField = $("bg-url");
@@ -1489,9 +1643,9 @@ urlField.addEventListener("drop", (e) => {
     const file = e.dataTransfer.files[0];
     api("GET", `/background/locate?name=${encodeURIComponent(file.name)}&size=${file.size}`)
       .then((r) => { showLink(r.path); urlField.focus(); })
-      .catch(() => toast("This file wasn't found in your folders: paste its path instead (e.g. ~/Pictures/beach.jpg)"));
+      .catch(() => toast(tr("This file wasn't found in your folders: paste its path instead (e.g. ~/Pictures/beach.jpg)")));
   } else {
-    toast(`Please drop an image, or ${LINK_KINDS}`);
+    toast(tr("Please drop an image, or {kinds}", { kinds: tr(LINK_KINDS) }));
   }
 });
 $("file").addEventListener("change", (e) => { upload(e.target.files[0]); e.target.value = ""; });
@@ -1556,7 +1710,7 @@ const DEFAULT_TAG = "maneki-neko";
 let library = {
   folder: null,
   images: Object.keys(BUILTIN_NAMES).map((id) => ({
-    id, name: BUILTIN_NAMES[id], url: `/stickers/${id}.svg`, aspect: 230 / 250, waves: true,
+    id, name: tr(BUILTIN_NAMES[id]), url: `/stickers/${id}.svg`, aspect: 230 / 250, waves: true,
     animated: false, custom: false, tags: [DEFAULT_TAG],
   })),
   tags: [DEFAULT_TAG],
@@ -1576,11 +1730,12 @@ let stickerSendTimer = null;
 
 async function loadLibrary() {
   try { library = await api("GET", "/stickers"); } catch { return; }
+  // The built-in images' names in the language of the page.
+  for (const i of library.images) if (!i.custom) i.name = tr(i.name);
   const hint = $("sticker-folder-hint");
   hint.hidden = !library.folder;
   if (library.folder) {
-    hint.textContent = `Add your own images with the gear beside "Stickers" (shown with "Advanced"), ` +
-      `or put image files in ${library.folder} (SVG, PNG, JPEG, WebP or GIF).`;
+    hint.textContent = tr("Add your own images with the gear beside \"Stickers\" (shown with \"Advanced\"), or put image files in {folder} (SVG, PNG, JPEG, WebP or GIF).", { folder: library.folder });
   }
   render();
 }
@@ -1635,7 +1790,7 @@ function toggleStickerTag(id, tag) {
   const st = stickerOf(id);
   if (!st) return;
   const tags = st.tags.includes(tag) ? st.tags.filter((t) => t !== tag) : [...st.tags, tag];
-  if (!tags.length) { toast("A random sticker needs at least one tag"); return; }
+  if (!tags.length) { toast(tr("A random sticker needs at least one tag")); return; }
   const shown = imageInfo(st.image);
   const fits = shown && shown.tags.some((t) => tags.includes(t)) && !disabledImages().includes(st.image);
   const change = { tags };
@@ -1698,7 +1853,7 @@ function renderStickerConfig() {
   const sts = config.stickers;
   const art = imageInfo(st.image);
   const n = sts.items.indexOf(st) + 1;
-  $("sticker-config-title").textContent = sts.items.length > 1 ? `Sticker ${n}` : "Sticker";
+  $("sticker-config-title").textContent = sts.items.length > 1 ? tr("Sticker {n}", { n }) : tr("Sticker");
   setPressed("sticker-kind", st.random ? "random" : "fixed");
   $("sticker-random").hidden = !st.random;
   $("sticker-fixed").hidden = st.random;
@@ -1721,7 +1876,7 @@ function renderStickerConfig() {
       b.setAttribute("aria-pressed", String(st.tags.includes(t)));
       return b;
     }));
-    if (!known.length) tags.textContent = "The images switched on have no tags: add some with the gear beside \"Stickers\".";
+    if (!known.length) tags.textContent = tr("The images switched on have no tags: add some with the gear beside \"Stickers\".");
     const pool = library.images.filter((i) => !sts.disabled.includes(i.id) && i.tags.some((t) => st.tags.includes(t)));
     // Preview of the images it picks from; those just brought in by a tag pop in.
     const poolList = $("sticker-pool");
@@ -1734,7 +1889,8 @@ function renderStickerConfig() {
       li.tabIndex = -1;
       li.classList.toggle("current", img.id === st.image);
       li.classList.toggle("new", before.size > 0 && !before.has(img.id));
-      li.title = `${img.name} · ${img.tags.join(", ")}${img.id === st.image ? " (showing now)" : ": click to show it now"}`;
+      li.title = `${img.name} · ${img.tags.join(", ")}` +
+        (img.id === st.image ? " " + tr("(showing now)") : tr(": click to show it now"));
       const pic = document.createElement("img");
       pic.src = img.url;
       pic.alt = img.name;
@@ -1745,8 +1901,10 @@ function renderStickerConfig() {
     const stop = poolList.querySelector(".current") || poolList.firstElementChild;
     if (stop) stop.tabIndex = 0;
     $("sticker-random-hint").textContent = (st.tags.length
-      ? `${pool.length} image${pool.length === 1 ? "" : "s"} to pick from; another one each time the camera turns on.`
-      : "Choose at least one tag.") + (art ? ` Showing now: ${art.name} (choose another above to show it now).` : "");
+      ? trn(pool.length, "{n} image to pick from; another one each time the camera turns on.",
+        "{n} images to pick from; another one each time the camera turns on.")
+      : tr("Choose at least one tag.")) +
+      (art ? " " + tr("Showing now: {name} (choose another above to show it now).", { name: art.name }) : "");
     // One image: the images to choose from, narrowed down by tags.
     const choices = menuImages(st.image);
     const filterTags = [...new Set(choices.flatMap((i) => i.tags))].sort();
@@ -1762,20 +1920,22 @@ function renderStickerConfig() {
       return b;
     };
     $("sticker-image-tags").replaceChildren(...(filterTags.length ? [
-      filterButton("", "All", !imageFilter.size, "All the images"),
+      filterButton("", tr("All"), !imageFilter.size, tr("All the images")),
       ...filterTags.map((t) => filterButton(t, t, imageFilter.has(t))),
     ] : []));
     const shownChoices = choices.filter((i) => !imageFilter.size || i.tags.some((t) => imageFilter.has(t)));
     const empty = $("sticker-images-empty");
     empty.hidden = shownChoices.length > 0;
-    empty.textContent = "No image with these tags.";
+    empty.textContent = tr("No image with these tags.");
     const list = $("sticker-images");
     list.replaceChildren(...shownChoices.map((img) => {
       const li = document.createElement("li");
       li.role = "option";
       li.tabIndex = 0;
       li.dataset.value = img.id;
-      li.title = img.custom ? `${img.name}: your ${img.animated ? "animation" : "image"} (${img.id})` : `${img.name}: ${BUILTIN_DESCRIPTIONS[img.id] || ""}`;
+      li.title = img.custom
+        ? tr(img.animated ? "{name}: your animation ({file})" : "{name}: your image ({file})", { name: img.name, file: img.id })
+        : `${img.name}: ${tr(BUILTIN_DESCRIPTIONS[img.id] || "")}`;
       if (img.tags.length) li.title += ` · ${img.tags.join(", ")}`;
       li.setAttribute("aria-selected", String(img.id === st.image));
       const pic = document.createElement("img");
@@ -1799,12 +1959,12 @@ function renderStickerConfig() {
   }
   $("sticker-wave").checked = st.wave;
   $("sticker-wave").disabled = !!art && !art.waves && !art.animated && !st.random;
-  $("sticker-wave-label").textContent = art && art.animated ? "Play the animation" : "Beckoning paw";
+  $("sticker-wave-label").textContent = art && art.animated ? tr("Play the animation") : tr("Beckoning paw");
   $("sticker-wave").parentElement.title = !art || art.waves ? ""
-    : art.animated ? "Unticked: only the first frame is shown"
-    : "Only the built-in cats and SVGs with a paw rig can beckon";
+    : art.animated ? tr("Unticked: only the first frame is shown")
+    : tr("Only the built-in cats and SVGs with a paw rig can beckon");
   if (!dragging) $("sticker-size").value = st.size;
-  $("sticker-size-value").textContent = `${Math.round($("sticker-size").value * 100)}% of the height`;
+  $("sticker-size-value").textContent = tr("{n}% of the height", { n: Math.round($("sticker-size").value * 100) });
 }
 
 /// Makes the sticker show one chosen image, or random images among some tags.
@@ -1879,7 +2039,7 @@ $("sticker-wave").addEventListener("change", (e) => updateStickers({ [configurin
     dragging = true;
     Object.assign(st, clampSticker({ ...st, size: parseFloat(el.value) }));
     placeStickerBoxes();
-    $("sticker-size-value").textContent = `${Math.round(el.value * 100)}% of the height`;
+    $("sticker-size-value").textContent = tr("{n}% of the height", { n: Math.round(el.value * 100) });
     clearTimeout(timer);
     timer = setTimeout(() => sendSticker(st, false), 60);
   });
@@ -1914,20 +2074,20 @@ $("sticker-file").addEventListener("change", async (e) => {
 async function addFiles(files) {
   if (!files.length) return;
   if (!library.folder) {
-    toast("Your own images need a settings folder (vcam was started without one)");
+    toast(tr("Your own images need a settings folder (vcam was started without one)"));
     return;
   }
   const added = [];
   for (const file of files) {
     if (!/^image\/(svg\+xml|png|jpeg|webp|gif)$/.test(file.type) && !/\.(svg|png|jpe?g|webp|gif)$/i.test(file.name)) {
-      toast("Please choose SVG, PNG, JPEG, WebP or GIF images");
+      toast(tr("Please choose SVG, PNG, JPEG, WebP or GIF images"));
       continue;
     }
     try {
       const n = await api("POST", `/stickers?name=${encodeURIComponent(file.name)}`, file,
         { "content-type": file.type || "application/octet-stream" });
       added.push(n.id);
-      toast(`Added ${n.name}`);
+      toast(tr("Added {name}", { name: n.name }));
     } catch (err) {
       toast(err.message);
     }
@@ -2014,17 +2174,17 @@ function placeStickerBoxes() {
       grip.className = "grip";
       const tools = document.createElement("div");
       tools.className = "box-tools";
-      tools.innerHTML = `<button type="button" class="box-config" title="Set up this sticker">
+      tools.innerHTML = `<button type="button" class="box-config" title="${tr("Set up this sticker")}">
         <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button><button type="button" class="box-remove" title="Remove this sticker">×</button>`;
+        </button><button type="button" class="box-remove" title="${tr("Remove this sticker")}">×</button>`;
       box.append(grip, tools);
     }
     const art = imageInfo(st.image);
-    const what = `Sticker ${i + 1}${art ? ` (${art.name}${st.random ? ", random" : ""})` : ""}`;
-    box.setAttribute("aria-label", `${what}: drag to move, drag the corner to resize, or use the arrow keys ` +
-      "(Shift+arrows to resize); Enter sets it up, Delete removes it");
-    box.querySelector(".box-config").setAttribute("aria-label", `Set up ${what}`);
-    box.querySelector(".box-remove").setAttribute("aria-label", `Remove ${what}`);
+    const what = tr("Sticker {n}", { n: i + 1 }) +
+      (art ? ` (${art.name}${st.random ? ", " + tr("random") : ""})` : "");
+    box.setAttribute("aria-label", tr("{what}: drag to move, drag the corner to resize, or use the arrow keys (Shift+arrows to resize); Enter sets it up, Delete removes it", { what }));
+    box.querySelector(".box-config").setAttribute("aria-label", tr("Set up {what}", { what }));
+    box.querySelector(".box-remove").setAttribute("aria-label", tr("Remove {what}", { what }));
     box.classList.toggle("selected", st.id === selectedSticker);
     box.style.setProperty("--sticker-img", art ? `url("${art.url}")` : "none");
     const r = imageRect();
@@ -2085,7 +2245,7 @@ $("sticker-boxes").addEventListener("pointermove", (e) => {
   placeStickerBoxes();
   if (st.id === configuring) {
     $("sticker-size").value = st.size;
-    $("sticker-size-value").textContent = `${Math.round(st.size * 100)}% of the height`;
+    $("sticker-size-value").textContent = tr("{n}% of the height", { n: Math.round(st.size * 100) });
   }
   sendSticker(st, false);
 });
@@ -2147,8 +2307,9 @@ function renderImageManager() {
     li.classList.toggle("shown", shown.includes(n.id));
     li.dataset.value = n.id;
     const label = document.createElement("label");
-    label.title = n.custom ? `Your ${n.animated ? "animation" : "image"} ${n.id}` : BUILTIN_DESCRIPTIONS[n.id] || "";
-    if (shown.includes(n.id)) label.title += " (shown by a sticker)";
+    label.title = n.custom ? tr(n.animated ? "Your animation {file}" : "Your image {file}", { file: n.id })
+      : tr(BUILTIN_DESCRIPTIONS[n.id] || "");
+    if (shown.includes(n.id)) label.title += " " + tr("(shown by a sticker)");
     const img = document.createElement("img");
     img.src = n.url;
     img.alt = "";
@@ -2164,13 +2325,13 @@ function renderImageManager() {
     box.checked = !off;
     // At least one image stays on.
     box.disabled = !off && on.length <= 1;
-    box.setAttribute("aria-label", `${n.name} switched on`);
-    state.append(box, off ? "Off" : "On");
+    box.setAttribute("aria-label", tr("{name} switched on", { name: n.name }));
+    state.append(box, off ? tr("Off") : tr("On"));
     label.append(img, name, state);
     const tags = document.createElement("div");
     tags.className = "tags";
     tags.setAttribute("role", "group");
-    tags.setAttribute("aria-label", `Tags of ${n.name}`);
+    tags.setAttribute("aria-label", tr("Tags of {name}", { name: n.name }));
     for (const t of n.tags) {
       const chip = document.createElement("span");
       chip.className = "tag chip";
@@ -2180,17 +2341,17 @@ function renderImageManager() {
       x.dataset.tag = t;
       x.dataset.role = `untag-${t}`;
       x.textContent = "×";
-      x.title = `Remove the tag "${t}"`;
-      x.setAttribute("aria-label", `Remove the tag ${t} from ${n.name}`);
+      x.title = tr("Remove the tag \"{tag}\"", { tag: t });
+      x.setAttribute("aria-label", tr("Remove the tag {tag} from {name}", { tag: t, name: n.name }));
       chip.append(x);
       tags.append(chip);
     }
     const input = document.createElement("input");
     input.className = "tag-input";
     input.dataset.role = "tag-input";
-    input.placeholder = "+ tag";
+    input.placeholder = tr("+ tag");
     input.setAttribute("aria-describedby", "tag-suggest-help");
-    input.setAttribute("aria-label", `Add a tag to ${n.name}`);
+    input.setAttribute("aria-label", tr("Add a tag to {name}", { name: n.name }));
     input.maxLength = 40;
     tags.append(input);
     const move = document.createElement("button");
@@ -2198,8 +2359,8 @@ function renderImageManager() {
     move.className = "image-move";
     move.dataset.role = "move";
     move.textContent = "⋮⋮";
-    move.title = "Drag to move it, or use the arrow keys";
-    move.setAttribute("aria-label", `Move ${n.name}: left and right arrows, Home or End`);
+    move.title = tr("Drag to move it, or use the arrow keys");
+    move.setAttribute("aria-label", tr("Move {name}: left and right arrows, Home or End", { name: n.name }));
     move.addEventListener("pointerdown", () => { li.draggable = true; });
     li.append(move, label, tags);
     if (n.custom) {
@@ -2208,8 +2369,8 @@ function renderImageManager() {
       del.className = "image-del";
       del.dataset.role = "delete";
       del.textContent = "×";
-      del.title = `Delete ${n.name}`;
-      del.setAttribute("aria-label", `Delete ${n.name}`);
+      del.title = tr("Delete {name}", { name: n.name });
+      del.setAttribute("aria-label", tr("Delete {name}", { name: n.name }));
       li.append(del);
     }
     return li;
@@ -2220,12 +2381,12 @@ function renderImageManager() {
     add.type = "button";
     add.className = "image-add-tile";
     add.dataset.role = "add";
-    add.title = "Add your own images (SVG, PNG, JPEG, WebP or GIF), or drop them here";
+    add.title = tr("Add your own images (SVG, PNG, JPEG, WebP or GIF), or drop them here");
     const plus = document.createElement("span");
     plus.className = "plus";
     plus.textContent = "+";
     plus.setAttribute("aria-hidden", "true");
-    add.append(plus, "Add images…");
+    add.append(plus, tr("Add images…"));
     li.append(add);
     manager.list.append(li);
   }
@@ -2238,7 +2399,7 @@ function renderImageManager() {
   }
   const folder = $("image-manager-folder");
   folder.hidden = !library.folder;
-  if (library.folder) folder.textContent = `Your images are kept in ${library.folder}: you can also copy files there.`;
+  if (library.folder) folder.textContent = tr("Your images are kept in {folder}: you can also copy files there.", { folder: library.folder });
   $("image-manager-all").disabled = !disabled.length;
 }
 
@@ -2256,10 +2417,10 @@ function setImageTags(id, tags) {
 
 async function deleteImage(id) {
   const n = imageInfo(id);
-  if (!n || !n.custom || !confirm(`Delete "${n.name}"? The file ${id} is removed from ${library.folder}.`)) return;
+  if (!n || !n.custom || !confirm(tr("Delete \"{name}\"? The file {file} is removed from {folder}.", { name: n.name, file: id, folder: library.folder }))) return;
   try {
     config = await api("DELETE", `/stickers/${encodeURIComponent(id)}`);
-    toast(`Deleted ${n.name}`);
+    toast(tr("Deleted {name}", { name: n.name }));
   } catch (e) {
     toast(e.message);
   }
@@ -2317,7 +2478,7 @@ function showTagSuggestions(input) {
     box = document.createElement("div");
     box.className = "tag-suggestions";
     box.setAttribute("role", "group");
-    box.setAttribute("aria-label", `Existing tags to add to ${n.name}`);
+    box.setAttribute("aria-label", tr("Existing tags to add to {name}", { name: n.name }));
     li.querySelector(".tags").after(box);
   }
   const q = input.value.trim().replace(/\s+/g, " ").toLowerCase();
@@ -2332,7 +2493,7 @@ function showTagSuggestions(input) {
     b.dataset.suggest = t;
     b.dataset.role = `suggest-${t}`;
     b.textContent = t;
-    b.title = `Add the tag "${t}"`;
+    b.title = tr("Add the tag \"{tag}\"", { tag: t });
     return b;
   }));
   box.hidden = !matches.length;
@@ -2561,10 +2722,10 @@ function currentDevices() {
 }
 
 const IDLE_CHOICES = [0, 1, 3, 5, 10, 30, 60, 300, 600, "never"];
-const idleText = (s) => s === "never" ? "Never (keep it on)"
-  : s === 0 ? "Right away"
-  : s < 60 ? `After ${s} second${s === 1 ? "" : "s"}`
-  : `After ${+(s / 60).toFixed(1)} minute${s === 60 ? "" : "s"}`;
+const idleText = (s) => s === "never" ? tr("Never (keep it on)")
+  : s === 0 ? tr("Right away")
+  : s < 60 ? trn(s, "After {n} second", "After {n} seconds")
+  : trn(+(s / 60).toFixed(1), "After {n} minute", "After {n} minutes");
 
 function renderDevices() {
   if (!config) return;
@@ -2573,15 +2734,15 @@ function renderDevices() {
   const cam = cams.find((c) => c.path === d.camera.device);
 
   // Camera list (virtual devices marked; vcam's own output can't be its input).
-  const camOpts = cams.map((c) => option(c.path, `${c.path} — ${c.name}${c.loopback ? " (virtual)" : ""}`,
+  const camOpts = cams.map((c) => option(c.path, `${c.path} — ${c.name}${c.loopback ? " " + tr("(virtual)") : ""}`,
     c.path === d.camera.device, c.path === d.output.device));
-  if (!cam) camOpts.unshift(option(d.camera.device, `${d.camera.device} (not found)`, true));
+  if (!cam) camOpts.unshift(option(d.camera.device, `${d.camera.device} ${tr("(not found)")}`, true));
   fill($("cam-device"), camOpts);
 
   // Formats vcam can read on that camera ("Auto" shows the one it would pick).
   const fmts = cam ? cam.formats.filter((f) => f.input_format) : [];
   const auto = cameraModes(cam, "auto");
-  const fmtOpts = [option("auto", auto.fourcc ? `Auto (${auto.fourcc})` : "Auto", d.camera.format === "auto")];
+  const fmtOpts = [option("auto", auto.fourcc ? tr("Auto ({format})", { format: auto.fourcc }) : tr("Auto"), d.camera.format === "auto")];
   for (const f of fmts) {
     if (!fmtOpts.some((o) => o.value === f.input_format)) {
       fmtOpts.push(option(f.input_format, f.fourcc, d.camera.format === f.input_format));
@@ -2593,10 +2754,10 @@ function renderDevices() {
   const modes = cameraModes(cam, d.camera.format);
   const want = sizeKey(d.camera.width, d.camera.height);
   const sizeOpts = modes.sizes.map((sz) => option(sizeKey(sz.width, sz.height),
-    `${sz.width}×${sz.height}${sz.max_fps ? ` · up to ${Math.round(sz.max_fps)} fps` : ""}`,
+    `${sz.width}×${sz.height}${sz.max_fps ? " · " + tr("up to {n} fps", { n: Math.round(sz.max_fps) }) : ""}`,
     sizeKey(sz.width, sz.height) === want));
   if (!modes.sizes.some((sz) => sizeKey(sz.width, sz.height) === want)) {
-    sizeOpts.unshift(option(want, `${d.camera.width}×${d.camera.height}${modes.sizes.length ? " (not offered)" : ""}`, true));
+    sizeOpts.unshift(option(want, `${d.camera.width}×${d.camera.height}${modes.sizes.length ? " " + tr("(not offered)") : ""}`, true));
   }
   fill($("cam-size"), sizeOpts);
 
@@ -2605,7 +2766,7 @@ function renderDevices() {
   const fpsList = rates || FPS_CHOICES.slice().reverse();
   const fpsOpts = fpsList.map((f) => option(f, `${f} fps`, f === d.camera.fps));
   if (!fpsList.includes(d.camera.fps)) {
-    fpsOpts.unshift(option(d.camera.fps, `${d.camera.fps} fps (not offered)`, true));
+    fpsOpts.unshift(option(d.camera.fps, `${d.camera.fps} fps ${tr("(not offered)")}`, true));
   }
   fill($("cam-fps"), fpsOpts);
 
@@ -2615,8 +2776,8 @@ function renderDevices() {
   $("cam-steady").checked = d.camera.steady_framerate;
   $("cam-steady").disabled = !supported;
   $("cam-steady-hint").textContent = supported
-    ? "In the dark, the camera keeps its full frame rate (picture a bit darker) instead of slowing down to brighten it."
-    : "This camera doesn't offer this setting.";
+    ? tr("In the dark, the camera keeps its full frame rate (picture a bit darker) instead of slowing down to brighten it.")
+    : tr("This camera doesn't offer this setting.");
 
   const outs = devices.outputs;
   const outOpts = outs.map((o) => option(o.path, `${o.path} — ${o.name}`, o.path === d.output.device));
@@ -2689,15 +2850,15 @@ $("dev-apply").addEventListener("click", async () => {
   if (!devForm) return;
   const btn = $("dev-apply");
   btn.disabled = true;
-  btn.textContent = "Applying…";
+  btn.textContent = tr("Applying…");
   try {
     config = await api("PATCH", "/config", JSON.stringify(devForm), { "content-type": "application/json" });
     devForm = null;
-    toast("Devices updated");
+    toast(tr("Devices updated"));
   } catch (e) {
     toast(e.message);
   } finally {
-    btn.textContent = "Apply";
+    btn.textContent = tr("Apply");
     render();
     renderDevices();
   }
@@ -2733,7 +2894,7 @@ async function previewLoop() {
   } catch {
     if (!previewOn) return;
     $("preview-overlay").hidden = false;
-    $("preview-overlay").textContent = status ? "Waiting for frames…" : "vcam is not reachable";
+    $("preview-overlay").textContent = status ? tr("Waiting for frames…") : tr("vcam is not reachable");
     schedulePreview(1000);
   }
 }
@@ -2745,14 +2906,14 @@ function setPreview(on) {
   const box = preview.parentElement;
   box.classList.toggle("off", !on);
   if (on) {
-    $("preview-overlay").textContent = "Waiting for frames…";
+    $("preview-overlay").textContent = tr("Waiting for frames…");
     $("preview-overlay").hidden = false;
     schedulePreview(0);
   } else {
     clearTimeout(previewTimer);
     preview.removeAttribute("src");
     if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
-    $("preview-overlay").textContent = "Preview off: this page doesn't use the camera.";
+    $("preview-overlay").textContent = tr("Preview off: this page doesn't use the camera.");
     $("preview-overlay").hidden = false;
   }
   if (config) placeStickerBoxes();
@@ -2791,7 +2952,7 @@ function setupFold(card, titleId, bodyId, key, openByDefault, onToggle) {
 setupFold("preview-card", "preview-title", "preview-body", "vcam.fold.preview", true, (open) => {
   previewFolded = !open;
   if (open && previewOn) {
-    $("preview-overlay").textContent = "Waiting for frames…";
+    $("preview-overlay").textContent = tr("Waiting for frames…");
     $("preview-overlay").hidden = false;
     schedulePreview(0);
   } else if (!open) {
@@ -2868,7 +3029,7 @@ function hideHelp() {
     btn.textContent = "?";
     btn.setAttribute("aria-expanded", "false");
     const what = anchor.textContent.trim().replace(/\s+/g, " ");
-    btn.setAttribute("aria-label", `Help: ${what}`);
+    btn.setAttribute("aria-label", tr("Help: {what}", { what }));
     btn.addEventListener("mouseenter", () => showHelp(btn, texts));
     btn.addEventListener("mouseleave", hideHelp);
     btn.addEventListener("focus", () => showHelp(btn, texts));
@@ -2949,9 +3110,9 @@ function renderFlags() {
       row.className = "flag";
       row.innerHTML = `<input type="checkbox"><span><span class="name"></span><span class="default"></span><small></small></span>`;
       row.querySelector("input").dataset.flag = key;
-      row.querySelector(".name").textContent = name;
-      row.querySelector(".default").textContent = FLAG_DEFAULTS[key] ? "on by default" : "off by default";
-      row.querySelector("small").textContent = about;
+      row.querySelector(".name").textContent = tr(name);
+      row.querySelector(".default").textContent = FLAG_DEFAULTS[key] ? tr("on by default") : tr("off by default");
+      row.querySelector("small").textContent = tr(about);
       row.querySelector("input").addEventListener("change", (e) => patch({ features: { [key]: e.target.checked } }));
       list.append(row);
     }
@@ -3004,8 +3165,8 @@ async function fitAppWindow() {
   const pageWidth = parseFloat(getComputedStyle(document.querySelector("main")).maxWidth) + scrollbar;
   resizeTo(Math.round(Math.min(outer(pageWidth, 0)[0], maxW)), outerHeight);
   await new Promise((r) => setTimeout(r, 150));
-  // Down to the bottom of the lowest card.
-  const pageHeight = document.querySelector("main").getBoundingClientRect().bottom + scrollY;
+  // Down to the bottom of the page: the lowest card, then the language.
+  const pageHeight = document.querySelector(".page-foot").getBoundingClientRect().bottom + scrollY;
   resizeTo(outerWidth, Math.round(Math.min(outer(0, pageHeight)[1], maxH)));
 }
 

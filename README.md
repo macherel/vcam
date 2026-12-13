@@ -459,6 +459,15 @@ camera's format, resolution and frame rate, the idle delay and the output resolu
 preview requests no frames, so it doesn't keep the camera on. These choices are remembered by
 the browser.
 
+**Language:** the page and the tray menu speak English, French and German. The menu at the
+bottom of the page (each language with its flag) chooses one; "Automatic" (the default) follows the browser's languages for the
+page and the system's (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG` on Linux; the user's locale
+on Windows) for the tray menu, and falls back to English. The choice is saved with the other
+settings (`"language": "auto" | "en" | "fr" | "de"` in `PATCH /api/config`) and the page reloads
+in the new language; the tray menu follows within a second. Messages coming from vcam itself (the
+API's errors) stay in English. The translations live in `web/i18n.js`, keyed by the English
+text.
+
 The page also shows a live preview of what video apps receive and, if switched on (see
 [Features](#features)), the camera details, fps and timings. Changes apply to the next frame. A model switch loads the new model in the background
 while the current one keeps running, so the video doesn't freeze.
@@ -548,7 +557,7 @@ and retries every 2 seconds.
 **Saving:** every change made in the web UI or through the API is saved to `~/.config/vcam/`
 (`$XDG_CONFIG_HOME/vcam`) and restored at the next start:
 - `settings.json` holds the mode, blur strength, smoothing, matte resolution, model, camera idle
-  timeout, camera, output, stickers (with the images' tags) and face decorations;
+  timeout, camera, output, stickers (with the images' tags), face decorations and language;
 - `background` holds the original uploaded image, animation or video.
 
 Both files are readable only by you. At startup, an option typed on the command line wins over the
