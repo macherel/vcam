@@ -4,6 +4,16 @@ A virtual webcam for Linux that reads your real camera, finds you in the picture
 replaces the background. Any app (Zoom, Teams, Meet in Chrome or Firefox, OBS…) can pick it like
 a normal camera. A Windows 11 version is in progress: see [Windows](#windows-experimental).
 
+| Camera | Blur | Background image |
+|---|---|---|
+| ![The camera's picture: a person on a sofa in a living room](docs/screenshots/camera.jpg) | ![The same picture with the room blurred](docs/screenshots/blur.jpg) | ![The same person in front of a beach](docs/screenshots/background-image.jpg) |
+
+| [Stickers](#stickers) | [Face decorations](#face-decorations) |
+|---|---|
+| ![Two maneki-neko stickers, one behind the person's shoulder](docs/screenshots/stickers.jpg) | ![A party hat, sunglasses and a mustache on the person's face](docs/screenshots/face-decorations.jpg) |
+
+The person, the room and the beach are AI-generated pictures: they show no real person or place.
+
 Written in Rust, CPU only. Two segmentation models are supported:
 
 | Model | Quality | Segmentation time* | License |
@@ -448,6 +458,8 @@ While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
 - the stickers: on/off, each one's image (or the tags a random one picks among), waving, and its
   position and size, which you set by dragging it in the preview; the images' tags;
 - the face decorations (several at once) and the face detector's debug view.
+
+![The web UI: the preview with two stickers on a beach background, the Background panel in Image mode, and the Effects panel](docs/screenshots/web-ui.png)
 
 The page shows the settings you change often: the background mode and image, favorite links,
 the stickers and the face decorations. The **Background** panel sits next to the preview, the
