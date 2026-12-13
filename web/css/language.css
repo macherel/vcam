@@ -1,0 +1,33 @@
+/* Copyright (C) 2026 Bruno Macherel
+   SPDX-License-Identifier: GPL-3.0-or-later */
+
+/* The language menu, below the cards. */
+
+/* Below the cards: the language */
+.page-foot {
+  max-width: 1280px; margin: -8px auto 0; padding: 0 24px 20px; box-sizing: border-box;
+  display: flex; justify-content: flex-end; align-items: center; gap: 8px; color: var(--muted); font-size: 13px;
+}
+/* The language: a menu of flags ("Automatic" follows the browser), opening upwards */
+.lang-menu { position: relative; }
+.lang-current, .lang-list [role="option"] {
+  display: flex; align-items: center; gap: 8px; font: 13px system-ui, sans-serif; color: var(--text);
+}
+.lang-current {
+  padding: 4px 8px 4px 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  cursor: pointer;
+}
+.lang-current:hover { border-color: var(--accent); }
+.lang-current:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lang-current .chev { color: var(--muted); font-size: 10px; }
+.lang-list {
+  position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 20; min-width: 100%; margin: 0; padding: 4px;
+  list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, .16); white-space: nowrap;
+}
+.lang-list [role="option"] { padding: 6px 10px 6px 8px; border-radius: 7px; cursor: pointer; outline: none; }
+.lang-list [role="option"]:hover, .lang-list [role="option"]:focus-visible { background: var(--surface-2); }
+.lang-list [role="option"][aria-selected="true"] { font-weight: 600; }
+.lang-list [role="option"][aria-selected="true"]::after { content: "✓"; margin-left: auto; padding-left: 12px; color: var(--accent); }
+.lang-menu svg { width: 24px; height: 16px; flex: none; display: block; border-radius: 2px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .15); }
+.lang-menu .auto svg { opacity: .55; }

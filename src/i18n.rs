@@ -3,7 +3,7 @@
 
 //! The language of the user interface: English, French or German.
 //!
-//! The web UI translates itself (web/i18n.js); this module holds the setting, the language the
+//! The web UI translates itself (web/js/i18n.js); this module holds the setting, the language the
 //! system asks for, and the few texts vcam shows itself (the tray menu).
 
 use std::sync::atomic::{AtomicU8, Ordering};

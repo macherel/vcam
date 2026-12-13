@@ -1,0 +1,27 @@
+/* Copyright (C) 2026 Bruno Macherel
+   SPDX-License-Identifier: GPL-3.0-or-later */
+
+/* The live preview. */
+
+/* Preview off: show where the cat is without camera frames. */
+.preview.off .sticker-box { background: center / contain no-repeat var(--sticker-img); }
+.preview.off img { visibility: hidden; }
+.preview.off .overlay { place-items: start center; padding-top: 16px; font-size: 13px; }
+/* A file dragged over the preview becomes the background. */
+.preview .drop-target {
+  position: absolute; inset: 0; z-index: 3; display: none; place-items: center; pointer-events: none;
+  border: 2px dashed var(--accent); border-radius: 10px; font-size: 15px; font-weight: 600; color: var(--text);
+  background: color-mix(in srgb, var(--accent) 18%, color-mix(in srgb, var(--surface) 60%, transparent));
+}
+.preview.dropping .drop-target { display: grid; }
+
+.preview {
+  position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden;
+  background: repeating-conic-gradient(var(--surface-2) 0 25%, transparent 0 50%) 0 0 / 24px 24px;
+}
+.preview img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.preview .overlay {
+  position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted);
+  z-index: 1; pointer-events: none; text-align: center; padding: 0 16px;
+  font-size: 14px; background: color-mix(in srgb, var(--surface) 70%, transparent);
+}

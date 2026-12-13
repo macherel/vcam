@@ -465,8 +465,9 @@ page and the system's (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG` on Linux; the
 on Windows) for the tray menu, and falls back to English. The choice is saved with the other
 settings (`"language": "auto" | "en" | "fr" | "de"` in `PATCH /api/config`) and the page reloads
 in the new language; the tray menu follows within a second. Messages coming from vcam itself (the
-API's errors) stay in English. The translations live in `web/i18n.js`, keyed by the English
-text.
+API's errors) stay in English. The translations live in
+[web/js/locales/](web/js/locales/) (one file per language, keyed by the English text), looked up
+by [web/js/i18n.js](web/js/i18n.js).
 
 The page also shows a live preview of what video apps receive and, if switched on (see
 [Features](#features)), the camera details, fps and timings. Changes apply to the next frame. A model switch loads the new model in the background
@@ -607,6 +608,14 @@ repository instead also works: colleagues run the two fetch scripts and `cargo b
 An HTTP thread ([src/api.rs](src/api.rs): axum, plus utoipa for the OpenAPI document) validates
 changes and stores them in shared state ([src/control.rs](src/control.rs)). The video loop checks
 a generation counter once per frame and applies whatever changed.
+
+The web UI is plain HTML, CSS and JavaScript, built into the binary and served at `/`, `/css/…`
+and `/js/…`. [web/index.html](web/index.html) holds the markup; [web/css/](web/css/) and
+[web/js/](web/js/) hold one file per part of the page (the Background card, stickers, a sticker's
+settings, the image library, the language menu, …). The scripts are classic scripts sharing one
+global scope, loaded in the order index.html lists them: [core.js](web/js/core.js) (API calls,
+state, `render()`) comes first and [app.js](web/js/app.js), which starts the page, last. A new
+file must also be listed in `WEB_FILES` in src/api.rs; a test checks that both lists match.
 
 Segmentation of frame N+1 runs while frame N is composited, so the frame rate depends on the
 slower of the two stages rather than their sum. Each mask always travels with its own frame, so

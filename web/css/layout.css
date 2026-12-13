@@ -1,0 +1,34 @@
+/* Copyright (C) 2026 Bruno Macherel
+   SPDX-License-Identifier: GPL-3.0-or-later */
+
+/* Advanced settings, help tooltips and folding cards. */
+
+/* Advanced settings: only shown with the card's "Advanced" on. */
+.card:not(.show-advanced) .advanced { display: none !important; }
+/* Help texts never show in the page: their "?" shows them in a tooltip. */
+.help { display: none; }
+.help-tip {
+  position: fixed; z-index: 50; max-width: min(320px, calc(100vw - 16px)); padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text);
+  font-size: 12.5px; line-height: 1.45; box-shadow: 0 6px 24px rgb(0 0 0 / .25);
+  pointer-events: none; text-transform: none; letter-spacing: 0; font-weight: 400;
+}
+.help-tip p { margin: 0; }
+.help-tip p + p { margin-top: 6px; }
+.help-btn {
+  display: inline-grid; place-items: center; width: 17px; height: 17px; margin: 0 auto 0 6px;
+  padding: 0; border: 1px solid var(--border); border-radius: 50%; background: none;
+  color: var(--muted); font: 600 11px/1 system-ui, sans-serif; cursor: pointer;
+  vertical-align: 1px; text-transform: none; letter-spacing: 0; flex: none;
+}
+.help-btn:hover, .help-btn:focus-visible, .help-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+/* Cards that fold: the title is the button. */
+.card h2 .fold {
+  display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer;
+}
+.card h2 .fold:hover { color: var(--text); }
+.card h2 .fold svg { transition: transform .15s; }
+.card h2 .fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.card.folded > h2, .card.folded > .card-head { margin-bottom: 0; }
+.card.folded .card-head .switch { display: none; }

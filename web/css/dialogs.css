@@ -1,0 +1,22 @@
+/* Copyright (C) 2026 Bruno Macherel
+   SPDX-License-Identifier: GPL-3.0-or-later */
+
+/* Dialogs (and the feature flags' list). */
+
+/* Feature flags, behind the Konami code. */
+dialog.flags {
+  width: min(420px, calc(100vw - 32px)); padding: 18px; border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--surface); color: var(--text);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .25);
+}
+dialog.flags::backdrop { background: rgba(0, 0, 0, .35); }
+dialog.flags h2 {
+  font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+  margin: 0 0 4px; font-weight: 600;
+}
+dialog.flags .flag { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--border); cursor: pointer; }
+dialog.flags .flag:first-of-type { border-top: 0; }
+dialog.flags .flag input { margin-top: 3px; accent-color: var(--accent); }
+dialog.flags .flag small { display: block; color: var(--muted); font-size: 13px; }
+dialog.flags .flag .default { color: var(--muted); font-size: 12px; font-weight: 400; margin-left: 6px; }
+dialog.flags .actions { display: flex; align-items: center; gap: 12px; margin-top: 14px; }

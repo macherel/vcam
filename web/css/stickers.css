@@ -1,0 +1,106 @@
+/* Copyright (C) 2026 Bruno Macherel
+   SPDX-License-Identifier: GPL-3.0-or-later */
+
+/* Stickers: their boxes in the preview, the Stickers field, a sticker's settings, tags. */
+
+.sticker-boxes { display: contents; }
+.sticker-box {
+  position: absolute; z-index: 2; border: 2px dashed rgba(255, 255, 255, .5); border-radius: 6px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .25); cursor: move; touch-action: none;
+  background: rgba(255, 255, 255, .02); outline: none;
+}
+.sticker-box.selected { border-color: rgba(255, 255, 255, .9); box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); }
+.sticker-box:hover, .sticker-box.active, .sticker-box:focus-visible { border-color: #fff; background: rgba(255, 255, 255, .12); }
+.sticker-box .grip { display: none; }
+.sticker-box.selected .grip, .sticker-box:hover .grip { display: block; }
+.sticker-box .grip {
+  position: absolute; right: -8px; bottom: -8px; width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; border: 2px solid var(--accent); cursor: nwse-resize; touch-action: none;
+}
+/* Each sticker's box in the preview: a gear to set it up, a cross to remove it */
+.sticker-box .box-tools {
+  position: absolute; top: 4px; right: 4px; display: none; gap: 4px; z-index: 1;
+}
+.sticker-box:hover .box-tools, .sticker-box.selected .box-tools, .sticker-box:focus-within .box-tools { display: flex; }
+.box-tools button {
+  width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: rgba(20, 24, 32, .72); color: #fff; cursor: pointer; font: 600 15px/1 system-ui, sans-serif;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
+}
+.box-tools button:hover, .box-tools button:focus-visible { background: var(--accent); color: var(--accent-text); outline: none; }
+.box-tools .box-remove:hover, .box-tools .box-remove:focus-visible { background: var(--danger); color: #fff; }
+@media (hover: none) { .sticker-box .box-tools { display: flex; } }
+/* On/Off, then "+" to add a sticker */
+.sticker-top { display: flex; align-items: stretch; gap: 10px; }
+.sticker-top .segmented { flex: 1; }
+.add-btn {
+  flex: none; width: 42px; padding: 0; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface-2); color: var(--muted); font: 500 22px/1 system-ui, sans-serif; cursor: pointer;
+}
+.add-btn:hover, .add-btn:focus-visible { border-color: var(--accent); color: var(--accent); }
+/* A sticker's settings */
+dialog.flags.sticker-dialog { width: min(460px, calc(100vw - 32px)); }
+dialog.sticker-dialog::backdrop { background: rgba(0, 0, 0, .12); }
+.sticker-dialog .segmented { margin: 8px 0 4px; }
+.sticker-dialog .dialog-sub { margin: 14px 0 6px; font-size: 13px; color: var(--muted); font-weight: 500; }
+.sticker-dialog .hint { margin: 6px 0 0; }
+.image-choices {
+  list-style: none; margin: 0; padding: 2px; display: grid; gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); max-height: 236px; overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.image-choices [role="option"] {
+  display: grid; justify-items: center; gap: 2px; padding: 6px 2px 4px; border-radius: 9px; cursor: pointer;
+  border: 2px solid transparent; font-size: 12px; color: var(--muted); outline: none; min-width: 0;
+}
+.image-choices [role="option"]:hover, .image-choices [role="option"]:focus-visible { background: var(--surface-2); }
+.image-choices [role="option"]:focus-visible { border-color: var(--border); }
+.image-choices [role="option"][aria-selected="true"] { border-color: var(--accent); color: var(--text); font-weight: 600; }
+.image-choices img { width: 52px; height: 57px; object-fit: contain; }
+/* "One image": tags to narrow the images down */
+.image-filter { margin: 0 0 8px; }
+.image-filter:empty { display: none; }
+/* A random sticker's settings: preview of the images it picks from (the one shown outlined) */
+.random-pool {
+  list-style: none; margin: 10px 0 0; padding: 2px; display: flex; flex-wrap: wrap; gap: 4px;
+  max-height: 124px; overflow-y: auto; overscroll-behavior: contain;
+}
+.random-pool:empty { display: none; }
+.random-pool li {
+  width: 44px; height: 48px; display: grid; place-items: center; border-radius: 8px;
+  border: 2px solid transparent; background: var(--surface-2);
+}
+.random-pool li { cursor: pointer; outline: none; }
+.random-pool li:hover { border-color: var(--border); }
+.random-pool li:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.random-pool li.current { border-color: var(--accent); }
+.random-pool img { width: 36px; height: 40px; object-fit: contain; }
+@keyframes pool-in { from { opacity: 0; transform: scale(.8); } }
+.random-pool li.new { animation: pool-in .18s ease-out; }
+@media (prefers-reduced-motion: reduce) { .random-pool li.new { animation: none; } }
+.image-choices .image-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Tags: toggles on a random sticker, removable chips in the image manager */
+.tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.tag {
+  display: inline-flex; align-items: center; gap: 2px; padding: 1px 8px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+  font: 12px/18px system-ui, sans-serif; cursor: pointer; max-width: 100%;
+}
+.tag[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.tag:hover, .tag:focus-visible { border-color: var(--accent); }
+.tag.chip { cursor: default; padding-right: 2px; color: var(--text); }
+.tag.chip button {
+  border: 0; background: none; color: var(--muted); padding: 0 4px; border-radius: 50%; cursor: pointer;
+  font: 600 13px/16px system-ui, sans-serif;
+}
+.tag.chip button:hover, .tag.chip button:focus-visible { background: var(--danger); color: #fff; }
+.tag-input {
+  width: 72px; padding: 1px 8px; border-radius: 999px; border: 1px dashed var(--border);
+  background: none; color: var(--text); font: 12px/18px system-ui, sans-serif;
+}
+.tag-input:focus { outline: none; border-color: var(--accent); border-style: solid; width: 100px; }
+/* Existing tags suggested while typing a new one */
+.tag-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.tag.suggest { border-style: dashed; }
+.tag.suggest::before { content: "+ "; }

@@ -44,8 +44,54 @@ use crate::stickers::{self, StickerImage, StickerLibrary};
 /// Largest accepted background image upload.
 const MAX_UPLOAD: usize = 300 * 1024 * 1024;
 const INDEX_HTML: &str = include_str!("../web/index.html");
-/// The web UI's translations (French, German).
-const I18N_JS: &str = include_str!("../web/i18n.js");
+/// The web UI's style sheets and scripts (see index.html), served at `/css/…` and `/js/…`.
+const WEB_FILES: &[(&str, &str)] = &[
+    (
+        "css/background.css",
+        include_str!("../web/css/background.css"),
+    ),
+    ("css/base.css", include_str!("../web/css/base.css")),
+    ("css/dialogs.css", include_str!("../web/css/dialogs.css")),
+    (
+        "css/image-library.css",
+        include_str!("../web/css/image-library.css"),
+    ),
+    ("css/language.css", include_str!("../web/css/language.css")),
+    ("css/layout.css", include_str!("../web/css/layout.css")),
+    ("css/preview.css", include_str!("../web/css/preview.css")),
+    ("css/status.css", include_str!("../web/css/status.css")),
+    ("css/stickers.css", include_str!("../web/css/stickers.css")),
+    ("js/app.js", include_str!("../web/js/app.js")),
+    ("js/background.js", include_str!("../web/js/background.js")),
+    ("js/core.js", include_str!("../web/js/core.js")),
+    (
+        "js/decorations.js",
+        include_str!("../web/js/decorations.js"),
+    ),
+    ("js/devices.js", include_str!("../web/js/devices.js")),
+    ("js/favorites.js", include_str!("../web/js/favorites.js")),
+    ("js/features.js", include_str!("../web/js/features.js")),
+    ("js/i18n.js", include_str!("../web/js/i18n.js")),
+    (
+        "js/image-library.js",
+        include_str!("../web/js/image-library.js"),
+    ),
+    ("js/language.js", include_str!("../web/js/language.js")),
+    ("js/layout.js", include_str!("../web/js/layout.js")),
+    ("js/locales/de.js", include_str!("../web/js/locales/de.js")),
+    ("js/locales/fr.js", include_str!("../web/js/locales/fr.js")),
+    ("js/preview.js", include_str!("../web/js/preview.js")),
+    ("js/status.js", include_str!("../web/js/status.js")),
+    (
+        "js/sticker-boxes.js",
+        include_str!("../web/js/sticker-boxes.js"),
+    ),
+    (
+        "js/sticker-settings.js",
+        include_str!("../web/js/sticker-settings.js"),
+    ),
+    ("js/stickers.js", include_str!("../web/js/stickers.js")),
+];
 
 #[derive(OpenApi)]
 #[openapi(
@@ -225,24 +271,36 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/features", axum::routing::delete(reset_features));
     Router::new()
         .route("/", get(|| async { Html(INDEX_HTML) }))
-        .route(
-            "/i18n.js",
-            get(|| async {
-                (
-                    [(
-                        axum::http::header::CONTENT_TYPE,
-                        "text/javascript; charset=utf-8",
-                    )],
-                    I18N_JS,
-                )
-            }),
-        )
+        .route("/css/{*path}", get(web_file))
+        .route("/js/{*path}", get(web_file))
         .route("/stickers/{file}", get(sticker_svg))
         .route("/decorations/{file}", get(decoration_svg))
         .route("/stickers/custom/{file}", get(custom_sticker_image))
         .nest("/api", api)
         .merge(SwaggerUi::new("/docs").url("/api/openapi.json", ApiDoc::openapi()))
         .with_state(shared)
+}
+
+/// One of the web UI's style sheets or scripts.
+async fn web_file(uri: axum::http::Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let Some((_, text)) = WEB_FILES.iter().find(|(name, _)| *name == path) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let kind = if path.ends_with(".css") {
+        "text/css; charset=utf-8"
+    } else {
+        "text/javascript; charset=utf-8"
+    };
+    (
+        [
+            (header::CONTENT_TYPE, kind),
+            // Always the running build's, never an older one the browser kept.
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        *text,
+    )
+        .into_response()
 }
 
 /// Binds `addr` and serves on a background thread. Fails immediately if the address is taken.
@@ -1229,6 +1287,82 @@ mod tests {
             .header("content-type", "application/json")
             .body(Body::from(json.to_string()))
             .unwrap()
+    }
+
+    /// Every file of web/css and web/js is served, and so is every one index.html loads.
+    #[tokio::test]
+    async fn the_page_files_are_all_served() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else {
+                    let web = concat!(env!("CARGO_MANIFEST_DIR"), "/web/");
+                    out.push(
+                        path.to_str()
+                            .unwrap()
+                            .strip_prefix(web)
+                            .unwrap()
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        let mut on_disk = Vec::new();
+        for dir in ["css", "js"] {
+            walk(
+                &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("web")
+                    .join(dir),
+                &mut on_disk,
+            );
+        }
+        on_disk.sort();
+        let mut table: Vec<String> = WEB_FILES.iter().map(|(name, _)| name.to_string()).collect();
+        table.sort();
+        assert_eq!(table, on_disk, "WEB_FILES must list web/css and web/js");
+
+        let app = router(shared());
+        let mut loaded = 0;
+        for part in INDEX_HTML.split(['"', '\'']) {
+            let Some(path) = part
+                .strip_prefix('/')
+                .filter(|p| p.starts_with("css/") || p.starts_with("js/"))
+            else {
+                continue;
+            };
+            loaded += 1;
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::get(format!("/{path}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{path}");
+            let kind = res.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .to_string();
+            assert!(
+                kind.starts_with(if path.ends_with(".css") {
+                    "text/css"
+                } else {
+                    "text/javascript"
+                }),
+                "{path}: {kind}"
+            );
+        }
+        assert_eq!(loaded, WEB_FILES.len(), "index.html loads every file once");
+        let (st, _) = call(
+            &app,
+            Request::get("/js/nope.js").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
