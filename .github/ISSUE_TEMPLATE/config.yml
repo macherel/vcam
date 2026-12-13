@@ -1,0 +1,11 @@
+# Copyright (C) 2026 Bruno Macherel
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+blank_issues_enabled: true
+contact_links:
+  - name: Troubleshooting
+    url: https://github.com/macherel/vcam#troubleshooting
+    about: Common camera and virtual camera problems, and how to fix them.
+  - name: Contributing guide
+    url: https://github.com/macherel/vcam/blob/main/CONTRIBUTING.md
+    about: How to set up a build, test a change and send a pull request.

@@ -1,0 +1,87 @@
+# Copyright (C) 2026 Bruno Macherel
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Bug report
+description: Something doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please check [Troubleshooting](https://github.com/macherel/vcam#troubleshooting)
+        in the README first: it covers the most common camera and virtual camera problems.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start vcam with …
+        2. Open … in the web UI
+        3. …
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: vcam version
+      description: The output of `vcam --version`.
+      placeholder: vcam 1.0.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options:
+        - Linux
+        - Windows 11
+    validations:
+      required: true
+
+  - type: input
+    id: os-details
+    attributes:
+      label: Distribution or Windows build
+      placeholder: Ubuntu 24.04, or Windows 11 24H2
+    validations:
+      required: false
+
+  - type: input
+    id: camera
+    attributes:
+      label: Camera
+      description: Its name, and the app you use vcam with, if it matters.
+      placeholder: Logitech C920, in Teams
+    validations:
+      required: false
+
+  - type: textarea
+    id: status
+    attributes:
+      label: Status
+      description: While vcam runs, what http://127.0.0.1:8137/api/status returns.
+      render: json
+    validations:
+      required: false
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        Linux service: `journalctl --user -u vcam`. Windows: `%LOCALAPPDATA%\vcam\vcam.log`.
+        Running vcam with `RUST_LOG=debug` gives more detail.
+      render: text
+    validations:
+      required: false
