@@ -56,7 +56,8 @@ pub struct OverlaySettings {
     /// is shown).
     #[serde(default)]
     pub random: bool,
-    /// Styles left out of the random pick (they can still be chosen by hand).
+    /// Styles switched off (built-in or the user's): left out of the web UI's menu and never
+    /// picked at random. The style shown may still be one of them if set through the API.
     #[serde(default)]
     #[schema(example = json!(["spooky"]))]
     pub disabled: Vec<String>,

@@ -237,6 +237,17 @@ impl Library {
         Some(ids[(r % ids.len() as u64) as usize].clone())
     }
 
+    /// The first style (in listing order) that isn't `disabled`; the default style if they all
+    /// are.
+    pub fn first_enabled(&self, disabled: &[String]) -> String {
+        self.list()
+            .styles
+            .into_iter()
+            .map(|s| s.id)
+            .find(|id| !disabled.contains(id))
+            .unwrap_or_else(|| DEFAULT_STYLE.into())
+    }
+
     pub fn list(&self) -> NekoList {
         let mut styles: Vec<NekoInfo> = BUILTIN
             .iter()

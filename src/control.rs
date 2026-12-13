@@ -384,7 +384,8 @@ pub struct OverlayPatch {
     pub wave: Option<bool>,
     /// Switch to a random style each time the camera turns on.
     pub random: Option<bool>,
-    /// Styles left out of the random pick (replaces the whole list).
+    /// Styles switched off: hidden from the web UI's menu and never picked at random (replaces
+    /// the whole list).
     pub disabled: Option<Vec<String>>,
     /// A built-in style or the file name of a user image (see `GET /api/nekos`).
     pub style: Option<String>,

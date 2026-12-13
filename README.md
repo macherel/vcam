@@ -301,15 +301,22 @@ with `{"overlay": {"enabled": true, "style": "kuro", "x": 0.76, "y": 0.62, "size
 true}}`, where x and y are the top-left corner and size is the height, all as fractions of the
 frame. Each style's artwork is also served at `/nekos/<style>.svg`.
 
-**Your own cats.** Click "+" at the end of the menu to upload an image (or drop the image on the
-cat button), and "×" on one of your
-images (or Delete on the keyboard) to remove it. The images live in `~/.config/vcam/nekos/`
+**Managing the cats.** With "Advanced" ticked on the Effects panel, the gear button beside the "Maneki-neko" title
+opens the list of every cat. Untick
+one to switch it off: it's hidden from the menu and never picked at random (switching off the cat
+shown moves to the first one still on; at least one stays on). This works for the built-in styles
+too. "Switch them all on" puts them all back. API: `PATCH /api/config` with
+`{"overlay": {"disabled": ["spooky"]}}`.
+
+**Your own cats.** In that list, click "Add an image…" (or drop images on the list, or one on the
+cat button, which also shows it), and "×" on one of your images (or Delete on the keyboard) to
+remove it. The images live in `~/.config/vcam/nekos/`
 (`<config dir>/nekos/` with `--config-dir`), so you can also copy files there: SVG, PNG, JPEG,
 WebP or GIF, up to 20 MB and 4096×4096 pixels. Animated GIF, WebP and PNG (APNG) play in a loop
 at their own pace (up to 300 frames); the checkbox then reads "Play the animation", and unticking
 it shows the first frame only (`"wave": false` in the API). Use transparency for anything
 that isn't the cat. They're listed after the built-in styles, by file name, each time you open
-the menu, so there's no need to restart vcam; an edited file is picked up within a couple of
+the menu or the list, so there's no need to restart vcam; an edited file is picked up within a couple of
 seconds. In the API, the style is the file name (`"style": "my-cat.png"`): `GET /api/nekos`
 lists the styles with their proportions, `POST /api/nekos?name=my-cat.png` (the file as the
 body) adds one and `DELETE /api/nekos/my-cat.png` removes it.
@@ -317,9 +324,8 @@ body) adds one and `DELETE /api/nekos/my-cat.png` removes it.
 **A random cat.** Tick "A random cat each time the camera turns on": each time an app starts using
 the virtual camera, vcam shows another cat, picked at random among the built-in styles and your
 images. The next cat is picked (and drawn) when the camera turns off, and at startup, so it's
-there from the first frame; the web UI shows it in the meantime. In that mode, "⊘" on a cat in the menu (or D on the keyboard) leaves it out of the draw
-(it's greyed out, and you can still pick it by hand); "↺" puts it back. API: `PATCH /api/config`
-with `{"overlay": {"random": true, "disabled": ["spooky"]}}`.
+there from the first frame; the web UI shows it in the meantime. Only the cats switched on (see
+above) are drawn. API: `PATCH /api/config` with `{"overlay": {"random": true}}`.
 - The paw only beckons on an SVG with the same "paw rig" as the built-in cats: the raised paw in
   a group `<g id="paw" transform="rotate(0 X Y)">`, which vcam rotates around (X, Y). Other
   images don't beckon ("Beckoning paw" is then greyed out).

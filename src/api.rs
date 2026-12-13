@@ -324,8 +324,8 @@ async fn add_neko(
     }
 }
 
-/// Deletes a maneki-neko image from the user's folder. If it was the one shown, the cat goes
-/// back to the default style.
+/// Deletes a maneki-neko image from the user's folder (and from `overlay.disabled`). If it was
+/// the one shown, the cat goes back to the first style that is switched on.
 #[utoipa::path(
     delete,
     path = "/api/nekos/{id}",
@@ -354,10 +354,26 @@ async fn delete_neko(
         Ok(Err(nekos::RemoveError::Io(e))) => return error(StatusCode::CONFLICT, e),
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
-    if shared.settings().overlay.style == id {
+    let ov = shared.settings().overlay;
+    let style = if ov.style == id {
+        let lib = shared.nekos.clone();
+        let disabled = ov.disabled.clone();
+        let first = tokio::task::spawn_blocking(move || lib.first_enabled(&disabled))
+            .await
+            .unwrap_or_else(|_| nekos::DEFAULT_STYLE.into());
+        Some(first)
+    } else {
+        None
+    };
+    let disabled = ov
+        .disabled
+        .contains(&id)
+        .then(|| ov.disabled.iter().filter(|d| **d != id).cloned().collect());
+    if style.is_some() || disabled.is_some() {
         let patch = SettingsPatch {
             overlay: Some(OverlayPatch {
-                style: Some(nekos::DEFAULT_STYLE.into()),
+                style,
+                disabled,
                 ..Default::default()
             }),
             ..Default::default()
