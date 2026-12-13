@@ -404,10 +404,11 @@ While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
 - the face decorations (several at once) and the face detector's debug view.
 
 The page shows the settings you change often: the background mode and image, favorite links,
-the maneki-neko and the face decorations. The **Settings** and **Devices** panels each have an
-**Advanced** switch for the others: blur strength, links, the cat's options and the model in
-Settings; the camera's format, resolution and frame rate, the idle delay and the output resolution
-in Devices. Help texts are hidden: hover (or tap) the **?** next to a setting to read them. The
+the maneki-neko and the face decorations. The **Background** panel sits next to the preview, the
+**Effects** panel (maneki-neko and face decorations, side by side) below it, and **Devices** under
+Background. Each of the three has an **Advanced** switch for the others: blur strength, links and
+the model in Background; the cat's options and the face detector's debug view in Effects; the
+camera's format, resolution and frame rate, the idle delay and the output resolution in Devices. Help texts are hidden: hover (or tap) the **?** next to a setting to read them. The
 **Preview** (open) and **Devices** (folded) panels fold with a click on their title; a folded
 preview requests no frames, so it doesn't keep the camera on. These choices are remembered by
 the browser.

@@ -47,17 +47,17 @@
 
   main {
     display: grid; gap: 20px; padding: 24px; max-width: 1280px; margin: 0 auto;
-    grid-template-columns: minmax(0, 1fr) 360px;
+    grid-template-columns: minmax(0, 1fr) 420px;
   }
-  .side > * + * { margin-top: 20px; }
+  .stack > * + *, .side > * + * { margin-top: 20px; }
   @media (max-width: 920px) {
-    /* One column: preview, then settings, then devices, then status. */
+    /* One column: preview, background, effects, devices, status. */
     main { grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px; }
     .stack { display: contents; }
     .stack > * + * { margin-top: 0; }
     .side { display: contents; }
     .side > * + * { margin-top: 0; }
-    #preview-card { order: 1; } #settings-card { order: 2; } #devices-card { order: 3; } #status-card { order: 4; }
+    #preview-card { order: 1; } #settings-card { order: 2; } #effects-card { order: 3; } #devices-card { order: 4; } #status-card { order: 5; }
   }
   .card {
     background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
@@ -80,7 +80,6 @@
   .preview.off .neko-box { background: center / contain no-repeat var(--neko-img); }
   .preview.off img { visibility: hidden; }
   .preview.off .overlay { place-items: start center; padding-top: 16px; font-size: 13px; }
-  .stack > * + * { margin-top: 20px; }
   /* A file dragged over the preview becomes the background. */
   .preview .drop-target {
     position: absolute; inset: 0; z-index: 3; display: none; place-items: center; pointer-events: none;
@@ -101,6 +100,9 @@
   }
 
   .field + .field { margin-top: 18px; }
+  /* The effects side by side when the card is wide enough. */
+  .effects-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px 28px; align-items: start; }
+  .effects-grid .field + .field { margin-top: 0; }
   .field > label:not(.drop):not(.check):not(.sub), .field > .label {
     display: flex; justify-content: space-between; align-items: baseline;
     font-weight: 600; font-size: 14px; margin-bottom: 8px;
@@ -422,6 +424,62 @@
       </div>
     </section>
 
+    <section class="card" id="effects-card" aria-labelledby="effects-title">
+      <div class="card-head">
+        <h2 id="effects-title">Effects</h2>
+        <label class="switch" title="Settings you rarely change: the cat's options, the face detector's debug view">
+          <input type="checkbox" id="effects-advanced"> Advanced
+        </label>
+      </div>
+      <div class="effects-grid">
+    <div class="field" id="neko-field">
+      <div class="label" id="neko-label">Maneki-neko</div>
+      <div class="neko-row">
+        <div class="picker" id="neko-picker">
+          <button type="button" class="picker-button" id="neko-picker-button"
+                  aria-haspopup="listbox" aria-expanded="false" aria-controls="neko-picker-list">
+            <img id="neko-picker-img" src="/nekos/classic.svg" alt="">
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <input type="file" id="neko-file" class="sr-only" tabindex="-1" aria-hidden="true"
+                 accept="image/svg+xml,image/png,image/jpeg,image/webp,image/gif,.svg">
+          <ul class="picker-list" id="neko-picker-list" role="listbox" aria-label="Maneki-neko style"
+              tabindex="-1" hidden></ul>
+        </div>
+        <div class="segmented" role="group" aria-labelledby="neko-label" id="neko">
+          <button type="button" data-value="off">Off</button>
+          <button type="button" data-value="on">On</button>
+        </div>
+      </div>
+      <div class="advanced">
+      <label class="check"><input type="checkbox" id="neko-wave"> <span id="neko-wave-label">Beckoning paw</span></label>
+      <label class="check" title="Each time an app starts using the virtual camera, another cat is picked among the styles"><input type="checkbox" id="neko-random"> A random cat each time the camera turns on</label>
+      <p class="hint" id="neko-random-hint" hidden></p>
+      <label class="sub" for="neko-size" style="display:flex;justify-content:space-between;margin-top:12px">Size <span class="value" id="neko-size-value"></span></label>
+      <input type="range" id="neko-size" min="0.05" max="1" step="0.01">
+      </div>
+      <p class="hint help" data-help="neko-label">It sits in the background, behind you. Drag it in the preview to move it; drag its corner to resize.</p>
+      <p class="hint help" id="neko-folder-hint" data-help="neko-label" hidden></p>
+    </div>
+
+    <div class="field" id="deco-field">
+      <div class="label" id="deco-label">Face decoration</div>
+      <div class="segmented deco" role="group" aria-labelledby="deco-label" id="deco">
+        <button type="button" data-value="off">Off</button>
+      </div>
+      <p class="hint help" data-help="deco-label">Pick one or several: drawn on every face in the picture, following it as you move and tilt your head.</p>
+      <p class="hint" id="deco-hint"></p>
+      <label class="check advanced" id="deco-debug-row"><input type="checkbox" id="deco-debug"> Show what the face detector finds (debug)</label>
+      <p class="hint advanced" id="deco-debug-hint" hidden>Box: white · eyes: <b style="color:#ff2828">right</b>,
+        <b style="color:#28dc28">left</b> · <b style="color:#3c6eff">nose</b> ·
+        <b style="color:#e6cf00">mouth</b> · ears: <b style="color:#f0f">right</b>,
+        <b style="color:#00c8c8">left</b>. The person's right and left: their right eye is on the left of the picture.</p>
+    </div>
+      </div>
+    </section>
+
     <section class="card" id="status-card" aria-labelledby="status-title" hidden>
       <h2 id="status-title">Status</h2>
       <div id="error" class="alert" role="alert" hidden></div>
@@ -445,14 +503,14 @@
   <div class="side">
   <section class="card" id="settings-card" aria-labelledby="settings-title">
     <div class="card-head">
-      <h2 id="settings-title">Settings</h2>
-      <label class="switch" title="Settings you rarely change: blur strength, links, the cat's options, the model…">
+      <h2 id="settings-title">Background</h2>
+      <label class="switch" title="Settings you rarely change: blur strength, links, the model…">
         <input type="checkbox" id="settings-advanced"> Advanced
       </label>
     </div>
 
     <div class="field">
-      <div class="label" id="mode-label">Background</div>
+      <div class="label" id="mode-label">Mode</div>
       <div class="segmented" role="group" aria-labelledby="mode-label" id="mode">
         <button type="button" data-value="blur">Blur</button>
         <button type="button" data-value="image">Image</button>
@@ -506,52 +564,6 @@
       <p class="hint help advanced" id="url-hint" data-help="bg-label">Links can contain the date and time: {YYYY} {MM} {DD} {hh} {mm}, with minutes rounded down to the update interval. If the newest image isn't online yet, the previous one is shown.</p>
       <p class="hint" id="live-state" hidden></p>
       </div>
-    </div>
-
-    <div class="field" id="neko-field">
-      <div class="label" id="neko-label">Maneki-neko</div>
-      <div class="neko-row">
-        <div class="picker" id="neko-picker">
-          <button type="button" class="picker-button" id="neko-picker-button"
-                  aria-haspopup="listbox" aria-expanded="false" aria-controls="neko-picker-list">
-            <img id="neko-picker-img" src="/nekos/classic.svg" alt="">
-            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-              <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-            </svg>
-          </button>
-          <input type="file" id="neko-file" class="sr-only" tabindex="-1" aria-hidden="true"
-                 accept="image/svg+xml,image/png,image/jpeg,image/webp,image/gif,.svg">
-          <ul class="picker-list" id="neko-picker-list" role="listbox" aria-label="Maneki-neko style"
-              tabindex="-1" hidden></ul>
-        </div>
-        <div class="segmented" role="group" aria-labelledby="neko-label" id="neko">
-          <button type="button" data-value="off">Off</button>
-          <button type="button" data-value="on">On</button>
-        </div>
-      </div>
-      <div class="advanced">
-      <label class="check"><input type="checkbox" id="neko-wave"> <span id="neko-wave-label">Beckoning paw</span></label>
-      <label class="check" title="Each time an app starts using the virtual camera, another cat is picked among the styles"><input type="checkbox" id="neko-random"> A random cat each time the camera turns on</label>
-      <p class="hint" id="neko-random-hint" hidden></p>
-      <label class="sub" for="neko-size" style="display:flex;justify-content:space-between;margin-top:12px">Size <span class="value" id="neko-size-value"></span></label>
-      <input type="range" id="neko-size" min="0.05" max="1" step="0.01">
-      </div>
-      <p class="hint help" data-help="neko-label">It sits in the background, behind you. Drag it in the preview to move it; drag its corner to resize.</p>
-      <p class="hint help" id="neko-folder-hint" data-help="neko-label" hidden></p>
-    </div>
-
-    <div class="field" id="deco-field">
-      <div class="label" id="deco-label">Face decoration</div>
-      <div class="segmented deco" role="group" aria-labelledby="deco-label" id="deco">
-        <button type="button" data-value="off">Off</button>
-      </div>
-      <p class="hint help" data-help="deco-label">Pick one or several: drawn on every face in the picture, following it as you move and tilt your head.</p>
-      <p class="hint" id="deco-hint"></p>
-      <label class="check advanced" id="deco-debug-row"><input type="checkbox" id="deco-debug"> Show what the face detector finds (debug)</label>
-      <p class="hint advanced" id="deco-debug-hint" hidden>Box: white · eyes: <b style="color:#ff2828">right</b>,
-        <b style="color:#28dc28">left</b> · <b style="color:#3c6eff">nose</b> ·
-        <b style="color:#e6cf00">mouth</b> · ears: <b style="color:#f0f">right</b>,
-        <b style="color:#00c8c8">left</b>. The person's right and left: their right eye is on the left of the picture.</p>
     </div>
 
     <div class="field advanced" id="model-field">
@@ -718,6 +730,7 @@ function render() {
   $("links-field").hidden = !ft.background_links;
   $("neko-field").hidden = !ft.maneki_neko;
   $("deco-field").hidden = !ft.face_decorations;
+  $("effects-card").hidden = !ft.maneki_neko && !ft.face_decorations;
   $("model-field").hidden = !ft.model_choice;
   $("title-bar").hidden = !ft.title_bar;
   $("status-card").hidden = !ft.status_panel;
@@ -2107,7 +2120,8 @@ setupFold("preview-card", "preview-title", "preview-body", "vcam.fold.preview", 
 setupFold("devices-card", "devices-title", "devices-body", "vcam.fold.devices", false);
 
 // Each card has its own "Advanced" switch.
-function setupAdvanced(card, inputId, key) {
+/// `was`: the key this switch's choice used to be kept under, if any.
+function setupAdvanced(card, inputId, key, was) {
   const apply = (on) => {
     $(card).classList.toggle("show-advanced", on);
     $(inputId).checked = on;
@@ -2117,7 +2131,7 @@ function setupAdvanced(card, inputId, key) {
     store(key, e.target.checked ? "on" : "off");
     apply(e.target.checked);
   });
-  return () => apply(stored(key, "off") === "on");
+  return () => apply(stored(key, was ? stored(was, "off") : "off") === "on");
 }
 
 // Help texts are hidden; hovering (or focusing, or tapping) the "?" next to what they explain
@@ -2200,6 +2214,7 @@ function updateHelpButtons() {
   }
 }
 setupAdvanced("settings-card", "settings-advanced", "vcam.advanced")();
+setupAdvanced("effects-card", "effects-advanced", "vcam.advanced.effects", "vcam.advanced")();
 setupAdvanced("devices-card", "devices-advanced", "vcam.advanced.devices")();
 setFavsOpen(stored("vcam.fold.favorites", "folded") === "open");
 setFavsRows(+stored("vcam.favorites.rows", "5"));
@@ -2307,10 +2322,8 @@ async function fitAppWindow() {
   const pageWidth = parseFloat(getComputedStyle(document.querySelector("main")).maxWidth) + scrollbar;
   resizeTo(Math.round(Math.min(outer(pageWidth, 0)[0], maxW)), outerHeight);
   await new Promise((r) => setTimeout(r, 150));
-  // Down to the face decorations, or the last of the fields before them that shows.
-  const last = ["deco-field", "neko-field", "bg-field", "blur-field"].map($)
-    .find((f) => f.getClientRects().length) || $("mode").closest(".field");
-  const pageHeight = last.getBoundingClientRect().bottom + scrollY + 24;
+  // Down to the bottom of the lowest card.
+  const pageHeight = document.querySelector("main").getBoundingClientRect().bottom + scrollY;
   resizeTo(outerWidth, Math.round(Math.min(outer(0, pageHeight)[1], maxH)));
 }
 
