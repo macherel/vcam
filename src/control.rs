@@ -7,6 +7,7 @@
 //! checks the counter once per frame and applies what changed. The video loop publishes status
 //! (fps, timings) and, while someone is watching, the latest output frame for previews.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -20,9 +21,9 @@ use crate::capture::InputFormat;
 use crate::decorations::{self, DecorationSettings};
 use crate::favorites::{Arrangement, Favorites};
 use crate::live::{LiveBackground, LiveStatus};
-use crate::nekos::Library;
-use crate::overlay::{OverlaySettings, SIZE_RANGE};
+use crate::overlay::{MAX_STICKERS, SIZE_RANGE, Sticker, StickerSettings};
 use crate::persist::Store;
+use crate::stickers::{self, Library};
 
 /// Background effect.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum, Serialize, Deserialize, ToSchema)]
@@ -217,8 +218,9 @@ pub struct Features {
     /// Backgrounds downloaded from a link, updated at regular intervals, and favorite links.
     /// Needs `background_image`.
     pub background_links: bool,
-    /// The maneki-neko.
-    pub maneki_neko: bool,
+    /// Stickers: images placed in the picture (the maneki-nekos and the user's own).
+    #[serde(alias = "maneki_neko")]
+    pub stickers: bool,
     /// Decorations following the faces (and finding them).
     pub face_decorations: bool,
     /// Marking what the face detector finds (`decoration.debug`). Needs `face_decorations`.
@@ -237,7 +239,7 @@ impl Default for Features {
             blur: true,
             background_image: true,
             background_links: true,
-            maneki_neko: true,
+            stickers: true,
             face_decorations: true,
             face_debug: false,
             model_choice: false,
@@ -271,7 +273,8 @@ pub struct FeaturesPatch {
     pub blur: Option<bool>,
     pub background_image: Option<bool>,
     pub background_links: Option<bool>,
-    pub maneki_neko: Option<bool>,
+    #[serde(alias = "maneki_neko")]
+    pub stickers: Option<bool>,
     pub face_decorations: Option<bool>,
     pub face_debug: Option<bool>,
     pub model_choice: Option<bool>,
@@ -285,7 +288,7 @@ impl From<Features> for FeaturesPatch {
             blur: Some(f.blur),
             background_image: Some(f.background_image),
             background_links: Some(f.background_links),
-            maneki_neko: Some(f.maneki_neko),
+            stickers: Some(f.stickers),
             face_decorations: Some(f.face_decorations),
             face_debug: Some(f.face_debug),
             model_choice: Some(f.model_choice),
@@ -326,8 +329,8 @@ pub struct Settings {
     pub live_background: Option<LiveBackground>,
     pub camera: CameraSettings,
     pub output: OutputSettings,
-    /// The maneki-neko drawn over the output.
-    pub overlay: OverlaySettings,
+    /// Images placed in the picture, behind the person.
+    pub stickers: StickerSettings,
     /// The decoration drawn on each face (sunglasses, a hat...), following it.
     pub decoration: DecorationSettings,
     /// Which features are switched on.
@@ -352,8 +355,8 @@ pub struct SettingsPatch {
     pub camera: Option<CameraPatch>,
     /// Switches/reconfigures the virtual camera output. Same rollback behaviour as `camera`.
     pub output: Option<OutputPatch>,
-    /// Moves, resizes, shows or hides the maneki-neko.
-    pub overlay: Option<OverlayPatch>,
+    /// Shows, hides, adds, removes, moves or changes stickers, and images' tags.
+    pub stickers: Option<StickersPatch>,
     /// Shows, hides or changes the face decoration.
     pub decoration: Option<DecorationPatch>,
     /// Switches features on or off (applied before the rest of the change).
@@ -370,11 +373,31 @@ pub struct DecorationPatch {
     pub debug: Option<bool>,
 }
 
-/// Partial overlay change.
+/// Partial stickers change. `items` is applied first, then `update`.
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct OverlayPatch {
+pub struct StickersPatch {
     pub enabled: Option<bool>,
+    /// The whole list of stickers (to add, remove or reorder them).
+    pub items: Option<Vec<Sticker>>,
+    /// Changes to some stickers, by id.
+    pub update: Option<Vec<StickerPatch>>,
+    /// Images switched off: hidden from the web UI's menus and never picked at random
+    /// (replaces the whole list).
+    pub disabled: Option<Vec<String>>,
+    /// New tags for the images named (the others keep theirs).
+    #[schema(example = json!({"kuro": ["maneki-neko", "black"]}))]
+    pub tags: Option<BTreeMap<String, Vec<String>>>,
+    /// The images' order (replaces the whole list; images left out come after, as before).
+    pub order: Option<Vec<String>>,
+}
+
+/// Partial change of one sticker.
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StickerPatch {
+    /// Which sticker.
+    pub id: u32,
     #[schema(minimum = 0.0, maximum = 1.0)]
     pub x: Option<f32>,
     #[schema(minimum = 0.0, maximum = 1.0)]
@@ -382,13 +405,53 @@ pub struct OverlayPatch {
     #[schema(minimum = 0.05, maximum = 1.0)]
     pub size: Option<f32>,
     pub wave: Option<bool>,
-    /// Switch to a random style each time the camera turns on.
+    /// A built-in image or the file name of a user image (see `GET /api/stickers`).
+    pub image: Option<String>,
     pub random: Option<bool>,
-    /// Styles switched off: hidden from the web UI's menu and never picked at random (replaces
-    /// the whole list).
-    pub disabled: Option<Vec<String>>,
-    /// A built-in style or the file name of a user image (see `GET /api/nekos`).
-    pub style: Option<String>,
+    /// For a random sticker: the tags its images are picked among.
+    pub tags: Option<Vec<String>>,
+}
+
+/// Checks a sticker's values and normalizes its tags.
+pub fn check_sticker(st: &mut Sticker) -> Result<(), PatchError> {
+    for (name, v) in [("x", st.x), ("y", st.y)] {
+        if !(0.0..=1.0).contains(&v) {
+            return Err(PatchError::Invalid(format!(
+                "stickers: {name} must be between 0 and 1"
+            )));
+        }
+    }
+    if !SIZE_RANGE.contains(&st.size) {
+        return Err(PatchError::Invalid(format!(
+            "stickers: size must be between {} and {}",
+            SIZE_RANGE.start(),
+            SIZE_RANGE.end()
+        )));
+    }
+    if st.image.len() > 255 {
+        return Err(PatchError::Invalid("stickers: image name too long".into()));
+    }
+    st.tags = stickers::normalize_tags(&st.tags)
+        .map_err(|e| PatchError::Invalid(format!("stickers: {e}")))?;
+    Ok(())
+}
+
+/// Checks a whole list of stickers.
+pub fn check_stickers(items: &mut [Sticker]) -> Result<(), PatchError> {
+    if items.len() > MAX_STICKERS {
+        return Err(PatchError::Invalid(format!(
+            "at most {MAX_STICKERS} stickers"
+        )));
+    }
+    for (i, st) in items.iter().enumerate() {
+        if items[..i].iter().any(|o| o.id == st.id) {
+            return Err(PatchError::Invalid(format!(
+                "two stickers have the id {}",
+                st.id
+            )));
+        }
+    }
+    items.iter_mut().try_for_each(check_sticker)
 }
 
 /// Why a settings change was rejected.
@@ -413,7 +476,7 @@ impl Settings {
             ft.blur = f.blur.unwrap_or(ft.blur);
             ft.background_image = f.background_image.unwrap_or(ft.background_image);
             ft.background_links = f.background_links.unwrap_or(ft.background_links);
-            ft.maneki_neko = f.maneki_neko.unwrap_or(ft.maneki_neko);
+            ft.stickers = f.stickers.unwrap_or(ft.stickers);
             ft.face_decorations = f.face_decorations.unwrap_or(ft.face_decorations);
             ft.face_debug = f.face_debug.unwrap_or(ft.face_debug);
             ft.model_choice = f.model_choice.unwrap_or(ft.model_choice);
@@ -516,42 +579,72 @@ impl Settings {
             out.height = o.height.unwrap_or(out.height);
             check_size("output", out.width, out.height)?;
         }
-        if let Some(o) = &patch.overlay {
-            Features::check(ft.maneki_neko, "maneki-neko")?;
-            let ov = &mut s.overlay;
-            for (name, v) in [("x", o.x), ("y", o.y)] {
-                if v.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
-                    return Err(PatchError::Invalid(format!(
-                        "overlay.{name} must be between 0 and 1"
-                    )));
+        if let Some(p) = &patch.stickers {
+            Features::check(ft.stickers, "stickers")?;
+            let st = &mut s.stickers;
+            st.enabled = p.enabled.unwrap_or(st.enabled);
+            if let Some(items) = &p.items {
+                let mut items = items.clone();
+                check_stickers(&mut items)?;
+                st.items = items;
+            }
+            for u in p.update.iter().flatten() {
+                let Some(item) = st.items.iter_mut().find(|i| i.id == u.id) else {
+                    return Err(PatchError::Conflict(format!("no sticker {}", u.id)));
+                };
+                let mut new = item.clone();
+                new.x = u.x.unwrap_or(new.x);
+                new.y = u.y.unwrap_or(new.y);
+                new.size = u.size.unwrap_or(new.size);
+                new.wave = u.wave.unwrap_or(new.wave);
+                new.random = u.random.unwrap_or(new.random);
+                if let Some(image) = &u.image {
+                    new.image = image.clone();
                 }
+                if let Some(tags) = &u.tags {
+                    new.tags = tags.clone();
+                }
+                check_sticker(&mut new)?;
+                *item = new;
             }
-            if o.size.is_some_and(|v| !SIZE_RANGE.contains(&v)) {
-                return Err(PatchError::Invalid(format!(
-                    "overlay.size must be between {} and {}",
-                    SIZE_RANGE.start(),
-                    SIZE_RANGE.end()
-                )));
-            }
-            ov.enabled = o.enabled.unwrap_or(ov.enabled);
-            ov.x = o.x.unwrap_or(ov.x);
-            ov.y = o.y.unwrap_or(ov.y);
-            ov.size = o.size.unwrap_or(ov.size);
-            ov.wave = o.wave.unwrap_or(ov.wave);
-            ov.random = o.random.unwrap_or(ov.random);
-            if let Some(d) = &o.disabled {
+            if let Some(d) = &p.disabled {
                 if d.len() > 1000 || d.iter().any(|id| id.is_empty() || id.len() > 255) {
                     return Err(PatchError::Invalid(
-                        "overlay.disabled must be a list of at most 1000 style ids".into(),
+                        "stickers.disabled must be a list of at most 1000 image ids".into(),
                     ));
                 }
                 let mut d = d.clone();
                 d.sort();
                 d.dedup();
-                ov.disabled = d;
+                st.disabled = d;
             }
-            if let Some(st) = &o.style {
-                ov.style = st.clone();
+            if let Some(tags) = &p.tags {
+                for (id, t) in tags {
+                    if id.is_empty() || id.len() > 255 {
+                        return Err(PatchError::Invalid("stickers.tags: bad image id".into()));
+                    }
+                    let t = stickers::normalize_tags(t)
+                        .map_err(|e| PatchError::Invalid(format!("stickers.tags: {e}")))?;
+                    st.tags.insert(id.clone(), t);
+                }
+                if st.tags.len() > 1000 {
+                    return Err(PatchError::Invalid(
+                        "stickers.tags: at most 1000 images".into(),
+                    ));
+                }
+            }
+            if let Some(order) = &p.order {
+                if order.len() > 1000 || order.iter().any(|id| id.is_empty() || id.len() > 255) {
+                    return Err(PatchError::Invalid(
+                        "stickers.order must be a list of at most 1000 image ids".into(),
+                    ));
+                }
+                let mut seen = std::collections::HashSet::new();
+                st.order = order
+                    .iter()
+                    .filter(|id| seen.insert(*id))
+                    .cloned()
+                    .collect();
             }
         }
         if let Some(d) = &patch.decoration {
@@ -586,8 +679,8 @@ impl Settings {
         if !f.links() {
             self.live_background = None;
         }
-        if !f.maneki_neko {
-            self.overlay.enabled = false;
+        if !f.stickers {
+            self.stickers.enabled = false;
         }
         if !f.face_decorations {
             self.decoration.styles.clear();
@@ -716,8 +809,8 @@ pub struct Shared {
     preview_until_ms: AtomicU64,
     /// Where settings are saved (None: not saved).
     store: Option<Store>,
-    /// Maneki-neko artwork (built-in and the user's).
-    pub nekos: Library,
+    /// Sticker images (built-in and the user's).
+    pub stickers: Library,
     /// Favorite background links.
     favorites: Mutex<Favorites>,
 }
@@ -728,7 +821,7 @@ impl Shared {
         background: Option<Background>,
         mut status: Status,
         store: Option<Store>,
-        nekos: Library,
+        stickers: Library,
     ) -> (Arc<Self>, crossbeam_channel::Receiver<DeviceRequest>) {
         status.settings_file = store
             .as_ref()
@@ -757,7 +850,7 @@ impl Shared {
             preview: Mutex::new(None),
             preview_until_ms: AtomicU64::new(0),
             store,
-            nekos,
+            stickers,
             favorites: Mutex::new(favorites),
         });
         (shared, device_rx)
@@ -988,7 +1081,7 @@ pub(crate) mod tests {
                 width: 1280,
                 height: 720,
             },
-            overlay: OverlaySettings::default(),
+            stickers: StickerSettings::default(),
             decoration: DecorationSettings::default(),
             features: Features {
                 face_decorations: true,
@@ -1203,59 +1296,159 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn overlay_patches() {
-        let p = |o: OverlayPatch| SettingsPatch {
-            overlay: Some(o),
+    fn sticker_patches() {
+        let p = |o: StickersPatch| SettingsPatch {
+            stickers: Some(o),
             ..Default::default()
         };
+        let two = vec![
+            Sticker::default(),
+            Sticker {
+                id: 2,
+                image: "kuro".into(),
+                random: true,
+                tags: vec![" Black ".into(), "black".into()],
+                ..Sticker::default()
+            },
+        ];
         let s = base()
             .patched(
-                &p(OverlayPatch {
+                &p(StickersPatch {
                     enabled: Some(true),
-                    x: Some(0.1),
-                    size: Some(0.5),
+                    items: Some(two.clone()),
                     ..Default::default()
                 }),
                 ALL,
             )
             .unwrap();
-        assert!(s.overlay.enabled);
-        assert_eq!((s.overlay.x, s.overlay.size), (0.1, 0.5));
-        assert_eq!(s.overlay.y, OverlaySettings::default().y); // untouched
-        assert!(!s.overlay.random);
-        let r = |random| OverlayPatch {
-            random: Some(random),
+        assert!(s.stickers.enabled);
+        assert_eq!(s.stickers.items.len(), 2);
+        assert_eq!(s.stickers.items[1].tags, ["black"], "tags normalized");
+        // Changes by id.
+        let s = s
+            .patched(
+                &p(StickersPatch {
+                    update: Some(vec![StickerPatch {
+                        id: 2,
+                        x: Some(0.1),
+                        size: Some(0.5),
+                        image: Some("kin".into()),
+                        ..Default::default()
+                    }]),
+                    ..Default::default()
+                }),
+                ALL,
+            )
+            .unwrap();
+        let st = &s.stickers.items[1];
+        assert_eq!((st.x, st.size, st.image.as_str()), (0.1, 0.5, "kin"));
+        assert_eq!(st.y, Sticker::default().y); // untouched
+        assert_eq!(s.stickers.items[0], Sticker::default());
+        let update = |u: StickerPatch| {
+            p(StickersPatch {
+                update: Some(vec![u]),
+                ..Default::default()
+            })
+        };
+        assert!(matches!(
+            s.patched(
+                &update(StickerPatch {
+                    id: 9,
+                    ..Default::default()
+                }),
+                ALL
+            ),
+            Err(PatchError::Conflict(_))
+        ));
+        // Disabled images and tags.
+        let s = s
+            .patched(
+                &p(StickersPatch {
+                    disabled: Some(vec!["kuro".into(), "chibi".into(), "kuro".into()]),
+                    tags: Some(BTreeMap::from([(
+                        "kuro".to_string(),
+                        vec!["Cat".to_string(), "black".to_string()],
+                    )])),
+                    ..Default::default()
+                }),
+                ALL,
+            )
+            .unwrap();
+        assert_eq!(s.stickers.disabled, ["chibi", "kuro"]);
+        assert_eq!(s.stickers.tags["kuro"], ["black", "cat"]);
+        let bad_tags = StickersPatch {
+            tags: Some(BTreeMap::from([(
+                "kuro".to_string(),
+                vec![" ".to_string()],
+            )])),
             ..Default::default()
         };
-        let s = s.patched(&p(r(true)), ALL).unwrap();
-        assert!(s.overlay.random && s.overlay.enabled);
-        assert!(!s.patched(&p(r(false)), ALL).unwrap().overlay.random);
-        let d = |ids: &[&str]| OverlayPatch {
-            disabled: Some(ids.iter().map(|s| s.to_string()).collect()),
-            ..Default::default()
-        };
-        let s = s.patched(&p(d(&["kuro", "chibi", "kuro"])), ALL).unwrap();
-        assert_eq!(s.overlay.disabled, ["chibi", "kuro"]);
-        assert!(s.patched(&p(d(&[""])), ALL).is_err());
+        assert!(s.patched(&p(bad_tags), ALL).is_err());
+        // Invalid values.
         for bad in [
-            OverlayPatch {
+            StickerPatch {
+                id: 1,
                 x: Some(1.5),
                 ..Default::default()
             },
-            OverlayPatch {
+            StickerPatch {
+                id: 1,
                 y: Some(-0.1),
                 ..Default::default()
             },
-            OverlayPatch {
+            StickerPatch {
+                id: 1,
                 size: Some(0.0),
                 ..Default::default()
             },
         ] {
             assert!(matches!(
-                base().patched(&p(bad), ALL),
+                base().patched(&update(bad), ALL),
                 Err(PatchError::Invalid(_))
             ));
         }
+        let dup = vec![Sticker::default(), Sticker::default()];
+        assert!(matches!(
+            base().patched(
+                &p(StickersPatch {
+                    items: Some(dup),
+                    ..Default::default()
+                }),
+                ALL
+            ),
+            Err(PatchError::Invalid(_))
+        ));
+        let too_many: Vec<Sticker> = (0..=MAX_STICKERS as u32)
+            .map(|id| Sticker {
+                id,
+                ..Sticker::default()
+            })
+            .collect();
+        assert!(
+            base()
+                .patched(
+                    &p(StickersPatch {
+                        items: Some(too_many),
+                        ..Default::default()
+                    }),
+                    ALL
+                )
+                .is_err()
+        );
+        assert!(
+            base()
+                .patched(
+                    &p(StickersPatch {
+                        items: Some(vec![]),
+                        ..Default::default()
+                    }),
+                    ALL
+                )
+                .unwrap()
+                .stickers
+                .items
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1263,7 +1456,7 @@ pub(crate) mod tests {
         let on = Settings {
             mode: Mode::Image,
             has_background_image: true,
-            overlay: OverlaySettings {
+            stickers: StickerSettings {
                 enabled: true,
                 ..Default::default()
             },
@@ -1284,7 +1477,7 @@ pub(crate) mod tests {
                     features: Some(FeaturesPatch {
                         blur: Some(false),
                         background_image: Some(false),
-                        maneki_neko: Some(false),
+                        stickers: Some(false),
                         face_decorations: Some(false),
                         ..Default::default()
                     }),
@@ -1294,10 +1487,10 @@ pub(crate) mod tests {
             )
             .unwrap();
         // Kept for later, but not in effect.
-        assert_eq!((off.mode, off.overlay.enabled), (Mode::Image, true));
+        assert_eq!((off.mode, off.stickers.enabled), (Mode::Image, true));
         let eff = off.clone().effective();
         assert_eq!(eff.mode, Mode::Passthrough);
-        assert!(!eff.overlay.enabled);
+        assert!(!eff.stickers.enabled);
         assert!(eff.decoration.styles.is_empty() && !eff.decoration.debug);
         assert_eq!(eff.live_background, None);
         // And refused.
@@ -1311,7 +1504,7 @@ pub(crate) mod tests {
             });
         }
         refused(SettingsPatch {
-            overlay: Some(OverlayPatch::default()),
+            stickers: Some(StickersPatch::default()),
             ..Default::default()
         });
         refused(SettingsPatch {

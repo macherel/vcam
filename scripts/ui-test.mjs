@@ -95,80 +95,77 @@ try {
   await send("Page.navigate", { url: base + "/" });
   await sleep(2500);
 
-  // Start from a known state.
+  // Start from a known state: one sticker, the classic cat.
+  const stickers = async () => (await api("/api/config")).stickers;
   await api("/api/config", { method: "PATCH", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ overlay: { enabled: true, style: "classic", x: 0.7, y: 0.6, size: 0.3 } }) });
-  await sleep(1500);
+    body: JSON.stringify({ stickers: { enabled: true, disabled: [], order: [],
+      items: [{ id: 1, x: 0.7, y: 0.6, size: 0.3, wave: true, image: "classic" }] } }) });
+  await send("Page.reload");
+  await sleep(2500);
+  const boxSel = '#sticker-boxes .sticker-box[data-id="1"]';
+  const dialogOpen = () => evaluate(`document.getElementById("sticker-config").open`);
+  const hover = async (sel) => { const r = await rect(sel); await mouse("mouseMoved", r.x + r.w / 2, r.y + r.h / 2); await sleep(150); };
 
-  // 1. Closed picker beside the toggle.
-  const row = await rect(".neko-row");
-  const btn = await rect("#neko-picker-button");
-  const seg = await rect("#neko");
-  check(Math.abs((btn.y + btn.h / 2) - (seg.y + seg.h / 2)) < 6 && btn.x + btn.w < seg.x + 2, "picker sits before the On/Off toggle, vertically centred");
-  check(await evaluate(`document.getElementById("neko-picker-list").hidden`), "list is closed initially");
-  check((await evaluate(`document.getElementById("neko-picker-img").src`)).endsWith("/nekos/classic.svg"), "closed picker shows the selected cat");
-  await shot("picker-closed", ".neko-row");
+  // 1. The sticker's box in the preview, with its gear and cross on hover.
+  check(await evaluate(`document.querySelectorAll("#sticker-boxes .sticker-box").length`) === 1, "one sticker box in the preview");
+  check(!(await dialogOpen()), "its settings are closed initially");
+  await hover(boxSel);
+  check(await evaluate(`getComputedStyle(document.querySelector('${boxSel} .box-tools')).display`) === "flex", "hovering shows its gear and ×");
+  await shot("sticker-hover", ".preview", 0);
 
-  // 2. Click opens it.
-  await click("#neko-picker-button");
-  await sleep(300);
-  check(!(await evaluate(`document.getElementById("neko-picker-list").hidden`)), "click opens the list");
-  check(await evaluate(`document.getElementById("neko-picker-button").getAttribute("aria-expanded")`) === "true", "aria-expanded=true when open");
-  const nekoList = await api("/api/nekos");
-  const shown = await evaluate(`[...document.querySelectorAll('#neko-picker-list [role=option]')].map((o) => o.dataset.value || o.dataset.action)`);
-  check(JSON.stringify(shown) === JSON.stringify(nekoList.styles.map((n) => n.id)),
-    `list shows every cat from /api/nekos (${shown.length} entries)`);
-  const list = await rect("#neko-picker-list");
-  const card = await rect("#settings-card");
-  check(list.x >= card.x - 1 && list.x + list.w <= card.x + card.w + 1, "open list stays within the settings card");
-  await shot("picker-open", "#neko-picker-list", 4);
-  await shot("picker-open-context", "#settings-card", 0);
+  // 2. The gear opens its settings, with every image to choose from.
+  await click(boxSel + " .box-config");
+  await sleep(600);
+  check(await dialogOpen(), "the gear opens the sticker's settings");
+  const lib = await api("/api/stickers");
+  const shown = await evaluate(`[...document.querySelectorAll('#sticker-images [role=option]')].map((o) => o.dataset.value).filter(Boolean)`);
+  check(JSON.stringify(shown) === JSON.stringify(lib.images.map((n) => n.id)),
+    `the settings list every image from /api/stickers (${shown.length} entries)`);
+  check(await evaluate(`document.activeElement.dataset.value`) === "classic", "the current image has the focus");
+  await shot("sticker-settings", "#sticker-config", 0);
 
   // 3. Keyboard: ArrowRight -> kuro, Enter selects.
   await key("ArrowRight");
   await sleep(100);
-  check(await evaluate(`document.querySelector('#neko-picker-list .focused').dataset.value`) === "kuro", "ArrowRight moves to the next cat");
+  check(await evaluate(`document.activeElement.dataset.value`) === "kuro", "ArrowRight moves to the next image");
   await key("Enter");
   await sleep(800);
-  check((await api("/api/config")).overlay.style === "kuro", "Enter selects it (server has style=kuro)");
-  check(await evaluate(`document.getElementById("neko-picker-list").hidden`), "list closes after choosing");
-  check((await evaluate(`document.getElementById("neko-picker-img").src`)).endsWith("/nekos/kuro.svg"), "button now shows the black cat");
+  check((await stickers()).items[0].image === "kuro", "Enter selects it (server has image=kuro)");
+  check(await evaluate(`document.querySelector('#sticker-images [aria-selected=true]').dataset.value`) === "kuro", "the list shows it selected");
 
-  // 4. Mouse: open and click Neon.
-  await click("#neko-picker-button");
-  await sleep(200);
-  await click("#neko-opt-neon");
+  // 4. Mouse: click Neon.
+  await click('#sticker-images [data-value="neon"]');
   await sleep(800);
-  check((await api("/api/config")).overlay.style === "neon", "clicking a cat selects it (style=neon)");
-  check(await evaluate(`document.getElementById("neko-picker-list").hidden`), "list closes after a click");
+  check((await stickers()).items[0].image === "neon", "clicking an image selects it (image=neon)");
 
-  // 5. Escape and outside click close without changing anything.
-  await click("#neko-picker-button");
-  await sleep(200);
-  await key("ArrowDown");
+  // 5. Escape closes; the cross removes the sticker, "+ Image" adds one.
   await key("Escape");
   await sleep(300);
-  check(await evaluate(`document.getElementById("neko-picker-list").hidden`), "Escape closes the list");
-  check((await api("/api/config")).overlay.style === "neon", "Escape doesn't change the style");
-  await click("#neko-picker-button");
-  await sleep(200);
-  await mouse("mousePressed", 30, 30); await mouse("mouseReleased", 30, 30);
-  await sleep(200);
-  check(await evaluate(`document.getElementById("neko-picker-list").hidden`), "clicking elsewhere closes the list");
+  check(!(await dialogOpen()), "Escape closes the settings");
+  check((await stickers()).items[0].image === "neon", "closing doesn't change the image");
+  await click("#sticker-add");
+  await sleep(1000);
+  check((await stickers()).items.length === 2 && await dialogOpen(), '"+" adds a sticker and opens its settings');
+  await key("Escape");
+  await sleep(300);
+  await hover('#sticker-boxes .sticker-box[data-id="2"]');
+  await click('#sticker-boxes .sticker-box[data-id="2"] .box-remove');
+  await sleep(800);
+  check((await stickers()).items.length === 1, "the × removes the sticker");
 
-  // 6. Drag the cat in the preview, then resize it with the corner grip.
-  const before = (await api("/api/config")).overlay;
-  const box = await rect("#neko-box");
+  // 6. Drag the sticker in the preview, then resize it with the corner grip.
+  const before = (await stickers()).items[0];
+  const box = await rect(boxSel);
   await drag({ x: box.x + box.w / 2, y: box.y + box.h / 2 }, { x: box.x + box.w / 2 - 250, y: box.y + box.h / 2 - 120 });
   await sleep(800);
-  const moved = (await api("/api/config")).overlay;
-  check(moved.x < before.x - 0.1 && moved.y < before.y - 0.1, `dragging moves the cat (x ${before.x.toFixed(2)}→${moved.x.toFixed(2)}, y ${before.y.toFixed(2)}→${moved.y.toFixed(2)})`);
-  const grip = await rect("#neko-grip");
+  const moved = (await stickers()).items[0];
+  check(moved.x < before.x - 0.1 && moved.y < before.y - 0.1, `dragging moves the sticker (x ${before.x.toFixed(2)}→${moved.x.toFixed(2)}, y ${before.y.toFixed(2)}→${moved.y.toFixed(2)})`);
+  const grip = await rect(boxSel + " .grip");
   await drag({ x: grip.x + grip.w / 2, y: grip.y + grip.h / 2 }, { x: grip.x + 80, y: grip.y + 90 });
   await sleep(800);
-  const resized = (await api("/api/config")).overlay;
+  const resized = (await stickers()).items[0];
   check(resized.size > moved.size + 0.05, `dragging the corner resizes it (size ${moved.size.toFixed(2)}→${resized.size.toFixed(2)})`);
-  const box2 = await rect("#neko-box");
+  const box2 = await rect(boxSel);
   await shot("preview-after-drag", ".preview", 0);
   check(Math.abs(box2.w / box2.h - 0.92) < 0.03, "drag box keeps the cat's proportions");
 
@@ -183,12 +180,12 @@ try {
   check(await evaluate(`window.__previews`) === 0, "preview off: no preview requests");
   check(!(await evaluate(`document.getElementById("preview").hasAttribute("src")`)), "preview off: no frame shown");
   check((await evaluate(`document.getElementById("preview-overlay").textContent`)).includes("Preview off"), "preview off: says so");
-  const offBox = await rect("#neko-box");
-  check(offBox.w > 10 && (await evaluate(`getComputedStyle(document.getElementById("neko-box")).backgroundImage`)).includes("/nekos/"), "preview off: the cat's box shows the cat");
-  const beforeOff = (await api("/api/config")).overlay;
+  const offBox = await rect(boxSel);
+  check(offBox.w > 10 && (await evaluate(`getComputedStyle(document.querySelector('${boxSel}')).backgroundImage`)).includes("/stickers/"), "preview off: the sticker's box shows its image");
+  const beforeOff = (await stickers()).items[0];
   await drag({ x: offBox.x + offBox.w / 2, y: offBox.y + offBox.h / 2 }, { x: offBox.x + offBox.w / 2 + 120, y: offBox.y + offBox.h / 2 + 40 });
   await sleep(800);
-  check((await api("/api/config")).overlay.x > beforeOff.x + 0.05, "preview off: the cat can still be dragged");
+  check((await stickers()).items[0].x > beforeOff.x + 0.05, "preview off: the sticker can still be dragged");
   await shot("preview-off", "#preview-card", 0);
   await send("Page.reload");
   await sleep(2500);

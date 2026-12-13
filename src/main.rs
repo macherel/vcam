@@ -14,11 +14,11 @@ mod live;
 mod locate;
 #[cfg(windows)]
 mod mf;
-mod nekos;
 mod output;
 mod overlay;
 mod persist;
 mod segment;
+mod stickers;
 #[cfg(any(windows, target_os = "linux"))]
 mod tray;
 
@@ -564,6 +564,34 @@ fn main() -> Result<()> {
         log::info!("restored settings from {}", s.settings_path().display());
     }
 
+    // User sticker images are read from the config directory even with --no-save.
+    let config_dir = args.config_dir.clone().or_else(persist::Store::default_dir);
+    if let Some(d) = &config_dir {
+        stickers::migrate_folder(d);
+    }
+    let library = stickers::Library::new(config_dir.map(|d| d.join(stickers::FOLDER)));
+    let sticker_settings = match (saved.stickers.clone(), saved.overlay.clone()) {
+        (Some(s), _) => s,
+        (None, Some(old)) => {
+            let custom: Vec<String> = library
+                .list(&Default::default())
+                .images
+                .into_iter()
+                .filter(|i| i.custom)
+                .map(|i| i.id)
+                .collect();
+            let mut s = old.into_stickers(&custom);
+            if control::check_stickers(&mut s.items).is_err() {
+                log::warn!("ignoring the saved maneki-neko (out of range)");
+                s = overlay::StickerSettings::default();
+            } else {
+                log::info!("the saved maneki-neko is now a sticker");
+            }
+            s
+        }
+        (None, None) => overlay::StickerSettings::default(),
+    };
+
     let settings = Settings {
         mode,
         blur_radius,
@@ -580,7 +608,7 @@ fn main() -> Result<()> {
             .filter(|_| args.image.is_none()),
         camera: camera_cfg.clone(),
         output: output_cfg.clone(),
-        overlay: saved.overlay.clone().unwrap_or_default(),
+        stickers: sticker_settings,
         decoration: saved.decoration.clone().unwrap_or_default(),
         features: saved.features.unwrap_or_default(),
     };
@@ -597,24 +625,15 @@ fn main() -> Result<()> {
             .map(|_| live::LiveStatus::default()),
         ..Default::default()
     };
-    // User maneki-neko images are read from the config directory even with --no-save.
-    let nekos = nekos::Library::new(
-        args.config_dir
-            .clone()
-            .or_else(persist::Store::default_dir)
-            .map(|d| d.join(nekos::FOLDER)),
-    );
-    // A random cat from the very first frame (later ones are picked when the camera turns off).
+    // Random stickers from the very first frame (later ones are picked when the camera turns off).
     let mut settings = settings;
-    let ov = &mut settings.overlay;
-    if ov.enabled
-        && ov.random
-        && let Some(style) = nekos.random_style(&ov.style, &ov.disabled)
-    {
-        log::info!("random maneki-neko: {style}");
-        ov.style = style;
+    for (id, image) in overlay::random_picks(&library, &settings.stickers) {
+        log::info!("random sticker {id}: {image}");
+        if let Some(st) = settings.stickers.items.iter_mut().find(|st| st.id == id) {
+            st.image = image;
+        }
     }
-    let (shared, device_rx) = Shared::new(settings, background, status, store, nekos.clone());
+    let (shared, device_rx) = Shared::new(settings, background, status, store, library.clone());
     live::spawn(shared.clone());
     if !args.no_http {
         api::serve(args.http, shared.clone())?;
@@ -659,7 +678,7 @@ fn main() -> Result<()> {
         background: shared.background(),
         seen_generation: shared.generation(),
         stats: Stats::default(),
-        overlay: overlay::Overlay::new(nekos),
+        overlay: overlay::Overlay::new(library),
         decorator,
         bg_scratch: Vec::new(),
         last_bg_frame: None,
@@ -851,11 +870,11 @@ struct Engine {
     background: Option<Arc<Background>>,
     seen_generation: u64,
     stats: Stats,
-    /// The maneki-neko, drawn into the background (or on top in passthrough).
+    /// The stickers, drawn into the background (or on top in passthrough).
     overlay: overlay::Overlay,
     /// Finds the faces and draws the decoration on them, on top of everything.
     decorator: decorations::Decorator,
-    /// Reused buffer: the new background with the maneki-neko drawn in.
+    /// Reused buffer: the new background with the stickers drawn in.
     bg_scratch: Vec<u8>,
     /// The background frame shown last (image mode), held while a newly set animated
     /// background starts up so the blur doesn't flash in between.
@@ -888,8 +907,8 @@ impl Engine {
             };
             let out = sink.next_frame()?;
             effects::composite_to_yuyv(&frame.rgb, None, out);
-            // No segmentation, so nothing to hide behind: the cat goes on top.
-            let (w, h, ov) = (self.width, self.height, &self.settings.overlay);
+            // No segmentation, so nothing to hide behind: the stickers go on top.
+            let (w, h, ov) = (self.width, self.height, &self.settings.stickers);
             self.overlay.draw(out, w, h, ov);
             frame
         } else {
@@ -924,10 +943,10 @@ impl Engine {
             };
             self.last_bg_frame = bg_frame.clone();
             let mut bg = bg_frame.as_deref().map_or(real_bg, |f| &f[..]);
-            // The maneki-neko lives in the scene: draw it into (a copy of) the new background, so
-            // the person is composited in front of it. `real_bg` stays cat-free: it's the estimate
-            // of what is really behind the person, used for the soft edges.
-            let ov = &self.settings.overlay;
+            // The stickers live in the scene: draw them into (a copy of) the new background, so
+            // the person is composited in front of them. `real_bg` stays sticker-free: it's the
+            // estimate of what is really behind the person, used for the soft edges.
+            let ov = &self.settings.stickers;
             if ov.enabled {
                 self.bg_scratch.clear();
                 self.bg_scratch.extend_from_slice(bg);
@@ -1055,7 +1074,7 @@ impl Engine {
                 self.capture = None;
                 self.idle_since = None;
                 self.shared.clear_preview();
-                self.pick_random_neko();
+                self.pick_random_stickers();
                 self.decorator.reset();
                 self.shared.update_status(|st| {
                     st.camera_active = false;
@@ -1065,38 +1084,49 @@ impl Engine {
         }
         if self.capture.is_none() {
             self.feed_placeholder(now);
-            // Render the cat while the camera is off (e.g. the next random one), so it shows
-            // from the first frame when the camera turns on.
+            // Render the stickers while the camera is off (e.g. the next random ones), so they
+            // show from the first frame when the camera turns on.
             self.overlay
-                .prepare(self.width, self.height, &self.settings.overlay);
+                .prepare(self.width, self.height, &self.settings.stickers);
         }
         self.update_playback();
     }
 
-    /// With `overlay.random`, picks the cat for the next time the camera turns on. It's picked
-    /// when the camera turns off, so it's rendered by then and the previous cat never shows.
-    /// Listing the user's images reads files, so it happens on a thread of its own.
-    fn pick_random_neko(&self) {
-        let ov = &self.settings.overlay;
-        if !(ov.enabled && ov.random) {
+    /// Picks the random stickers' images for the next time the camera turns on. They're picked
+    /// when the camera turns off, so they're rendered by then and the previous images never
+    /// show. Listing the user's images reads files, so it happens on a thread of its own.
+    fn pick_random_stickers(&self) {
+        let st = &self.settings.stickers;
+        if !(st.enabled && st.items.iter().any(|i| i.random)) {
             return;
         }
-        let (shared, current, disabled) =
-            (self.shared.clone(), ov.style.clone(), ov.disabled.clone());
+        let (shared, st) = (self.shared.clone(), st.clone());
         std::thread::spawn(move || {
-            let Some(style) = shared.nekos.random_style(&current, &disabled) else {
+            let picks = overlay::random_picks(&shared.stickers, &st);
+            if picks.is_empty() {
                 return;
-            };
-            log::info!("random maneki-neko: {style}");
+            }
+            for (id, image) in &picks {
+                log::info!("random sticker {id}: {image}");
+            }
             let patch = control::SettingsPatch {
-                overlay: Some(control::OverlayPatch {
-                    style: Some(style),
+                stickers: Some(control::StickersPatch {
+                    update: Some(
+                        picks
+                            .into_iter()
+                            .map(|(id, image)| control::StickerPatch {
+                                id,
+                                image: Some(image),
+                                ..Default::default()
+                            })
+                            .collect(),
+                    ),
                     ..Default::default()
                 }),
                 ..Default::default()
             };
             if let Err(e) = shared.update_settings(&patch) {
-                log::warn!("could not switch to a random maneki-neko: {e:?}");
+                log::warn!("could not switch the random stickers: {e:?}");
             }
         });
     }

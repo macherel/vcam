@@ -34,7 +34,7 @@ pub fn settings_url(http: Option<std::net::SocketAddr>) -> Option<String> {
 const APP_BROWSERS: &[&str] = &["chrome", "chromium", "edge", "brave", "vivaldi"];
 
 /// The settings' app window size at launch, frame included: about the page's full width (1280 px)
-/// and its height down to the maneki-neko settings. A first guess (frames differ: GNOME's take
+/// and its height down to the stickers' settings. A first guess (frames differ: GNOME's take
 /// about 80×100 px, Windows' about 16×40), which the page then corrects (`fitAppWindow`), keeping it within
 /// 90% of the screen.
 #[cfg(target_os = "linux")]

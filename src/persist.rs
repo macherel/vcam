@@ -5,7 +5,7 @@
 //!
 //! Layout of the config directory (see [`Store::default_dir`]):
 //! - `settings.json`: mode, blur strength, smoothing, matte resolution, model, camera idle timeout, camera and
-//!   output devices, maneki-neko, face decorations, live background link, features switched on;
+//!   output devices, stickers, face decorations, live background link, features switched on;
 //! - `background`: the original uploaded image, animation or video file (re-fitted to the output
 //!   size at startup);
 //! - `favorites.json`: favorite background links, in folders.
@@ -23,12 +23,12 @@ use serde::{Deserialize, Serialize};
 use crate::control::{
     BLUR_RADIUS_RANGE, CameraSettings, FPS_RANGE, Features, HEIGHT_RANGE, IdleTimeout,
     MATTE_RESOLUTION_RANGE, Mode, ModelChoice, OutputSettings, SMOOTHING_MAX, Settings,
-    WIDTH_RANGE,
+    WIDTH_RANGE, check_stickers,
 };
 use crate::decorations::{self, DecorationSettings};
 use crate::favorites::Favorites;
 use crate::live::LiveBackground;
-use crate::overlay::{OverlaySettings, SIZE_RANGE};
+use crate::overlay::{LegacyOverlay, StickerSettings};
 
 const SETTINGS_FILE: &str = "settings.json";
 const BACKGROUND_FILE: &str = "background";
@@ -46,7 +46,10 @@ pub struct Saved {
     pub camera_idle_timeout: Option<IdleTimeout>,
     pub camera: Option<CameraSettings>,
     pub output: Option<OutputSettings>,
-    pub overlay: Option<OverlaySettings>,
+    /// The single maneki-neko saved before stickers: read to carry it over, never written.
+    #[serde(skip_serializing)]
+    pub overlay: Option<LegacyOverlay>,
+    pub stickers: Option<StickerSettings>,
     pub decoration: Option<DecorationSettings>,
     pub live_background: Option<LiveBackground>,
     pub features: Option<Features>,
@@ -114,13 +117,11 @@ impl Saved {
             log::warn!("ignoring saved output settings (out of range)");
             self.output = None;
         }
-        if self.overlay.as_ref().is_some_and(|o| {
-            !(0.0..=1.0).contains(&o.x)
-                || !(0.0..=1.0).contains(&o.y)
-                || !SIZE_RANGE.contains(&o.size)
-        }) {
-            log::warn!("ignoring saved overlay settings (out of range)");
-            self.overlay = None;
+        if let Some(st) = &mut self.stickers
+            && let Err(e) = check_stickers(&mut st.items)
+        {
+            log::warn!("ignoring saved stickers: {e:?}");
+            self.stickers = None;
         }
         if let Some(d) = &mut self.decoration {
             d.styles.retain(|st| {
@@ -195,7 +196,8 @@ impl Store {
             camera_idle_timeout: Some(s.camera_idle_timeout),
             camera: Some(s.camera.clone()),
             output: Some(s.output.clone()),
-            overlay: Some(s.overlay.clone()),
+            overlay: None,
+            stickers: Some(s.stickers.clone()),
             decoration: Some(s.decoration.clone()),
             live_background: s.live_background.clone(),
             features: Some(s.features),
@@ -378,7 +380,8 @@ mod tests {
                 camera_idle_timeout: Some(IdleTimeout::Seconds(3.0)),
                 camera: Some(settings().camera),
                 output: Some(settings().output),
-                overlay: Some(settings().overlay),
+                overlay: None,
+                stickers: Some(settings().stickers),
                 decoration: Some(settings().decoration),
                 live_background: settings().live_background,
                 features: Some(settings().features),

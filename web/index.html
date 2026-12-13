@@ -77,7 +77,7 @@
   .switch input:checked { background: var(--accent); }
   .switch input:checked::after { transform: translateX(14px); }
   /* Preview off: show where the cat is without camera frames. */
-  .preview.off .neko-box { background: center / contain no-repeat var(--neko-img); }
+  .preview.off .sticker-box { background: center / contain no-repeat var(--sticker-img); }
   .preview.off img { visibility: hidden; }
   .preview.off .overlay { place-items: start center; padding-top: 16px; font-size: 13px; }
   /* A file dragged over the preview becomes the background. */
@@ -267,58 +267,108 @@
   .field label.sub {
     display: block; font-weight: 500; font-size: 13px; color: var(--muted); margin-bottom: 4px;
   }
-  .neko-box {
-    position: absolute; z-index: 2; border: 2px dashed rgba(255, 255, 255, .85); border-radius: 6px;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); cursor: move; touch-action: none;
-    background: rgba(255, 255, 255, .04);
+  .sticker-boxes { display: contents; }
+  .sticker-box {
+    position: absolute; z-index: 2; border: 2px dashed rgba(255, 255, 255, .5); border-radius: 6px;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .25); cursor: move; touch-action: none;
+    background: rgba(255, 255, 255, .02); outline: none;
   }
-  .neko-box:hover, .neko-box.active { border-color: #fff; background: rgba(255, 255, 255, .12); }
-  .neko-box .grip {
+  .sticker-box.selected { border-color: rgba(255, 255, 255, .9); box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); }
+  .sticker-box:hover, .sticker-box.active, .sticker-box:focus-visible { border-color: #fff; background: rgba(255, 255, 255, .12); }
+  .sticker-box .grip { display: none; }
+  .sticker-box.selected .grip, .sticker-box:hover .grip { display: block; }
+  .sticker-box .grip {
     position: absolute; right: -8px; bottom: -8px; width: 16px; height: 16px; border-radius: 50%;
     background: #fff; border: 2px solid var(--accent); cursor: nwse-resize; touch-action: none;
   }
-  /* Off/On toggle with the style picker beside it */
-  .neko-row { display: flex; align-items: center; gap: 10px; }
-  .neko-row .segmented { flex: 1; }
-  .picker { position: relative; flex: none; }
-  .picker-button {
-    display: flex; align-items: center; gap: 4px; padding: 3px 6px 3px 4px; cursor: pointer;
-    background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; color: var(--muted);
+  /* Each sticker's box in the preview: a gear to set it up, a cross to remove it */
+  .sticker-box .box-tools {
+    position: absolute; top: 4px; right: 4px; display: none; gap: 4px; z-index: 1;
   }
-  .picker-button img { width: 40px; height: 44px; display: block; }
-  .picker-button:hover, .picker-button[aria-expanded="true"] { border-color: var(--accent); }
-  /* An image dragged over the button becomes a new cat */
-  .picker-button.dropping {
-    border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--surface-2));
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+  .sticker-box:hover .box-tools, .sticker-box.selected .box-tools, .sticker-box:focus-within .box-tools { display: flex; }
+  .box-tools button {
+    width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%;
+    background: rgba(20, 24, 32, .72); color: #fff; cursor: pointer; font: 600 15px/1 system-ui, sans-serif;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
   }
-  .picker-button svg { transition: transform .15s; }
-  .picker-button[aria-expanded="true"] svg { transform: rotate(180deg); }
-  /* 3 rows of cats at a time; scrolls (and snaps) row by row */
-  .picker-list {
-    --row: 94px;
-    position: absolute; left: 0; top: calc(100% + 6px); z-index: 10; width: 292px; margin: 0; padding: 8px;
-    list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: var(--row); gap: 6px;
-    box-sizing: border-box; max-height: calc(3 * var(--row) + 2 * 6px + 2 * 8px + 2px);
-    overflow-y: auto; scrollbar-gutter: stable;
-    scroll-snap-type: y mandatory; scroll-padding-top: 8px; overscroll-behavior: contain;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-    box-shadow: 0 12px 32px rgba(16, 24, 40, .18);
+  .box-tools button:hover, .box-tools button:focus-visible { background: var(--accent); color: var(--accent-text); outline: none; }
+  .box-tools .box-remove:hover, .box-tools .box-remove:focus-visible { background: var(--danger); color: #fff; }
+  @media (hover: none) { .sticker-box .box-tools { display: flex; } }
+  /* On/Off, then "+" to add a sticker */
+  .sticker-top { display: flex; align-items: stretch; gap: 10px; }
+  .sticker-top .segmented { flex: 1; }
+  .add-btn {
+    flex: none; width: 42px; padding: 0; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--surface-2); color: var(--muted); font: 500 22px/1 system-ui, sans-serif; cursor: pointer;
   }
-  /* Opened upwards when there's no room below */
-  .picker-list.above { top: auto; bottom: calc(100% + 6px); box-shadow: 0 -12px 32px rgba(16, 24, 40, .18); }
-  .picker-list [role="option"] {
+  .add-btn:hover, .add-btn:focus-visible { border-color: var(--accent); color: var(--accent); }
+  /* A sticker's settings */
+  dialog.flags.sticker-dialog { width: min(460px, calc(100vw - 32px)); }
+  dialog.sticker-dialog::backdrop { background: rgba(0, 0, 0, .12); }
+  .sticker-dialog .segmented { margin: 8px 0 4px; }
+  .sticker-dialog .dialog-sub { margin: 14px 0 6px; font-size: 13px; color: var(--muted); font-weight: 500; }
+  .sticker-dialog .hint { margin: 6px 0 0; }
+  .image-choices {
+    list-style: none; margin: 0; padding: 2px; display: grid; gap: 6px;
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); max-height: 236px; overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .image-choices [role="option"] {
     display: grid; justify-items: center; gap: 2px; padding: 6px 2px 4px; border-radius: 9px; cursor: pointer;
-    border: 2px solid transparent; font-size: 12px; color: var(--muted); outline: none;
+    border: 2px solid transparent; font-size: 12px; color: var(--muted); outline: none; min-width: 0;
   }
-  .picker-list [role="option"] img { width: 56px; height: 61px; }
-  .picker-list [role="option"]:hover, .picker-list [role="option"].focused { background: var(--surface-2); }
-  .picker-list [role="option"].focused { border-color: var(--border); }
-  .picker-list [role="option"][aria-selected="true"] { border-color: var(--accent); color: var(--text); font-weight: 600; }
-  .picker-list [role="option"] { position: relative; min-width: 0; scroll-snap-align: start; }
-  .picker-list .neko-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .picker-list img { object-fit: contain; }
-  /* The gear beside the title opens the cat manager */
+  .image-choices [role="option"]:hover, .image-choices [role="option"]:focus-visible { background: var(--surface-2); }
+  .image-choices [role="option"]:focus-visible { border-color: var(--border); }
+  .image-choices [role="option"][aria-selected="true"] { border-color: var(--accent); color: var(--text); font-weight: 600; }
+  .image-choices img { width: 52px; height: 57px; object-fit: contain; }
+  /* "One image": tags to narrow the images down */
+  .image-filter { margin: 0 0 8px; }
+  .image-filter:empty { display: none; }
+  /* A random sticker's settings: preview of the images it picks from (the one shown outlined) */
+  .random-pool {
+    list-style: none; margin: 10px 0 0; padding: 2px; display: flex; flex-wrap: wrap; gap: 4px;
+    max-height: 124px; overflow-y: auto; overscroll-behavior: contain;
+  }
+  .random-pool:empty { display: none; }
+  .random-pool li {
+    width: 44px; height: 48px; display: grid; place-items: center; border-radius: 8px;
+    border: 2px solid transparent; background: var(--surface-2);
+  }
+  .random-pool li { cursor: pointer; outline: none; }
+  .random-pool li:hover { border-color: var(--border); }
+  .random-pool li:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .random-pool li.current { border-color: var(--accent); }
+  .random-pool img { width: 36px; height: 40px; object-fit: contain; }
+  @keyframes pool-in { from { opacity: 0; transform: scale(.8); } }
+  .random-pool li.new { animation: pool-in .18s ease-out; }
+  @media (prefers-reduced-motion: reduce) { .random-pool li.new { animation: none; } }
+  .image-choices .image-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .btn-quiet.danger:hover, .btn-quiet.danger:focus-visible { color: var(--danger); }
+  /* Tags: toggles on a random sticker, removable chips in the image manager */
+  .tags { display: flex; flex-wrap: wrap; gap: 4px; }
+  .tag {
+    display: inline-flex; align-items: center; gap: 2px; padding: 1px 8px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+    font: 12px/18px system-ui, sans-serif; cursor: pointer; max-width: 100%;
+  }
+  .tag[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .tag:hover, .tag:focus-visible { border-color: var(--accent); }
+  .tag.chip { cursor: default; padding-right: 2px; color: var(--text); }
+  .tag.chip button {
+    border: 0; background: none; color: var(--muted); padding: 0 4px; border-radius: 50%; cursor: pointer;
+    font: 600 13px/16px system-ui, sans-serif;
+  }
+  .tag.chip button:hover, .tag.chip button:focus-visible { background: var(--danger); color: #fff; }
+  .tag-input {
+    width: 72px; padding: 1px 8px; border-radius: 999px; border: 1px dashed var(--border);
+    background: none; color: var(--text); font: 12px/18px system-ui, sans-serif;
+  }
+  .tag-input:focus { outline: none; border-color: var(--accent); border-style: solid; width: 100px; }
+  /* Existing tags suggested while typing a new one */
+  .tag-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+  .tag.suggest { border-style: dashed; }
+  .tag.suggest::before { content: "+ "; }
+  /* The gear beside the title opens the image manager */
   .icon-btn {
     display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 6px; padding: 0;
     align-self: center; flex: none; cursor: pointer;
@@ -327,40 +377,67 @@
   .icon-btn:hover, .icon-btn:focus-visible { border-color: var(--accent); color: var(--accent); }
   .icon-btn svg { transition: transform .3s; }
   .icon-btn:hover svg { transform: rotate(60deg); }
-  /* The cat manager: every cat, switched on or off, plus adding and deleting your own */
-  dialog.flags.nekos-dialog { width: min(600px, calc(100vw - 32px)); }
-  .neko-grid {
-    list-style: none; margin: 8px 0 0; padding: 2px; display: grid; gap: 8px;
-    grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+  /* The image manager: every image, its tags, switched on or off; adding and deleting your own */
+  dialog.flags.images-dialog { width: min(680px, calc(100vw - 32px)); }
+  .image-grid {
+    list-style: none; margin: 8px 0 0; padding: 2px 8px; display: grid; gap: 8px;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
     max-height: min(60vh, 520px); overflow-y: auto; overscroll-behavior: contain;
   }
-  .neko-item { position: relative; min-width: 0; }
-  .neko-item label {
-    display: grid; justify-items: center; gap: 4px; padding: 8px 6px 6px; border-radius: 10px; cursor: pointer;
-    border: 2px solid var(--border); font-size: 12px; color: var(--text); height: 100%; box-sizing: border-box;
+  .image-item {
+    position: relative; min-width: 0; display: grid; align-content: start; gap: 6px; padding: 8px 6px 8px;
+    border-radius: 10px; border: 2px solid var(--border); box-sizing: border-box;
   }
-  .neko-item label:hover { background: var(--surface-2); }
-  .neko-item.current label { border-color: var(--accent); }
-  .neko-item img { width: 64px; height: 70px; object-fit: contain; transition: opacity .15s, filter .15s; }
-  .neko-item .neko-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .neko-item .neko-state { display: flex; align-items: center; gap: 5px; color: var(--muted); }
-  .neko-item input { margin: 0; accent-color: var(--accent); }
-  .neko-item input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .neko-item.off img { opacity: .3; filter: grayscale(1); }
-  .neko-item.off .neko-name { color: var(--muted); }
-  .neko-del {
+  .image-item.shown { border-color: var(--accent); }
+  /* An image just added pulses, so it's easy to find */
+  .image-item.flash { animation: image-flash .7s ease-out 3; }
+  @keyframes image-flash {
+    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 80%, transparent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+    100% { box-shadow: 0 0 0 10px transparent; background: transparent; }
+  }
+  @media (prefers-reduced-motion: reduce) { .image-item.flash { animation: none; outline: 3px solid var(--accent); } }
+  .image-item label {
+    display: grid; justify-items: center; gap: 4px; border-radius: 8px; cursor: pointer;
+    font-size: 12px; color: var(--text);
+  }
+  .image-item label:hover img { transform: scale(1.04); }
+  .image-item img { width: 64px; height: 70px; object-fit: contain; transition: opacity .15s, filter .15s, transform .15s; }
+  .image-item .image-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .image-item .image-state { display: flex; align-items: center; gap: 5px; color: var(--muted); }
+  .image-item input[type=checkbox] { margin: 0; accent-color: var(--accent); }
+  .image-item input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .image-item.off img { opacity: .3; filter: grayscale(1); }
+  .image-item.off .image-name { color: var(--muted); }
+  .image-item .tags { justify-content: center; }
+  .image-del {
     position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%;
     background: var(--surface); box-shadow: 0 0 0 1px var(--border); color: var(--muted);
     font: 600 15px/22px system-ui, sans-serif; cursor: pointer;
   }
-  .neko-del:hover, .neko-del:focus-visible { background: var(--danger); color: #fff; box-shadow: none; }
-  .neko-add-tile {
+  .image-del:hover, .image-del:focus-visible { background: var(--danger); color: #fff; box-shadow: none; }
+  /* Drag the handle (or press the arrow keys on it) to reorder the images */
+  .image-move {
+    position: absolute; top: 4px; left: 4px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px;
+    background: transparent; color: var(--muted); font: 700 12px/22px system-ui, sans-serif; letter-spacing: -2px;
+    cursor: grab; opacity: 0; transition: opacity .15s;
+  }
+  .image-item:hover .image-move, .image-move:focus-visible { opacity: 1; }
+  .image-move:hover, .image-move:focus-visible { background: var(--border); color: var(--text); }
+  .image-move:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  @media (hover: none) { .image-move { opacity: 1; } }
+  .image-item.dragging { opacity: .4; }
+  .image-item.drop-before::before, .image-item.drop-after::after {
+    content: ""; position: absolute; top: 4px; bottom: 4px; width: 3px; border-radius: 2px; background: var(--accent);
+  }
+  .image-item.drop-before::before { left: -7px; }
+  .image-item.drop-after::after { right: -7px; }
+  .image-add-tile {
     display: grid; place-items: center; align-content: center; gap: 4px; width: 100%; height: 100%; min-height: 120px;
     border: 2px dashed var(--border); border-radius: 10px; background: none; color: var(--muted);
     font: inherit; font-size: 12px; cursor: pointer;
   }
-  .neko-add-tile .plus { font-size: 30px; line-height: 1; }
-  .neko-add-tile:hover, .neko-add-tile:focus-visible, .neko-grid.dropping .neko-add-tile {
+  .image-add-tile .plus { font-size: 30px; line-height: 1; }
+  .image-add-tile:hover, .image-add-tile:focus-visible, .image-grid.dropping .image-add-tile {
     border-color: var(--accent); color: var(--accent);
   }
   .check { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 10px; }
@@ -435,10 +512,7 @@
       <div class="fold-body" id="preview-body">
       <div class="preview">
         <img id="preview" draggable="false" alt="Live output of the virtual camera">
-        <div id="neko-box" class="neko-box" tabindex="0" hidden
-             aria-label="Maneki-neko position: drag to move, drag the corner to resize, or use the arrow keys (Shift+arrows to resize)">
-          <div class="grip" id="neko-grip"></div>
-        </div>
+        <div id="sticker-boxes" class="sticker-boxes"></div>
         <div id="preview-overlay" class="overlay">Waiting for frames…</div>
         <div class="drop-target" aria-hidden="true">Drop to use as the background</div>
       </div>
@@ -454,36 +528,19 @@
         </label>
       </div>
       <div class="effects-grid">
-    <div class="field" id="neko-field">
-      <div class="label" id="neko-label">Maneki-neko <button type="button" class="icon-btn advanced" id="neko-manage" title="Manage the cats: switch them on or off, add or delete your own" aria-label="Manage the cats" aria-haspopup="dialog"> <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <circle cx="12" cy="12" r="3"/> <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/> </svg> </button></div>
-      <div class="neko-row">
-        <div class="picker" id="neko-picker">
-          <button type="button" class="picker-button" id="neko-picker-button"
-                  aria-haspopup="listbox" aria-expanded="false" aria-controls="neko-picker-list">
-            <img id="neko-picker-img" src="/nekos/classic.svg" alt="">
-            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-              <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-            </svg>
-          </button>
-          <input type="file" id="neko-file" class="sr-only" tabindex="-1" aria-hidden="true"
-                 accept="image/svg+xml,image/png,image/jpeg,image/webp,image/gif,.svg">
-          <ul class="picker-list" id="neko-picker-list" role="listbox" aria-label="Maneki-neko style"
-              tabindex="-1" hidden></ul>
-        </div>
-        <div class="segmented" role="group" aria-labelledby="neko-label" id="neko">
+    <div class="field" id="sticker-field">
+      <div class="label" id="sticker-label">Stickers <button type="button" class="icon-btn advanced" id="sticker-manage" title="Manage the images: tags, switch them on or off, add or delete your own" aria-label="Manage the images" aria-haspopup="dialog"> <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <circle cx="12" cy="12" r="3"/> <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/> </svg> </button></div>
+      <div class="sticker-top">
+        <div class="segmented" role="group" aria-labelledby="sticker-label" id="stickers-on">
           <button type="button" data-value="off">Off</button>
           <button type="button" data-value="on">On</button>
         </div>
+        <button type="button" class="add-btn" id="sticker-add" title="Add a sticker" aria-label="Add a sticker">+</button>
       </div>
-      <div class="advanced">
-      <label class="check"><input type="checkbox" id="neko-wave"> <span id="neko-wave-label">Beckoning paw</span></label>
-      <label class="check" title="Each time an app starts using the virtual camera, another cat is picked among the styles"><input type="checkbox" id="neko-random"> A random cat each time the camera turns on</label>
-      <p class="hint" id="neko-random-hint" hidden></p>
-      <label class="sub" for="neko-size" style="display:flex;justify-content:space-between;margin-top:12px">Size <span class="value" id="neko-size-value"></span></label>
-      <input type="range" id="neko-size" min="0.05" max="1" step="0.01">
-      </div>
-      <p class="hint help" data-help="neko-label">It sits in the background, behind you. Drag it in the preview to move it; drag its corner to resize.</p>
-      <p class="hint help" id="neko-folder-hint" data-help="neko-label" hidden></p>
+      <input type="file" id="sticker-file" class="sr-only" tabindex="-1" aria-hidden="true" multiple
+             accept="image/svg+xml,image/png,image/jpeg,image/webp,image/gif,.svg">
+      <p class="hint help" data-help="sticker-label">Images placed in the background, behind you. "+" adds one. In the preview, drag a sticker to move it and its corner to resize it; its gear sets it up (one image, or random images among some tags) and its × removes it. A random sticker shows another image each time the camera turns on.</p>
+      <p class="hint help" id="sticker-folder-hint" data-help="sticker-label" hidden></p>
     </div>
 
     <div class="field" id="deco-field">
@@ -675,15 +732,44 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<dialog class="flags nekos-dialog" id="neko-manager" aria-labelledby="neko-manager-title">
-  <h2 id="neko-manager-title">Maneki-nekos</h2>
-  <p class="hint" style="margin:0 0 4px">Cats switched off are hidden from the menu and never picked at random.</p>
-  <ul class="neko-grid" id="neko-manager-list" aria-labelledby="neko-manager-title"></ul>
-  <p class="hint" id="neko-manager-folder" hidden></p>
+<dialog class="flags sticker-dialog" id="sticker-config" aria-labelledby="sticker-config-title">
+  <h2 id="sticker-config-title">Sticker</h2>
+  <div class="segmented" role="group" aria-label="What the sticker shows" id="sticker-kind">
+    <button type="button" data-value="fixed">One image</button>
+    <button type="button" data-value="random">Random image</button>
+  </div>
+  <div id="sticker-random" hidden>
+    <div class="sub dialog-sub">Picked among the images tagged</div>
+    <div class="tags" id="sticker-tags" role="group" aria-label="Tags the images are picked among"></div>
+    <ul class="random-pool" id="sticker-pool" role="listbox" aria-label="The images it picks from: choose one to show it now"></ul>
+    <p class="hint" id="sticker-random-hint"></p>
+  </div>
+  <div id="sticker-fixed">
+    <div class="sub dialog-sub" id="sticker-images-label">Image</div>
+    <div class="tags image-filter" id="sticker-image-tags" role="group" aria-label="Show only the images tagged"></div>
+    <ul class="image-choices" id="sticker-images" role="listbox" aria-labelledby="sticker-images-label"></ul>
+    <p class="hint" id="sticker-images-empty" hidden></p>
+  </div>
+  <label class="check"><input type="checkbox" id="sticker-wave"> <span id="sticker-wave-label">Beckoning paw</span></label>
+  <label class="sub dialog-sub" for="sticker-size" style="display:flex;justify-content:space-between">Size <span class="value" id="sticker-size-value"></span></label>
+  <input type="range" id="sticker-size" min="0.05" max="1" step="0.01">
   <div class="actions">
-    <button type="button" class="btn-quiet" id="neko-manager-all">Switch them all on</button>
+    <button type="button" class="btn-quiet danger" id="sticker-config-remove">Remove this sticker</button>
     <span style="flex:1"></span>
-    <button type="button" class="btn" id="neko-manager-close">Close</button>
+    <button type="button" class="btn" id="sticker-config-close">Close</button>
+  </div>
+</dialog>
+
+<dialog class="flags images-dialog" id="image-manager" aria-labelledby="image-manager-title">
+  <h2 id="image-manager-title">Sticker images</h2>
+  <p class="hint" style="margin:0 0 4px">Tags group the images for random stickers. Images switched off are hidden from the menu and never picked at random. Drag an image by its ⋮⋮ handle to move it (or press the arrow keys on the handle).</p>
+  <ul class="image-grid" id="image-manager-list" aria-labelledby="image-manager-title"></ul>
+  <p class="sr-only" id="tag-suggest-help">Existing tags are suggested below: Down arrow to reach them.</p>
+  <p class="hint" id="image-manager-folder" hidden></p>
+  <div class="actions">
+    <button type="button" class="btn-quiet" id="image-manager-all">Switch them all on</button>
+    <span style="flex:1"></span>
+    <button type="button" class="btn" id="image-manager-close">Close</button>
   </div>
 </dialog>
 
@@ -762,9 +848,9 @@ function render() {
   $("blur-field").hidden = !ft.blur;
   $("bg-field").hidden = !ft.background_image;
   $("links-field").hidden = !ft.background_links;
-  $("neko-field").hidden = !ft.maneki_neko;
+  $("sticker-field").hidden = !ft.stickers;
   $("deco-field").hidden = !ft.face_decorations;
-  $("effects-card").hidden = !ft.maneki_neko && !ft.face_decorations;
+  $("effects-card").hidden = !ft.stickers && !ft.face_decorations;
   $("model-field").hidden = !ft.model_choice;
   $("title-bar").hidden = !ft.title_bar;
   $("status-card").hidden = !ft.status_panel;
@@ -787,31 +873,7 @@ function render() {
     b.disabled = lines * lines * 16 / 9 > outPixels * 1.01 && lines !== config.matte_resolution;
     b.title = b.disabled ? "Higher than the output resolution" : "";
   }
-  const ov = config.overlay;
-  setPressed("neko", ov.enabled ? "on" : "off");
-  renderNekoStyle(ov.style);
-  const art = nekoInfo(ov.style);
-  $("neko-box").style.setProperty("--neko-img", art ? `url("${art.url}")` : "none");
-  $("neko-wave").checked = ov.wave;
-  $("neko-random").checked = ov.random;
-  $("neko-random").disabled = !ov.enabled;
-  $("neko-random-hint").hidden = !ov.random;
-  if (ov.random) {
-    const n = nekos.styles.filter((x) => !ov.disabled.includes(x.id)).length;
-    $("neko-random-hint").textContent = n === nekos.styles.length
-      ? `Picks among all ${n} cats. Switch some off with the gear button to leave them out.`
-      : `Picks among the ${n} cats switched on (of ${nekos.styles.length}).`;
-  }
-  $("neko-wave").disabled = !ov.enabled || (art && !art.waves && !art.animated);
-  $("neko-wave-label").textContent = art && art.animated ? "Play the animation" : "Beckoning paw";
-  $("neko-wave").parentElement.title = !art || art.waves ? ""
-    : art.animated ? "Unticked: only the first frame is shown"
-    : "Only the built-in cats and SVGs with a paw rig can beckon";
-  if (!dragging) $("neko-size").value = ov.size;
-  $("neko-size").disabled = !ov.enabled;
-  $("neko-size-value").textContent = `${Math.round($("neko-size").value * 100)}% of the height`;
-  if (!nekoDrag) placeNekoBox(ov);
-  if ($("neko-manager").open) renderNekoManager();
+  renderStickers();
   renderDecoration();
 
   if (!uploading) {
@@ -983,7 +1045,7 @@ function renderStatus() {
 async function refresh() {
   try {
     status = await api("GET", "/status");
-    if (!dragging && !nekoDrag) config = await api("GET", "/config");
+    if (!dragging && !stickerDrag) config = await api("GET", "/config");
   } catch {
     status = null;
   }
@@ -1476,10 +1538,445 @@ $("remove-bg").addEventListener("click", async () => {
   } catch (e) { toast(e.message); }
 });
 
-// --- maneki-neko: drag in the preview to move, drag the corner to resize ----------------------
-let nekoDrag = null;            // {mode: "move" | "resize", startX, startY, start: {x, y, size}}
-let nekoSendTimer = null;
+// --- stickers: images in the background, each dragged in the preview -------------------------
+const BUILTIN_NAMES = {
+  classic: "Classic", kuro: "Kuro", kin: "Kin", sakura: "Sakura", chibi: "Chibi", neon: "Neon",
+  pixel: "Pixel", ukiyo: "Ukiyo-e", cyber: "Cyber", spooky: "Spooky", watercolor: "Watercolor",
+  steampunk: "Steampunk",
+};
+const BUILTIN_DESCRIPTIONS = {
+  classic: "white calico", kuro: "black cat, gold lines", kin: "all gold",
+  sakura: "pink, cherry blossom", chibi: "round, big eyes", neon: "glowing outlines",
+  pixel: "8-bit pixel art", ukiyo: "vintage woodblock print", cyber: "chrome cyborg, visor",
+  spooky: "stitched, striped, big eyes", watercolor: "soft paint washes",
+  steampunk: "goggles, brass gears",
+};
+const DEFAULT_TAG = "maneki-neko";
+// Images from /api/stickers: the built-in cats, then the images in the user's folder.
+let library = {
+  folder: null,
+  images: Object.keys(BUILTIN_NAMES).map((id) => ({
+    id, name: BUILTIN_NAMES[id], url: `/stickers/${id}.svg`, aspect: 230 / 250, waves: true,
+    animated: false, custom: false, tags: [DEFAULT_TAG],
+  })),
+  tags: [DEFAULT_TAG],
+};
+const imageInfo = (id) => library.images.find((n) => n.id === id);
+const stickerOf = (id) => config && config.stickers.items.find((s) => s.id === id);
+const aspectOf = (st) => imageInfo(st.image)?.aspect || 230 / 250;
+const disabledImages = () => (config && config.stickers.disabled) || [];
+/// The tags of the images switched on: the ones a random sticker can pick among.
+const activeTags = () => {
+  const off = disabledImages();
+  return [...new Set(library.images.filter((i) => !off.includes(i.id)).flatMap((i) => i.tags))].sort();
+};
+let selectedSticker = null;     // id of the sticker the options below the list apply to
+let stickerDrag = null;         // {id, mode: "move" | "resize", startX, startY, start: sticker}
+let stickerSendTimer = null;
 
+async function loadLibrary() {
+  try { library = await api("GET", "/stickers"); } catch { return; }
+  const hint = $("sticker-folder-hint");
+  hint.hidden = !library.folder;
+  if (library.folder) {
+    hint.textContent = `Add your own images with the gear beside "Stickers" (shown with "Advanced"), ` +
+      `or put image files in ${library.folder} (SVG, PNG, JPEG, WebP or GIF).`;
+  }
+  render();
+}
+
+/// Sends changes to some stickers: {id: {x, y, ...}}.
+function updateStickers(changes) {
+  return patch({ stickers: { update: Object.entries(changes).map(([id, c]) => ({ id: Number(id), ...c })) } });
+}
+
+/// A random image with one of `tags`, switched on, not `current`, preferably not one the other
+/// stickers show (same rule as the server's pick when the camera turns on). "" if there is none.
+function pickRandom(tags, current, avoid) {
+  const off = disabledImages();
+  const ok = library.images.filter((i) => i.id !== current && !off.includes(i.id) && i.tags.some((t) => tags.includes(t)));
+  const fresh = ok.filter((i) => !avoid.includes(i.id));
+  const pool = fresh.length ? fresh : ok;
+  return pool.length ? pool[Math.floor(Math.random() * pool.length)].id : "";
+}
+
+/// Where a new sticker goes: a little further down-right than the last one.
+function newStickerPlace() {
+  const n = config.stickers.items.length;
+  return { x: 0.05 + 0.06 * (n % 8), y: 0.08 + 0.06 * (n % 8), size: 0.3, wave: true };
+}
+const nextStickerId = () => Math.max(0, ...config.stickers.items.map((s) => s.id)) + 1;
+
+async function addSticker(fields) {
+  const id = nextStickerId();
+  const st = { id, ...newStickerPlace(), image: "", random: false, tags: [], ...fields };
+  selectedSticker = id;
+  await patch({ stickers: { enabled: true, items: [...config.stickers.items, st] } });
+}
+
+/// Adds a sticker showing the first image switched on, and opens its settings to choose what it
+/// shows.
+async function addNewSticker() {
+  const off = disabledImages();
+  const first = library.images.find((i) => !off.includes(i.id));
+  await addSticker({ image: first ? first.id : "" });
+  openStickerConfig(selectedSticker);
+}
+
+function removeSticker(id) {
+  const items = config.stickers.items.filter((s) => s.id !== id);
+  if (selectedSticker === id) selectedSticker = items.length ? items[items.length - 1].id : null;
+  if (stickerDialog.open && configuring === id) stickerDialog.close();
+  patch({ stickers: { items } });
+}
+
+/// Turns a tag of a random sticker on or off; picks a new image if the shown one no longer fits.
+function toggleStickerTag(id, tag) {
+  const st = stickerOf(id);
+  if (!st) return;
+  const tags = st.tags.includes(tag) ? st.tags.filter((t) => t !== tag) : [...st.tags, tag];
+  if (!tags.length) { toast("A random sticker needs at least one tag"); return; }
+  const shown = imageInfo(st.image);
+  const fits = shown && shown.tags.some((t) => tags.includes(t)) && !disabledImages().includes(st.image);
+  const change = { tags };
+  if (!fits) {
+    const avoid = config.stickers.items.filter((s) => s.id !== id).map((s) => s.image);
+    change.image = pickRandom(tags, "", avoid);
+  }
+  updateStickers({ [id]: change });
+}
+
+// --- the Stickers field: on/off, adding --------------------------------------------------------
+function renderStickers() {
+  const sts = config.stickers;
+  setPressed("stickers-on", sts.enabled ? "on" : "off");
+  if (!sts.items.some((s) => s.id === selectedSticker)) selectedSticker = null;
+  if (!stickerDrag) placeStickerBoxes();
+  if (stickerDialog.open) renderStickerConfig();
+  if ($("image-manager").open) renderImageManager();
+}
+
+function selectSticker(id) {
+  if (selectedSticker === id) return;
+  selectedSticker = id;
+  placeStickerBoxes();
+}
+
+$("stickers-on").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b) patch({ stickers: { enabled: b.dataset.value === "on" } });
+});
+$("sticker-add").addEventListener("click", addNewSticker);
+
+// --- a sticker's settings (its gear in the preview) ---------------------------------------------
+const stickerDialog = $("sticker-config");
+let configuring = null;      // id of the sticker being set up
+let renderedConfig = "";
+
+async function openStickerConfig(id) {
+  if (!stickerOf(id)) return;
+  // The tags chosen to narrow the images down stay for the same sticker.
+  if (imageFilterFor !== id) { imageFilter.clear(); imageFilterFor = id; }
+  configuring = id;
+  selectSticker(id);
+  renderedConfig = "";
+  renderStickerConfig();
+  if (!stickerDialog.open) stickerDialog.showModal();
+  const sel = $("sticker-images").querySelector('[aria-selected="true"]');
+  (sel || $("sticker-kind").querySelector('[aria-pressed="true"]'))?.focus();
+  sel?.scrollIntoView({ block: "nearest" });
+  await loadLibrary();  // reads the folder again, so new files show up
+}
+
+// "One image": the tags the images are narrowed down to (none: all of them).
+const imageFilter = new Set();
+let imageFilterFor = null;   // the sticker it was chosen for
+
+function renderStickerConfig() {
+  const st = stickerOf(configuring);
+  if (!st) { stickerDialog.close(); return; }
+  const sts = config.stickers;
+  const art = imageInfo(st.image);
+  const n = sts.items.indexOf(st) + 1;
+  $("sticker-config-title").textContent = sts.items.length > 1 ? `Sticker ${n}` : "Sticker";
+  setPressed("sticker-kind", st.random ? "random" : "fixed");
+  $("sticker-random").hidden = !st.random;
+  $("sticker-fixed").hidden = st.random;
+  const signature = JSON.stringify([st.image, st.random, st.tags, library, sts.disabled, [...imageFilter]]);
+  if (signature !== renderedConfig) {
+    renderedConfig = signature;
+    const active = document.activeElement;
+    const focused = active && stickerDialog.contains(active) ? active.dataset.value || active.dataset.tag : null;
+    const focusedPool = active?.closest?.("#sticker-pool") ? active.dataset.id : null;
+    const focusedFilter = active?.dataset?.filter ?? null;
+    // Random: the tags to pick among.
+    const tags = $("sticker-tags");
+    const known = activeTags();
+    tags.replaceChildren(...known.map((t) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "tag";
+      b.dataset.tag = t;
+      b.textContent = t;
+      b.setAttribute("aria-pressed", String(st.tags.includes(t)));
+      return b;
+    }));
+    if (!known.length) tags.textContent = "The images switched on have no tags: add some with the gear beside \"Stickers\".";
+    const pool = library.images.filter((i) => !sts.disabled.includes(i.id) && i.tags.some((t) => st.tags.includes(t)));
+    // Preview of the images it picks from; those just brought in by a tag pop in.
+    const poolList = $("sticker-pool");
+    const before = new Set([...poolList.children].map((li) => li.dataset.id));
+    poolList.replaceChildren(...pool.map((img) => {
+      const li = document.createElement("li");
+      li.dataset.id = img.id;
+      li.role = "option";
+      li.setAttribute("aria-selected", String(img.id === st.image));
+      li.tabIndex = -1;
+      li.classList.toggle("current", img.id === st.image);
+      li.classList.toggle("new", before.size > 0 && !before.has(img.id));
+      li.title = `${img.name} · ${img.tags.join(", ")}${img.id === st.image ? " (showing now)" : ": click to show it now"}`;
+      const pic = document.createElement("img");
+      pic.src = img.url;
+      pic.alt = img.name;
+      li.append(pic);
+      return li;
+    }));
+    // One stop for Tab: the image showing now (else the first); the arrows go through the others.
+    const stop = poolList.querySelector(".current") || poolList.firstElementChild;
+    if (stop) stop.tabIndex = 0;
+    $("sticker-random-hint").textContent = (st.tags.length
+      ? `${pool.length} image${pool.length === 1 ? "" : "s"} to pick from; another one each time the camera turns on.`
+      : "Choose at least one tag.") + (art ? ` Showing now: ${art.name} (choose another above to show it now).` : "");
+    // One image: the images to choose from, narrowed down by tags.
+    const choices = menuImages(st.image);
+    const filterTags = [...new Set(choices.flatMap((i) => i.tags))].sort();
+    for (const t of [...imageFilter]) if (!filterTags.includes(t)) imageFilter.delete(t);
+    const filterButton = (value, text, pressed, label) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "tag";
+      b.dataset.filter = value;
+      b.textContent = text;
+      b.setAttribute("aria-pressed", String(pressed));
+      if (label) b.setAttribute("aria-label", label);
+      return b;
+    };
+    $("sticker-image-tags").replaceChildren(...(filterTags.length ? [
+      filterButton("", "All", !imageFilter.size, "All the images"),
+      ...filterTags.map((t) => filterButton(t, t, imageFilter.has(t))),
+    ] : []));
+    const shownChoices = choices.filter((i) => !imageFilter.size || i.tags.some((t) => imageFilter.has(t)));
+    const empty = $("sticker-images-empty");
+    empty.hidden = shownChoices.length > 0;
+    empty.textContent = "No image with these tags.";
+    const list = $("sticker-images");
+    list.replaceChildren(...shownChoices.map((img) => {
+      const li = document.createElement("li");
+      li.role = "option";
+      li.tabIndex = 0;
+      li.dataset.value = img.id;
+      li.title = img.custom ? `${img.name}: your ${img.animated ? "animation" : "image"} (${img.id})` : `${img.name}: ${BUILTIN_DESCRIPTIONS[img.id] || ""}`;
+      if (img.tags.length) li.title += ` · ${img.tags.join(", ")}`;
+      li.setAttribute("aria-selected", String(img.id === st.image));
+      const pic = document.createElement("img");
+      pic.src = img.url;
+      pic.alt = "";
+      const name = document.createElement("span");
+      name.className = "image-name";
+      name.textContent = img.name;
+      li.append(pic, name);
+      return li;
+    }));
+    if (focusedPool) {
+      [...poolList.children].find((li) => li.dataset.id === focusedPool)?.focus();
+    } else if (focusedFilter !== null) {
+      [...$("sticker-image-tags").children].find((b) => b.dataset.filter === focusedFilter)?.focus();
+    } else if (focused) {
+      const el = [...stickerDialog.querySelectorAll("[data-value], [data-tag]")]
+        .find((e) => (e.dataset.value || e.dataset.tag) === focused);
+      el?.focus();
+    }
+  }
+  $("sticker-wave").checked = st.wave;
+  $("sticker-wave").disabled = !!art && !art.waves && !art.animated && !st.random;
+  $("sticker-wave-label").textContent = art && art.animated ? "Play the animation" : "Beckoning paw";
+  $("sticker-wave").parentElement.title = !art || art.waves ? ""
+    : art.animated ? "Unticked: only the first frame is shown"
+    : "Only the built-in cats and SVGs with a paw rig can beckon";
+  if (!dragging) $("sticker-size").value = st.size;
+  $("sticker-size-value").textContent = `${Math.round($("sticker-size").value * 100)}% of the height`;
+}
+
+/// Makes the sticker show one chosen image, or random images among some tags.
+function setStickerKind(random) {
+  const st = stickerOf(configuring);
+  if (!st || st.random === random) return;
+  if (!random) { updateStickers({ [st.id]: { random: false } }); return; }
+  const active = activeTags();
+  const kept = st.tags.filter((t) => active.includes(t));
+  const tags = kept.length ? kept : active.includes(DEFAULT_TAG) ? [DEFAULT_TAG] : active.slice(0, 1);
+  const shown = imageInfo(st.image);
+  const fits = shown && shown.tags.some((t) => tags.includes(t)) && !disabledImages().includes(st.image);
+  const avoid = config.stickers.items.filter((s) => s.id !== st.id).map((s) => s.image);
+  updateStickers({ [st.id]: { random: true, tags, ...(fits ? {} : { image: pickRandom(tags, "", avoid) }) } });
+}
+
+$("sticker-kind").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b) setStickerKind(b.dataset.value === "random");
+});
+$("sticker-tags").addEventListener("click", (e) => {
+  const t = e.target.closest(".tag");
+  if (t) toggleStickerTag(configuring, t.dataset.tag);
+});
+// "One image": a tag shows only the images with it (several: with any of them); "All" shows all.
+$("sticker-image-tags").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-filter]");
+  if (!b) return;
+  const t = b.dataset.filter;
+  if (!t) imageFilter.clear();
+  else if (imageFilter.has(t)) imageFilter.delete(t);
+  else imageFilter.add(t);
+  renderStickerConfig();
+});
+function chooseStickerImage(li) {
+  if (!li) return;
+  // Choosing an image also shows the stickers.
+  patch({ stickers: { enabled: true, update: [{ id: configuring, image: li.dataset.value }] } });
+}
+/// A grid of images to choose from: click, or arrows then Enter or Space.
+function imageGrid(list, choose) {
+  list.addEventListener("click", (e) => { const o = e.target.closest('[role="option"]'); if (o) choose(o); });
+  list.addEventListener("keydown", (e) => {
+    const opts = [...list.querySelectorAll('[role="option"]')];
+    const i = opts.indexOf(document.activeElement);
+    if (i < 0) return;
+    // Options per row: those on the first one's row.
+    const cols = Math.max(1, opts.filter((o) => o.offsetTop === opts[0].offsetTop).length);
+    const moves = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols, Home: -opts.length, End: opts.length };
+    if (e.key in moves) {
+      e.preventDefault();
+      opts[Math.min(opts.length - 1, Math.max(0, i + moves[e.key]))].focus();
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      choose(opts[i]);
+    }
+  });
+}
+imageGrid($("sticker-images"), chooseStickerImage);
+// A random sticker: the image picked can be changed by hand (the next one is still picked at
+// random when the camera turns off).
+imageGrid($("sticker-pool"), (li) => {
+  patch({ stickers: { enabled: true, update: [{ id: configuring, image: li.dataset.id }] } });
+});
+$("sticker-wave").addEventListener("change", (e) => updateStickers({ [configuring]: { wave: e.target.checked } }));
+(() => {
+  let timer;
+  const el = $("sticker-size");
+  el.addEventListener("input", () => {
+    const st = stickerOf(configuring);
+    if (!st) return;
+    dragging = true;
+    Object.assign(st, clampSticker({ ...st, size: parseFloat(el.value) }));
+    placeStickerBoxes();
+    $("sticker-size-value").textContent = `${Math.round(el.value * 100)}% of the height`;
+    clearTimeout(timer);
+    timer = setTimeout(() => sendSticker(st, false), 60);
+  });
+  el.addEventListener("change", () => {
+    dragging = false;
+    const st = stickerOf(configuring);
+    if (st) sendSticker(st, true);
+  });
+})();
+$("sticker-config-remove").addEventListener("click", () => removeSticker(configuring));
+$("sticker-config-close").addEventListener("click", () => stickerDialog.close());
+stickerDialog.addEventListener("click", (e) => { if (e.target === stickerDialog) stickerDialog.close(); });
+stickerDialog.addEventListener("close", () => {
+  // Back to the sticker's gear, if it's still there.
+  const box = $("sticker-boxes").querySelector(`[data-id="${configuring}"] .box-config`);
+  configuring = null;
+  box?.focus({ preventScroll: true });
+});
+
+// --- adding images: the file chooser and drops --------------------------------------------------
+// Only in the image manager (the gear beside "Stickers"), not when adding a sticker.
+function chooseFiles() {
+  $("sticker-file").click();
+}
+$("sticker-file").addEventListener("change", async (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  await addFiles(files);
+});
+
+/// Adds images to the library, then shows the new ones in the image manager.
+async function addFiles(files) {
+  if (!files.length) return;
+  if (!library.folder) {
+    toast("Your own images need a settings folder (vcam was started without one)");
+    return;
+  }
+  const added = [];
+  for (const file of files) {
+    if (!/^image\/(svg\+xml|png|jpeg|webp|gif)$/.test(file.type) && !/\.(svg|png|jpe?g|webp|gif)$/i.test(file.name)) {
+      toast("Please choose SVG, PNG, JPEG, WebP or GIF images");
+      continue;
+    }
+    try {
+      const n = await api("POST", `/stickers?name=${encodeURIComponent(file.name)}`, file,
+        { "content-type": file.type || "application/octet-stream" });
+      added.push(n.id);
+      toast(`Added ${n.name}`);
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+  await loadLibrary();
+  if (added.length) showAddedImages(added);
+}
+
+/// In the image manager: scrolls to the images just added, makes them pulse, and puts the focus in
+/// the first one's tag field, ready to tag it.
+function showAddedImages(ids) {
+  if (!manager.dialog.open) return;
+  const tiles = [...manager.list.children].filter((li) => ids.includes(li.dataset.value));
+  if (!tiles.length) return;
+  for (const li of tiles) {
+    li.classList.remove("flash");
+    void li.offsetWidth;   // restart the animation
+    li.classList.add("flash");
+    li.addEventListener("animationend", () => li.classList.remove("flash"), { once: true });
+  }
+  tiles[0].scrollIntoView({ block: "nearest", behavior: "smooth" });
+  tiles[0].querySelector(".tag-input")?.focus({ preventScroll: true });
+}
+
+/// Lets `el` take dropped image files.
+function acceptDrops(el) {
+  const isFile = (e) => e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+  el.addEventListener("dragover", (e) => {
+    if (!isFile(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    el.classList.add("dropping");
+  });
+  el.addEventListener("dragleave", (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove("dropping"); });
+  el.addEventListener("drop", (e) => {
+    if (!isFile(e)) return;
+    e.preventDefault();
+    el.classList.remove("dropping");
+    addFiles([...e.dataTransfer.files]);
+  });
+}
+
+/// The images the menu offers: those switched on, and the one shown even if it's switched off.
+function menuImages(current) {
+  const off = disabledImages();
+  return library.images.filter((n) => !off.includes(n.id) || n.id === current);
+}
+
+// --- the boxes in the preview: drag to move, drag the corner to resize -------------------------
 /// The rectangle (in px, relative to the preview container) where the video image is shown.
 function imageRect() {
   const box = preview.parentElement.getBoundingClientRect();
@@ -1490,352 +1987,226 @@ function imageRect() {
   return { left: (box.width - w) / 2, top: (box.height - h) / 2, width: w, height: h };
 }
 
-/// Same clamping as the server: the cat stays fully inside the frame.
-function clampNeko(o) {
+/// Same clamping as the server: the sticker stays fully inside the frame.
+function clampSticker(st) {
   const r = imageRect();
-  const aspect = nekoAspect();
-  const size = Math.min(1, Math.max(0.05, o.size));
-  const wFrac = Math.min(1, (size * r.height * aspect) / r.width);
+  const size = Math.min(1, Math.max(0.05, st.size));
+  const wFrac = Math.min(1, (size * r.height * aspectOf(st)) / r.width);
   return {
     size,
-    x: Math.min(Math.max(0, o.x), Math.max(0, 1 - wFrac)),
-    y: Math.min(Math.max(0, o.y), Math.max(0, 1 - size)),
-    wFrac,
+    x: Math.min(Math.max(0, st.x), Math.max(0, 1 - wFrac)),
+    y: Math.min(Math.max(0, st.y), Math.max(0, 1 - size)),
   };
 }
 
-function placeNekoBox(o) {
-  const box = $("neko-box");
-  const shown = o.enabled && config.features.maneki_neko;
-  box.hidden = !shown;
-  if (!shown) return;
-  const r = imageRect();
-  const c = clampNeko(o);
-  box.style.left = `${r.left + c.x * r.width}px`;
-  box.style.top = `${r.top + c.y * r.height}px`;
-  box.style.width = `${c.wFrac * r.width}px`;
-  box.style.height = `${c.size * r.height}px`;
+function placeStickerBoxes() {
+  const holder = $("sticker-boxes");
+  const sts = config.stickers;
+  const shown = sts.enabled && config.features.stickers ? sts.items : [];
+  const boxes = shown.map((st, i) => {
+    let box = holder.querySelector(`[data-id="${st.id}"]`);
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "sticker-box";
+      box.tabIndex = 0;
+      box.dataset.id = st.id;
+      const grip = document.createElement("div");
+      grip.className = "grip";
+      const tools = document.createElement("div");
+      tools.className = "box-tools";
+      tools.innerHTML = `<button type="button" class="box-config" title="Set up this sticker">
+        <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button><button type="button" class="box-remove" title="Remove this sticker">×</button>`;
+      box.append(grip, tools);
+    }
+    const art = imageInfo(st.image);
+    const what = `Sticker ${i + 1}${art ? ` (${art.name}${st.random ? ", random" : ""})` : ""}`;
+    box.setAttribute("aria-label", `${what}: drag to move, drag the corner to resize, or use the arrow keys ` +
+      "(Shift+arrows to resize); Enter sets it up, Delete removes it");
+    box.querySelector(".box-config").setAttribute("aria-label", `Set up ${what}`);
+    box.querySelector(".box-remove").setAttribute("aria-label", `Remove ${what}`);
+    box.classList.toggle("selected", st.id === selectedSticker);
+    box.style.setProperty("--sticker-img", art ? `url("${art.url}")` : "none");
+    const r = imageRect();
+    const c = clampSticker(st);
+    const wFrac = Math.min(1, (c.size * r.height * aspectOf(st)) / r.width);
+    box.style.left = `${r.left + c.x * r.width}px`;
+    box.style.top = `${r.top + c.y * r.height}px`;
+    box.style.width = `${wFrac * r.width}px`;
+    box.style.height = `${c.size * r.height}px`;
+    return box;
+  });
+  // In the stickers' order, so later ones are on top, like in the video.
+  boxes.forEach((b, i) => { if (holder.children[i] !== b) holder.insertBefore(b, holder.children[i] || null); });
+  while (holder.children.length > boxes.length) holder.lastElementChild.remove();
 }
 
-/// Sends the position/size, at most ~8 times a second while dragging.
-function sendNeko(o, final) {
-  const c = clampNeko(o);
-  const changes = { overlay: { x: +c.x.toFixed(4), y: +c.y.toFixed(4), size: +c.size.toFixed(4) } };
-  clearTimeout(nekoSendTimer);
+/// Sends a sticker's position/size, at most ~8 times a second while dragging.
+function sendSticker(st, final) {
+  const c = clampSticker(st);
+  const changes = { stickers: { update: [{ id: st.id, x: +c.x.toFixed(4), y: +c.y.toFixed(4), size: +c.size.toFixed(4) }] } };
+  clearTimeout(stickerSendTimer);
   if (final) { patch(changes); return; }
-  nekoSendTimer = setTimeout(() => {
+  stickerSendTimer = setTimeout(() => {
     fetch("/api/config", { method: "PATCH", body: JSON.stringify(changes), headers: { "content-type": "application/json" } });
   }, 120);
 }
 
-function nekoStart(e, mode) {
-  if (!config || !config.overlay.enabled) return;
+const boxSticker = (e) => {
+  const box = e.target.closest(".sticker-box");
+  return box ? stickerOf(Number(box.dataset.id)) : null;
+};
+$("sticker-boxes").addEventListener("pointerdown", (e) => {
+  const st = boxSticker(e);
+  if (!st || !config.stickers.enabled) return;
+  if (e.target.closest(".box-tools")) { selectSticker(st.id); return; }  // a click, not a drag
   e.preventDefault();
   e.stopPropagation();
-  nekoDrag = { mode, startX: e.clientX, startY: e.clientY, start: { ...config.overlay } };
-  $("neko-box").classList.add("active");
-  $("neko-box").setPointerCapture(e.pointerId);
-}
-$("neko-box").addEventListener("pointerdown", (e) => nekoStart(e, e.target.id === "neko-grip" ? "resize" : "move"));
-$("neko-box").addEventListener("pointermove", (e) => {
-  if (!nekoDrag) return;
-  const r = imageRect();
-  const dx = (e.clientX - nekoDrag.startX) / r.width;
-  const dy = (e.clientY - nekoDrag.startY) / r.height;
-  const s = nekoDrag.start;
-  const o = nekoDrag.mode === "move"
-    ? { ...s, x: s.x + dx, y: s.y + dy }
-    : { ...s, size: s.size + Math.max(dy, (dx * r.width) / (r.height * nekoAspect())) };
-  config.overlay = { ...config.overlay, ...clampNeko(o) };
-  placeNekoBox(config.overlay);
-  $("neko-size").value = config.overlay.size;
-  $("neko-size-value").textContent = `${Math.round(config.overlay.size * 100)}% of the height`;
-  sendNeko(config.overlay, false);
+  const box = e.target.closest(".sticker-box");
+  selectSticker(st.id);
+  stickerDrag = { id: st.id, mode: e.target.classList.contains("grip") ? "resize" : "move",
+    startX: e.clientX, startY: e.clientY, start: { ...st }, box };
+  box.classList.add("active");
+  box.setPointerCapture(e.pointerId);
+  box.focus({ preventScroll: true });
 });
-function nekoEnd() {
-  if (!nekoDrag) return;
-  nekoDrag = null;
-  $("neko-box").classList.remove("active");
-  sendNeko(config.overlay, true);
+$("sticker-boxes").addEventListener("pointermove", (e) => {
+  if (!stickerDrag) return;
+  const st = stickerOf(stickerDrag.id);
+  if (!st) return;
+  const r = imageRect();
+  const dx = (e.clientX - stickerDrag.startX) / r.width;
+  const dy = (e.clientY - stickerDrag.startY) / r.height;
+  const s0 = stickerDrag.start;
+  const moved = stickerDrag.mode === "move"
+    ? { ...s0, x: s0.x + dx, y: s0.y + dy }
+    : { ...s0, size: s0.size + Math.max(dy, (dx * r.width) / (r.height * aspectOf(s0))) };
+  Object.assign(st, clampSticker(moved));
+  placeStickerBoxes();
+  if (st.id === configuring) {
+    $("sticker-size").value = st.size;
+    $("sticker-size-value").textContent = `${Math.round(st.size * 100)}% of the height`;
+  }
+  sendSticker(st, false);
+});
+function stickerDragEnd() {
+  if (!stickerDrag) return;
+  const { id, box } = stickerDrag;
+  stickerDrag = null;
+  box.classList.remove("active");
+  const st = stickerOf(id);
+  if (st) sendSticker(st, true);
 }
-$("neko-box").addEventListener("pointerup", nekoEnd);
-$("neko-box").addEventListener("pointercancel", nekoEnd);
-$("neko-box").addEventListener("keydown", (e) => {
+$("sticker-boxes").addEventListener("pointerup", stickerDragEnd);
+$("sticker-boxes").addEventListener("pointercancel", stickerDragEnd);
+$("sticker-boxes").addEventListener("focusin", (e) => { const st = boxSticker(e); if (st) selectSticker(st.id); });
+$("sticker-boxes").addEventListener("click", (e) => {
+  const st = boxSticker(e);
+  if (!st) return;
+  if (e.target.closest(".box-config")) openStickerConfig(st.id);
+  else if (e.target.closest(".box-remove")) removeSticker(st.id);
+});
+$("sticker-boxes").addEventListener("keydown", (e) => {
+  if (e.target.closest(".box-tools")) return;   // the buttons handle their own keys
+  const target = boxSticker(e);
+  if (target && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openStickerConfig(target.id); return; }
+  if (target && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); removeSticker(target.id); return; }
   const step = 0.01;
   const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
-  if (!d || !config) return;
+  const st = boxSticker(e);
+  if (!d || !st) return;
   e.preventDefault();
-  const o = config.overlay;
-  const next = e.shiftKey ? { ...o, size: o.size - d[1] + d[0] } : { ...o, x: o.x + d[0], y: o.y + d[1] };
-  config.overlay = { ...o, ...clampNeko(next) };
+  const next = e.shiftKey ? { ...st, size: st.size - d[1] + d[0] } : { ...st, x: st.x + d[0], y: st.y + d[1] };
+  Object.assign(st, clampSticker(next));
   render();
-  sendNeko(config.overlay, true);
+  sendSticker(st, true);
 });
-// --- maneki-neko style picker: a button showing the selected cat, opening a list of all cats ---
-const NEKO_LABELS = {
-  classic: "Classic", kuro: "Kuro", kin: "Kin", sakura: "Sakura", chibi: "Chibi", neon: "Neon",
-  pixel: "Pixel", ukiyo: "Ukiyo-e", cyber: "Cyber", spooky: "Spooky", watercolor: "Watercolor",
-  steampunk: "Steampunk",
-};
-const NEKO_DESCRIPTIONS = {
-  classic: "white calico", kuro: "black cat, gold lines", kin: "all gold",
-  sakura: "pink, cherry blossom", chibi: "round, big eyes", neon: "glowing outlines",
-  pixel: "8-bit pixel art", ukiyo: "vintage woodblock print", cyber: "chrome cyborg, visor",
-  spooky: "stitched, striped, big eyes", watercolor: "soft paint washes",
-  steampunk: "goggles, brass gears",
-};
-// Styles from /api/nekos: the built-in cats, then the images in the user's folder.
-let nekos = { folder: null, styles: Object.keys(NEKO_LABELS).map((id) => ({
-  id, name: NEKO_LABELS[id], url: `/nekos/${id}.svg`, aspect: 230 / 250, waves: true, custom: false,
-})) };
-const nekoInfo = (id) => nekos.styles.find((n) => n.id === id);
-const nekoAspect = () => (config && nekoInfo(config.overlay.style)?.aspect) || 230 / 250;
+window.addEventListener("resize", () => config && placeStickerBoxes());
+preview.addEventListener("load", () => config && !stickerDrag && placeStickerBoxes());
 
-async function loadNekos() {
-  try { nekos = await api("GET", "/nekos"); } catch { return; }
-  const hint = $("neko-folder-hint");
-  hint.hidden = !nekos.folder;
-  if (nekos.folder) {
-    hint.textContent = `Add your own cats by dropping an image on the cat button, or with the gear ` +
-      `button shown with "Advanced" (SVG, PNG, JPEG, WebP or GIF), or put image files in ${nekos.folder}.`;
-  }
-  render();
-}
-
-const picker = {
-  button: $("neko-picker-button"),
-  list: $("neko-picker-list"),
-  focused: 0,
-  get options() { return [...this.list.querySelectorAll('[role="option"]')]; },
-};
-
-let renderedNekos = "";
-/// The cats the menu offers: those switched on, and the one shown even if it's switched off.
-function menuNekos(current) {
-  const disabled = (config && config.overlay.disabled) || [];
-  return nekos.styles.filter((n) => !disabled.includes(n.id) || n.id === current);
-}
-function renderNekoStyle(current) {
-  const shown = menuNekos(current);
-  const signature = JSON.stringify(shown);
-  if (signature !== renderedNekos) {
-    renderedNekos = signature;
-    picker.list.replaceChildren(...shown.map((n, i) => {
-      const li = document.createElement("li");
-      li.role = "option";
-      // Built-in ids are safe in an element id; user file names may not be.
-      li.id = n.custom ? `neko-opt-custom-${i}` : `neko-opt-${n.id}`;
-      li.dataset.value = n.id;
-      li.title = n.custom ? `${n.name}: your ${n.animated ? "animation" : "image"} (${n.id})` : `${n.name}: ${NEKO_DESCRIPTIONS[n.id] || ""}`;
-      const img = document.createElement("img");
-      img.src = n.url;
-      img.alt = "";
-      const name = document.createElement("span");
-      name.className = "neko-name";
-      name.textContent = n.name;
-      li.append(img, name);
-      return li;
-    }));
-    // Rebuilt while open: keep the keyboard focus.
-    if (!picker.list.hidden && picker.options.length) focusOption(Math.min(picker.focused, picker.options.length - 1));
-  }
-  for (const o of picker.options) o.setAttribute("aria-selected", String(o.dataset.value === current));
-  const art = nekoInfo(current);
-  $("neko-picker-img").src = art ? art.url : "";
-  picker.button.setAttribute("aria-label", `Maneki-neko style: ${art ? art.name : current}`);
-}
-
-function focusOption(i) {
-  const opts = picker.options;
-  picker.focused = (i + opts.length) % opts.length;
-  opts.forEach((o, k) => o.classList.toggle("focused", k === picker.focused));
-  picker.list.setAttribute("aria-activedescendant", opts[picker.focused].id);
-  // Keep it in view by scrolling the list only (scrollIntoView would also scroll the page).
-  const o = opts[picker.focused], l = picker.list, pad = 8;
-  if (o.offsetTop - pad < l.scrollTop) l.scrollTop = o.offsetTop - pad;
-  else if (o.offsetTop + o.offsetHeight + pad > l.scrollTop + l.clientHeight) {
-    l.scrollTop = o.offsetTop + o.offsetHeight + pad - l.clientHeight;
-  }
-}
-
-// The mouse wheel scrolls the list one row of cats per notch.
-let pickerRow = null;   // the row being scrolled to, while a scroll is under way
-picker.list.addEventListener("wheel", (e) => {
-  if (!e.deltaY || e.ctrlKey) return;
-  e.preventDefault();
-  const opts = picker.options;
-  const step = opts.length > 3 ? opts[3].offsetTop - opts[0].offsetTop : 1;
-  const rows = Math.max(0, Math.round((picker.list.scrollHeight - picker.list.clientHeight) / step));
-  const from = pickerRow ?? Math.round(picker.list.scrollTop / step);
-  pickerRow = Math.min(rows, Math.max(0, from + Math.sign(e.deltaY)));
-  picker.list.scrollTo({ top: pickerRow * step, behavior: "smooth" });
-}, { passive: false });
-picker.list.addEventListener("scrollend", () => { pickerRow = null; });
-
-function openPicker() {
-  picker.list.hidden = false;
-  picker.button.setAttribute("aria-expanded", "true");
-  placePicker();
-  const sel = picker.options.findIndex((o) => o.getAttribute("aria-selected") === "true");
-  focusOption(Math.max(0, sel));
-  picker.list.focus();
-}
-
-/// Opens the list upwards when it doesn't fit below the button but does (or fits better) above,
-/// so it never runs past the bottom of the window.
-function placePicker() {
-  const b = picker.button.getBoundingClientRect();
-  const need = picker.list.offsetHeight + 6 + 8;
-  const below = innerHeight - b.bottom, above = b.top;
-  picker.list.classList.toggle("above", need > below && above > below);
-}
-window.addEventListener("resize", () => { if (!picker.list.hidden) placePicker(); });
-
-function closePicker(refocus) {
-  if (picker.list.hidden) return;
-  picker.list.hidden = true;
-  picker.button.setAttribute("aria-expanded", "false");
-  if (refocus) picker.button.focus();
-}
-
-function chooseStyle(st) {
-  closePicker(true);
-  renderNekoStyle(st);
-  patch({ overlay: { style: st, enabled: true } }); // picking a cat also shows it
-}
-
-// Opening the list reads the folder again, so new images show up.
-async function openPickerFresh() {
-  openPicker();
-  await loadNekos();
-  if (!picker.list.hidden) openPicker();
-}
-picker.button.addEventListener("click", () => (picker.list.hidden ? openPickerFresh() : closePicker(true)));
-picker.button.addEventListener("keydown", (e) => {
-  if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) { e.preventDefault(); openPickerFresh(); }
-});
-function activate(o) {
-  chooseStyle(o.dataset.value);
-}
-
-async function deleteNeko(id) {
-  const n = nekoInfo(id);
-  if (!n || !n.custom || !confirm(`Delete "${n.name}"? The file ${id} is removed from ${nekos.folder}.`)) return;
-  try {
-    config = await api("DELETE", `/nekos/${encodeURIComponent(id)}`);
-    toast(`Deleted ${n.name}`);
-  } catch (e) {
-    toast(e.message);
-  }
-  await loadNekos();
-}
-
-$("neko-file").addEventListener("change", (e) => {
-  const file = e.target.files[0];
-  e.target.value = "";
-  addNeko(file, false);
-});
-/// Adds an image to the user's cats; `show` also makes it the cat shown.
-async function addNeko(file, show) {
-  if (!file) return;
-  if (!nekos.folder) {
-    toast("Your own cats need a settings folder (vcam was started without one)");
-    return;
-  }
-  if (!/^image\/(svg\+xml|png|jpeg|webp|gif)$/.test(file.type) && !/\.(svg|png|jpe?g|webp|gif)$/i.test(file.name)) {
-    toast("Please drop an SVG, PNG, JPEG, WebP or GIF image");
-    return;
-  }
-  try {
-    const n = await api("POST", `/nekos?name=${encodeURIComponent(file.name)}`, file,
-      { "content-type": file.type || "application/octet-stream" });
-    await loadNekos();
-    if (show) chooseStyle(n.id);
-    toast(`Added ${n.name}`);
-  } catch (err) {
-    toast(err.message);
-  }
-}
-// Dropping an image on the cat button adds it as a new cat.
-{
-  const btn = picker.button;
-  const isFile = (e) => e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
-  btn.addEventListener("dragenter", (e) => { if (isFile(e)) { e.preventDefault(); btn.classList.add("dropping"); } });
-  btn.addEventListener("dragover", (e) => {
-    if (!isFile(e)) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
-    btn.classList.add("dropping");
-  });
-  btn.addEventListener("dragleave", () => btn.classList.remove("dropping"));
-  btn.addEventListener("drop", (e) => {
-    if (!isFile(e)) return;
-    e.preventDefault();
-    btn.classList.remove("dropping");
-    addNeko(e.dataTransfer.files[0], true);
-  });
-  btn.title = "Choose the cat, or drop an image here to add your own";
-}
-
-picker.list.addEventListener("click", (e) => {
-  const o = e.target.closest('[role="option"]');
-  if (o) activate(o);
-});
-picker.list.addEventListener("keydown", (e) => {
-  const cols = 3;
-  const moves = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols };
-  if (e.key in moves) { e.preventDefault(); focusOption(picker.focused + moves[e.key]); }
-  else if (e.key === "Home") { e.preventDefault(); focusOption(0); }
-  else if (e.key === "End") { e.preventDefault(); focusOption(picker.options.length - 1); }
-  else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activate(picker.options[picker.focused]); }
-  else if (e.key === "Escape" || e.key === "Tab") { closePicker(e.key === "Escape"); }
-});
-
-// --- the cat manager (gear button): switch any cat on or off, add or delete your own ----------
-const manager = { dialog: $("neko-manager"), list: $("neko-manager-list") };
+// --- the image manager (gear button): tags, switched on or off, adding and deleting ------------
+const manager = { dialog: $("image-manager"), list: $("image-manager-list") };
 let renderedManager = "";
 
-function renderNekoManager() {
-  const ov = config.overlay;
-  const disabled = ov.disabled || [];
-  const on = nekos.styles.filter((n) => !disabled.includes(n.id));
-  const signature = JSON.stringify([nekos, disabled, ov.style]);
+function renderImageManager() {
+  const sts = config.stickers;
+  const disabled = sts.disabled || [];
+  const on = library.images.filter((n) => !disabled.includes(n.id));
+  const shown = sts.items.map((s) => s.image);
+  const signature = JSON.stringify([library, disabled, shown]);
   if (signature === renderedManager) return;
   renderedManager = signature;
-  const focused = document.activeElement && manager.list.contains(document.activeElement)
-    ? [document.activeElement.closest("li")?.dataset.value, document.activeElement.className] : null;
-  manager.list.replaceChildren(...nekos.styles.map((n) => {
+  const active = document.activeElement;
+  const focused = active && manager.list.contains(active)
+    ? [active.closest("li")?.dataset.value, active.dataset.role] : null;
+  manager.list.replaceChildren(...library.images.map((n) => {
     const off = disabled.includes(n.id);
     const li = document.createElement("li");
-    li.className = "neko-item";
+    li.className = "image-item";
     li.classList.toggle("off", off);
-    li.classList.toggle("current", n.id === ov.style);
+    li.classList.toggle("shown", shown.includes(n.id));
     li.dataset.value = n.id;
     const label = document.createElement("label");
-    label.title = n.custom ? `Your ${n.animated ? "animation" : "image"} ${n.id}` : NEKO_DESCRIPTIONS[n.id] || "";
-    if (n.id === ov.style) label.title += " (the cat shown)";
+    label.title = n.custom ? `Your ${n.animated ? "animation" : "image"} ${n.id}` : BUILTIN_DESCRIPTIONS[n.id] || "";
+    if (shown.includes(n.id)) label.title += " (shown by a sticker)";
     const img = document.createElement("img");
     img.src = n.url;
     img.alt = "";
     const name = document.createElement("span");
-    name.className = "neko-name";
+    name.className = "image-name";
     name.textContent = n.name;
     const state = document.createElement("span");
-    state.className = "neko-state";
+    state.className = "image-state";
     const box = document.createElement("input");
     box.type = "checkbox";
-    box.className = "neko-on";
+    box.className = "image-on";
+    box.dataset.role = "on";
     box.checked = !off;
-    // At least one cat stays on.
+    // At least one image stays on.
     box.disabled = !off && on.length <= 1;
     box.setAttribute("aria-label", `${n.name} switched on`);
     state.append(box, off ? "Off" : "On");
     label.append(img, name, state);
-    li.append(label);
+    const tags = document.createElement("div");
+    tags.className = "tags";
+    tags.setAttribute("role", "group");
+    tags.setAttribute("aria-label", `Tags of ${n.name}`);
+    for (const t of n.tags) {
+      const chip = document.createElement("span");
+      chip.className = "tag chip";
+      chip.append(t);
+      const x = document.createElement("button");
+      x.type = "button";
+      x.dataset.tag = t;
+      x.dataset.role = `untag-${t}`;
+      x.textContent = "×";
+      x.title = `Remove the tag "${t}"`;
+      x.setAttribute("aria-label", `Remove the tag ${t} from ${n.name}`);
+      chip.append(x);
+      tags.append(chip);
+    }
+    const input = document.createElement("input");
+    input.className = "tag-input";
+    input.dataset.role = "tag-input";
+    input.placeholder = "+ tag";
+    input.setAttribute("aria-describedby", "tag-suggest-help");
+    input.setAttribute("aria-label", `Add a tag to ${n.name}`);
+    input.maxLength = 40;
+    tags.append(input);
+    const move = document.createElement("button");
+    move.type = "button";
+    move.className = "image-move";
+    move.dataset.role = "move";
+    move.textContent = "⋮⋮";
+    move.title = "Drag to move it, or use the arrow keys";
+    move.setAttribute("aria-label", `Move ${n.name}: left and right arrows, Home or End`);
+    move.addEventListener("pointerdown", () => { li.draggable = true; });
+    li.append(move, label, tags);
     if (n.custom) {
       const del = document.createElement("button");
       del.type = "button";
-      del.className = "neko-del";
+      del.className = "image-del";
+      del.dataset.role = "delete";
       del.textContent = "×";
       del.title = `Delete ${n.name}`;
       del.setAttribute("aria-label", `Delete ${n.name}`);
@@ -1843,119 +2214,293 @@ function renderNekoManager() {
     }
     return li;
   }));
-  if (nekos.folder) {
+  if (library.folder) {
     const li = document.createElement("li");
     const add = document.createElement("button");
     add.type = "button";
-    add.className = "neko-add-tile";
-    add.title = "Add your own image (SVG, PNG, JPEG, WebP or GIF), or drop it here";
+    add.className = "image-add-tile";
+    add.dataset.role = "add";
+    add.title = "Add your own images (SVG, PNG, JPEG, WebP or GIF), or drop them here";
     const plus = document.createElement("span");
     plus.className = "plus";
     plus.textContent = "+";
     plus.setAttribute("aria-hidden", "true");
-    add.append(plus, "Add an image…");
+    add.append(plus, "Add images…");
     li.append(add);
     manager.list.append(li);
   }
   // Keep the keyboard focus on the same control across rebuilds.
   if (focused) {
     const li = [...manager.list.children].find((l) => l.dataset.value === focused[0]);
-    const el = li ? li.querySelector(focused[1] === "neko-del" ? ".neko-del" : "input") : manager.list.querySelector(".neko-add-tile");
-    (el || manager.list.querySelector("input"))?.focus();
+    const el = li ? li.querySelector(`[data-role="${focused[1]}"]`) || li.querySelector(".tag-input")
+      : manager.list.querySelector(".image-add-tile");
+    el?.focus();
   }
-  const folder = $("neko-manager-folder");
-  folder.hidden = !nekos.folder;
-  if (nekos.folder) folder.textContent = `Your images are kept in ${nekos.folder}: you can also copy files there.`;
-  $("neko-manager-all").disabled = !disabled.length;
+  const folder = $("image-manager-folder");
+  folder.hidden = !library.folder;
+  if (library.folder) folder.textContent = `Your images are kept in ${library.folder}: you can also copy files there.`;
+  $("image-manager-all").disabled = !disabled.length;
 }
 
-/// Switches a cat on or off. Switching off the cat shown moves to the first one still on.
-function setNekoOn(id, on) {
-  const ov = config.overlay;
-  const disabled = (ov.disabled || []).filter((x) => x !== id);
+/// Switches an image on or off. Stickers showing an image switched off keep it until another is
+/// chosen (or picked at random).
+function setImageOn(id, on) {
+  const disabled = disabledImages().filter((x) => x !== id);
   if (!on) disabled.push(id);
-  const change = { disabled };
-  if (disabled.includes(ov.style)) {
-    const first = nekos.styles.find((n) => !disabled.includes(n.id));
-    if (!first) return;
-    change.style = first.id;
-  }
-  patch({ overlay: change });
+  patch({ stickers: { disabled } });
 }
 
-async function openNekoManager() {
-  if (!config) return;
-  closePicker(false);
-  renderedManager = "";
-  renderNekoManager();
-  manager.dialog.showModal();
-  await loadNekos();  // reads the folder again, so new files show up
+function setImageTags(id, tags) {
+  return patch({ stickers: { tags: { [id]: tags } } });
 }
-$("neko-manage").addEventListener("click", openNekoManager);
-$("neko-manager-close").addEventListener("click", () => manager.dialog.close());
-$("neko-manager-all").addEventListener("click", () => patch({ overlay: { disabled: [] } }));
-manager.dialog.addEventListener("close", () => $("neko-manage").focus());
+
+async function deleteImage(id) {
+  const n = imageInfo(id);
+  if (!n || !n.custom || !confirm(`Delete "${n.name}"? The file ${id} is removed from ${library.folder}.`)) return;
+  try {
+    config = await api("DELETE", `/stickers/${encodeURIComponent(id)}`);
+    toast(`Deleted ${n.name}`);
+  } catch (e) {
+    toast(e.message);
+  }
+  await loadLibrary();
+}
+
+async function openImageManager() {
+  if (!config) return;
+  renderedManager = "";
+  renderImageManager();
+  manager.dialog.showModal();
+  await loadLibrary();  // reads the folder again, so new files show up
+}
+$("sticker-manage").addEventListener("click", openImageManager);
+$("image-manager-close").addEventListener("click", () => manager.dialog.close());
+$("image-manager-all").addEventListener("click", () => patch({ stickers: { disabled: [] } }));
+manager.dialog.addEventListener("close", () => $("sticker-manage").focus());
 // A click on the backdrop closes it.
 manager.dialog.addEventListener("click", (e) => { if (e.target === manager.dialog) manager.dialog.close(); });
 manager.list.addEventListener("change", (e) => {
-  if (!e.target.matches(".neko-on")) return;
-  setNekoOn(e.target.closest("li").dataset.value, e.target.checked);
+  if (!e.target.matches(".image-on")) return;
+  setImageOn(e.target.closest("li").dataset.value, e.target.checked);
 });
 manager.list.addEventListener("click", (e) => {
-  const del = e.target.closest(".neko-del");
-  if (del) { deleteNeko(del.parentElement.dataset.value); return; }
-  if (e.target.closest(".neko-add-tile")) $("neko-file").click();
+  const li = e.target.closest(".image-item");
+  if (e.target.closest(".image-del")) { deleteImage(li.dataset.value); return; }
+  const untag = e.target.closest(".tag.chip button");
+  if (untag) {
+    const n = imageInfo(li.dataset.value);
+    setImageTags(n.id, n.tags.filter((t) => t !== untag.dataset.tag)).then(() => loadLibrary());
+    return;
+  }
+  if (e.target.closest(".image-add-tile")) chooseFiles();
+});
+async function addImageTag(id, tag) {
+  const n = imageInfo(id);
+  if (!n || !tag || n.tags.includes(tag)) return;
+  await setImageTags(n.id, [...n.tags, tag]);
+  await loadLibrary();
+}
+function addTagFrom(input) {
+  const tag = input.value.trim().replace(/\s+/g, " ").toLowerCase();
+  input.value = "";
+  return addImageTag(input.closest("li").dataset.value, tag);
+}
+
+/// Shows, under an image's tags, the existing tags it doesn't have yet that match what's typed
+/// (those starting with it first).
+function showTagSuggestions(input) {
+  const li = input.closest(".image-item");
+  const n = imageInfo(li.dataset.value);
+  if (!n) return;
+  let box = li.querySelector(".tag-suggestions");
+  if (!box) {
+    box = document.createElement("div");
+    box.className = "tag-suggestions";
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", `Existing tags to add to ${n.name}`);
+    li.querySelector(".tags").after(box);
+  }
+  const q = input.value.trim().replace(/\s+/g, " ").toLowerCase();
+  const matches = library.tags
+    .filter((t) => !n.tags.includes(t) && t.includes(q))
+    .sort((a, b) => Number(b.startsWith(q)) - Number(a.startsWith(q)) || a.localeCompare(b))
+    .slice(0, 8);
+  box.replaceChildren(...matches.map((t) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "tag suggest";
+    b.dataset.suggest = t;
+    b.dataset.role = `suggest-${t}`;
+    b.textContent = t;
+    b.title = `Add the tag "${t}"`;
+    return b;
+  }));
+  box.hidden = !matches.length;
+}
+const inTagEntry = (li, el) => !!el && li.contains(el) && !!el.closest(".tag-input, .tag-suggestions");
+
+manager.list.addEventListener("focusin", (e) => { if (e.target.matches(".tag-input")) showTagSuggestions(e.target); });
+manager.list.addEventListener("input", (e) => { if (e.target.matches(".tag-input")) showTagSuggestions(e.target); });
+// Clicking a suggestion keeps the focus in the field.
+manager.list.addEventListener("pointerdown", (e) => { if (e.target.closest(".tag.suggest")) e.preventDefault(); });
+manager.list.addEventListener("click", (e) => {
+  const sug = e.target.closest(".tag.suggest");
+  if (!sug) return;
+  const li = sug.closest(".image-item");
+  li.querySelector(".tag-input").value = "";
+  addImageTag(li.dataset.value, sug.dataset.suggest);
 });
 manager.list.addEventListener("keydown", (e) => {
-  const li = e.target.closest(".neko-item");
-  if (li && (e.key === "Delete" || e.key === "Backspace") && li.querySelector(".neko-del")) {
+  if (e.target.matches(".tag-input")) {
+    if (e.key === "Enter" || e.key === ",") { e.preventDefault(); addTagFrom(e.target); }
+    else if (e.key === "ArrowDown") {
+      const first = e.target.closest("li").querySelector(".tag.suggest");
+      if (first) { e.preventDefault(); first.focus(); }
+    }
+    else if (e.key === "Backspace" && !e.target.value) {
+      // Backspace in an empty field takes off the last tag.
+      const n = imageInfo(e.target.closest("li").dataset.value);
+      if (n && n.tags.length) {
+        e.preventDefault();
+        setImageTags(n.id, n.tags.slice(0, -1)).then(() => loadLibrary());
+      }
+    }
+    return;
+  }
+  if (e.target.matches(".tag.suggest")) {
+    const all = [...e.target.parentElement.children];
+    const i = all.indexOf(e.target);
+    const input = e.target.closest("li").querySelector(".tag-input");
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      input.value = "";
+      addImageTag(e.target.closest("li").dataset.value, e.target.dataset.suggest);
+    } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      all[Math.min(all.length - 1, Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1)))].focus();
+    } else if (e.key === "ArrowUp" || e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();   // Escape: back to the field, the dialog stays open
+      input.focus();
+    }
+    return;
+  }
+  const li = e.target.closest(".image-item");
+  if (li && (e.key === "Delete" || e.key === "Backspace") && li.querySelector(".image-del")) {
     e.preventDefault();
-    deleteNeko(li.dataset.value);
+    deleteImage(li.dataset.value);
   }
 });
-// Dropping images on the list adds them.
-{
-  const isFile = (e) => e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
-  manager.list.addEventListener("dragover", (e) => {
-    if (!isFile(e) || !nekos.folder) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
-    manager.list.classList.add("dropping");
-  });
-  manager.list.addEventListener("dragleave", (e) => {
-    if (!manager.list.contains(e.relatedTarget)) manager.list.classList.remove("dropping");
-  });
-  manager.list.addEventListener("drop", async (e) => {
-    if (!isFile(e)) return;
-    e.preventDefault();
-    manager.list.classList.remove("dropping");
-    for (const f of e.dataTransfer.files) await addNeko(f, false);
-  });
+// Leaving the field (not for its suggestions): a tag typed is added, the suggestions go away.
+manager.list.addEventListener("focusout", (e) => {
+  const li = e.target.closest(".image-item");
+  if (!li || !e.target.closest(".tag-input, .tag-suggestions") || inTagEntry(li, e.relatedTarget)) return;
+  li.querySelector(".tag-suggestions")?.remove();
+  const input = li.querySelector(".tag-input");
+  if (input && input.value.trim()) addTagFrom(input);
+});
+// Reordering: drag a tile by its handle, or press the arrow keys on it (Alt+arrows anywhere in it).
+let imageDrag = null;   // the id of the image being dragged
+/// Moves an image to `index` in the list, and saves the new order.
+async function moveImage(id, index) {
+  const ids = library.images.map((n) => n.id);
+  const from = ids.indexOf(id);
+  index = Math.max(0, Math.min(ids.length - 1, index));
+  if (from < 0 || from === index) return;
+  ids.splice(index, 0, ...ids.splice(from, 1));
+  // Shown at once; the server's list follows.
+  library = { ...library, images: ids.map((x) => imageInfo(x)) };
+  render();
+  await patch({ stickers: { order: ids } });
+  await loadLibrary();
 }
-document.addEventListener("pointerdown", (e) => {
-  if (!$("neko-picker").contains(e.target)) closePicker(false);
+function clearImageDropMarks() {
+  for (const el of manager.list.querySelectorAll(".drop-before, .drop-after")) {
+    el.classList.remove("drop-before", "drop-after");
+    delete el.dataset.where;
+  }
+}
+manager.list.addEventListener("pointerup", (e) => {
+  const li = e.target.closest(".image-item");
+  if (li && imageDrag === null) li.draggable = false;
 });
-$("neko").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (b) patch({ overlay: { enabled: b.dataset.value === "on" } });
+manager.list.addEventListener("dragstart", (e) => {
+  const li = e.target.closest?.(".image-item");
+  if (!li || !li.draggable) return;
+  imageDrag = li.dataset.value;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("application/x-vcam-image", imageDrag);
+  requestAnimationFrame(() => li.classList.add("dragging"));
 });
-$("neko-wave").addEventListener("change", (e) => patch({ overlay: { wave: e.target.checked } }));
-$("neko-random").addEventListener("change", (e) => patch({ overlay: { random: e.target.checked } }));
-(() => {
-  let timer;
-  const el = $("neko-size");
-  el.addEventListener("input", () => {
-    dragging = true;
-    config.overlay = { ...config.overlay, ...clampNeko({ ...config.overlay, size: parseFloat(el.value) }) };
-    placeNekoBox(config.overlay);
-    $("neko-size-value").textContent = `${Math.round(el.value * 100)}% of the height`;
-    clearTimeout(timer);
-    timer = setTimeout(() => sendNeko(config.overlay, false), 60);
-  });
-  el.addEventListener("change", () => { dragging = false; sendNeko(config.overlay, true); });
-})();
-window.addEventListener("resize", () => config && placeNekoBox(config.overlay));
-preview.addEventListener("load", () => config && !nekoDrag && placeNekoBox(config.overlay));
+manager.list.addEventListener("dragend", (e) => {
+  const li = e.target.closest?.(".image-item");
+  if (li) {
+    li.draggable = false;
+    li.classList.remove("dragging");
+  }
+  imageDrag = null;
+  clearImageDropMarks();
+});
+/// The tile nearest to a point: in the row under it (or the nearest row), then the nearest one
+/// in that row. So the gaps and the edges of a row count too, such as the start of the first row.
+function nearestImageTile(x, y) {
+  let best = null, score = Infinity;
+  for (const li of manager.list.querySelectorAll(".image-item")) {
+    const r = li.getBoundingClientRect();
+    const dy = Math.max(0, r.top - y, y - r.bottom), dx = Math.max(0, r.left - x, x - r.right);
+    const d = dy * 1e4 + dx;
+    if (d < score) { score = d; best = li; }
+  }
+  return best;
+}
+// Over the whole window, so that dropping beside the list (left of its first column) works too.
+manager.dialog.addEventListener("dragover", (e) => {
+  if (imageDrag === null) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "move";
+  const li = nearestImageTile(e.clientX, e.clientY);
+  if (!li || li.dataset.value === imageDrag) { clearImageDropMarks(); return; }
+  const r = li.getBoundingClientRect();
+  const where = e.clientX - r.left < r.width / 2 ? "before" : "after";
+  if (li.dataset.where === where) return;
+  clearImageDropMarks();
+  li.classList.add(`drop-${where}`);
+  li.dataset.where = where;
+});
+manager.dialog.addEventListener("drop", (e) => {
+  if (imageDrag === null) return;
+  e.preventDefault();
+  const target = manager.list.querySelector("[data-where]");
+  const id = imageDrag, after = target?.dataset.where === "after";
+  clearImageDropMarks();
+  if (!target) return;
+  const ids = library.images.map((n) => n.id);
+  const from = ids.indexOf(id);
+  let to = ids.indexOf(target.dataset.value) + (after ? 1 : 0);
+  if (from < to) to--;   // the dragged tile leaves its place first
+  moveImage(id, to);
+});
+manager.list.addEventListener("keydown", (e) => {
+  const li = e.target.closest(".image-item");
+  if (!li) return;
+  const onHandle = e.target.matches(".image-move");
+  const keys = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
+  const i = library.images.findIndex((n) => n.id === li.dataset.value);
+  let to = null;
+  if (e.key in keys && (onHandle || (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")))) {
+    to = i + keys[e.key];
+  } else if (onHandle && e.key === "Home") {
+    to = 0;
+  } else if (onHandle && e.key === "End") {
+    to = library.images.length - 1;
+  }
+  if (to === null) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (!onHandle) li.querySelector(".image-move").focus();
+  moveImage(li.dataset.value, to);
+}, true);
+acceptDrops(manager.list);
 
 // --- devices --------------------------------------------------------------------------------
 let devices = { cameras: [], outputs: [] };
@@ -2210,7 +2755,7 @@ function setPreview(on) {
     $("preview-overlay").textContent = "Preview off: this page doesn't use the camera.";
     $("preview-overlay").hidden = false;
   }
-  if (config) placeNekoBox(config.overlay);
+  if (config) placeStickerBoxes();
 }
 $("preview-on").addEventListener("change", (e) => setPreview(e.target.checked));
 
@@ -2252,7 +2797,7 @@ setupFold("preview-card", "preview-title", "preview-body", "vcam.fold.preview", 
   } else if (!open) {
     clearTimeout(previewTimer);
   }
-  if (open && config) placeNekoBox(config.overlay);
+  if (open && config) placeStickerBoxes();
 });
 setupFold("devices-card", "devices-title", "devices-body", "vcam.fold.devices", false);
 
@@ -2360,7 +2905,7 @@ favsKey = null;
 if (favorites.length) renderFavorites();
 
 // Opened as an app window (vcam's tray icon, vcam --open-settings): fit the window to the page's
-// full width, and to its height down to the maneki-neko settings, within maxAppWindow(). Once
+// full width, and to its height down to the stickers' settings, within maxAppWindow(). Once
 // per window, so a reload doesn't undo the user's own resizing.
 const appWindow = matchMedia("(display-mode: standalone)").matches;
 
@@ -2383,7 +2928,7 @@ const FLAGS = [
   ["blur", "Background blur", "The Blur mode."],
   ["background_image", "Background image", "The Image mode: an image, animation or video behind you."],
   ["background_links", "Backgrounds from a link", "Downloaded once or updated at regular intervals, and favorite links. Needs the background image."],
-  ["maneki_neko", "Maneki-neko", "The beckoning cat in the background."],
+  ["stickers", "Stickers", "Images in the background: the maneki-nekos and your own."],
   ["face_decorations", "Face decorations", "Sunglasses, hats, a beard… following each face."],
   ["face_debug", "Face decoration debug", "Shows what the face detector finds. Needs the face decorations."],
   ["model_choice", "Model choice", "Choosing between RVM and MediaPipe. Switched off, the model in use is kept."],
@@ -2391,7 +2936,7 @@ const FLAGS = [
   ["status_panel", "Status", "The Status panel: frame rate, timings, devices and model in use."],
 ];
 const FLAG_DEFAULTS = {
-  blur: true, background_image: true, background_links: true, maneki_neko: true,
+  blur: true, background_image: true, background_links: true, stickers: true,
   face_decorations: true, face_debug: false, model_choice: false, title_bar: false,
   status_panel: false,
 };
@@ -2465,7 +3010,7 @@ async function fitAppWindow() {
 }
 
 if (appWindow) keepAppWindowOnScreen();
-refresh().then(loadDevices).then(loadNekos).then(loadDecorations).then(loadFavorites)
+refresh().then(loadDevices).then(loadLibrary).then(loadDecorations).then(loadFavorites)
   .then(fitAppWindow);
 setInterval(refresh, 1000);
 setPreview(previewOn);

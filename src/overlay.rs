@@ -1,15 +1,17 @@
 // Copyright (C) 2026 Bruno Macherel
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The maneki-neko: a cat with a waving paw, placed in the scene behind the person.
+//! Stickers: images (the built-in maneki-nekos, or the user's own) placed in the scene behind
+//! the person.
 //!
-//! The artwork (a built-in SVG or the user's own image, see [`crate::nekos`]) is rendered at the
-//! current size into a small cycle of frames (the paw at different angles, or an animation's
-//! frames) on a background thread. Per output frame the current sprite is blended into the new background (RGB, before
-//! the person is composited over it, so the person passes in front of the cat), or, when there is
-//! no segmentation (passthrough), straight into the YUYV output (premultiplied YUV, precomputed
-//! per sprite). Either costs a fraction of a millisecond.
+//! Each sticker's artwork (see [`crate::stickers`]) is rendered at the current size into a small
+//! cycle of frames (the paw at different angles, or an animation's frames) on a background
+//! thread. Per output frame the current sprite is blended into the new background (RGB, before
+//! the person is composited over it, so the person passes in front of the stickers), or, when
+//! there is no segmentation (passthrough), straight into the YUYV output (premultiplied YUV,
+//! precomputed per sprite). Either costs a fraction of a millisecond per sticker.
 
+use std::collections::{BTreeMap, HashMap};
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -22,7 +24,7 @@ use resvg::usvg;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::nekos::{self, Art, Library};
+use crate::stickers::{self, Art, Library};
 
 /// Frames in one wave cycle, cycle length, and how far the paw swings (toward the face).
 const WAVE_FRAMES: usize = 20;
@@ -30,12 +32,16 @@ const WAVE_SECONDS: f32 = 1.4;
 const WAVE_DEGREES: f32 = 16.0;
 /// How often a user image is checked for changes while it's shown.
 const RECHECK: Duration = Duration::from_secs(2);
+/// Most stickers at once.
+pub const MAX_STICKERS: usize = 32;
 
-/// Where and how the cat is drawn. Position and size are relative to the output frame, so they
+/// One image placed in the picture. Position and size are relative to the output frame, so they
 /// survive resolution changes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct OverlaySettings {
-    pub enabled: bool,
+pub struct Sticker {
+    /// Names the sticker in `stickers.update` (unique in the list).
+    #[schema(example = 1)]
+    pub id: u32,
     /// Left edge, as a fraction of the frame width (0 = left border).
     #[schema(minimum = 0.0, maximum = 1.0, example = 0.76)]
     pub x: f32,
@@ -48,44 +54,156 @@ pub struct OverlaySettings {
     /// Whether the paw beckons (or, for an animated image, whether the animation plays; off
     /// shows its first frame).
     pub wave: bool,
-    /// Which cat: a built-in style or the file name of a user image (see `GET /api/nekos`).
-    #[serde(default = "default_style")]
+    /// The image shown: a built-in name or the file name of a user image (see
+    /// `GET /api/stickers`). Empty for a random sticker that found no image to show.
+    #[serde(default)]
     #[schema(example = "classic")]
-    pub style: String,
-    /// Whether to switch to another, random, style each time the camera turns on (while the cat
-    /// is shown).
+    pub image: String,
+    /// Whether another image, with one of `tags`, is picked each time the camera turns on.
     #[serde(default)]
     pub random: bool,
-    /// Styles switched off (built-in or the user's): left out of the web UI's menu and never
-    /// picked at random. The style shown may still be one of them if set through the API.
+    /// For a random sticker: images with any of these tags can be picked.
     #[serde(default)]
-    #[schema(example = json!(["spooky"]))]
-    pub disabled: Vec<String>,
+    #[schema(example = json!(["maneki-neko"]))]
+    pub tags: Vec<String>,
 }
 
-impl Default for OverlaySettings {
-    /// Off, in the bottom-right corner.
+impl Default for Sticker {
+    /// The classic cat, in the bottom-right corner.
     fn default() -> Self {
         Self {
-            enabled: false,
+            id: 1,
             x: 0.76,
             y: 0.62,
             size: 0.34,
             wave: true,
-            style: default_style(),
+            image: stickers::DEFAULT_IMAGE.into(),
             random: false,
-            disabled: Vec::new(),
+            tags: Vec::new(),
         }
     }
 }
 
-fn default_style() -> String {
-    nekos::DEFAULT_STYLE.into()
+/// The stickers, and what's known about the images.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct StickerSettings {
+    /// Whether the stickers are shown.
+    pub enabled: bool,
+    /// Drawn in this order: later ones on top.
+    pub items: Vec<Sticker>,
+    /// Images switched off (built-in or the user's): left out of the web UI's menus and never
+    /// picked at random. A sticker may still show one if set through the API.
+    #[serde(default)]
+    #[schema(example = json!(["spooky"]))]
+    pub disabled: Vec<String>,
+    /// Each image's tags, for those whose tags were changed (the built-in images start with
+    /// `maneki-neko`, the user's with none). `GET /api/stickers` lists every image's tags.
+    #[serde(default)]
+    #[schema(example = json!({"kuro": ["maneki-neko", "black"]}))]
+    pub tags: BTreeMap<String, Vec<String>>,
+    /// The order of the images in the web UI's library and menus, set by reordering it: the
+    /// images named come first, in this order, then the others (a new image is added last).
+    #[serde(default)]
+    #[schema(example = json!(["kuro", "classic", "my-cat.png"]))]
+    pub order: Vec<String>,
+}
+
+impl Default for StickerSettings {
+    /// Off, with the classic cat ready in the bottom-right corner.
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            items: vec![Sticker::default()],
+            disabled: Vec::new(),
+            tags: BTreeMap::new(),
+            order: Vec::new(),
+        }
+    }
+}
+
+/// The settings saved before stickers: a single maneki-neko. Only read, to carry them over.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct LegacyOverlay {
+    pub enabled: bool,
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+    pub wave: bool,
+    #[serde(default)]
+    pub style: Option<String>,
+    #[serde(default)]
+    pub random: bool,
+    #[serde(default)]
+    pub disabled: Vec<String>,
+}
+
+impl LegacyOverlay {
+    /// The same cat as a sticker. A random cat was picked among all the images, so the user's
+    /// images (`custom`) get the cats' tag, like the built-in ones.
+    pub fn into_stickers(self, custom: &[String]) -> StickerSettings {
+        let tags = if self.random {
+            custom
+                .iter()
+                .map(|id| (id.clone(), vec![stickers::DEFAULT_TAG.to_string()]))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        StickerSettings {
+            enabled: self.enabled,
+            items: vec![Sticker {
+                id: 1,
+                x: self.x,
+                y: self.y,
+                size: self.size,
+                wave: self.wave,
+                image: self.style.unwrap_or_else(|| stickers::DEFAULT_IMAGE.into()),
+                random: self.random,
+                tags: if self.random {
+                    vec![stickers::DEFAULT_TAG.into()]
+                } else {
+                    Vec::new()
+                },
+            }],
+            disabled: self.disabled,
+            tags,
+            order: Vec::new(),
+        }
+    }
 }
 
 pub const SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.05..=1.0;
 
-/// One rendered frame of the cat, ready to blend into YUYV.
+/// New images for the random stickers: `(sticker id, image)` for each one that found another
+/// image with one of its tags. Each avoids the images the other stickers show, while it can.
+/// Reads the user's folder.
+pub fn random_picks(library: &Library, s: &StickerSettings) -> Vec<(u32, String)> {
+    if !s.enabled {
+        return Vec::new();
+    }
+    let mut shown: Vec<String> = s.items.iter().map(|st| st.image.clone()).collect();
+    let mut picks = Vec::new();
+    for (i, st) in s.items.iter().enumerate() {
+        if !st.random {
+            continue;
+        }
+        let others: Vec<String> = shown
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(_, id)| id.clone())
+            .collect();
+        if let Some(image) =
+            library.random_image(&st.tags, &s.tags, &s.disabled, &st.image, &others)
+        {
+            shown[i] = image.clone();
+            picks.push((st.id, image));
+        }
+    }
+    picks
+}
+
+/// One rendered frame of a sticker, ready to blend into YUYV.
 struct Sprite {
     /// Width (even) and height in pixels.
     w: usize,
@@ -106,7 +224,7 @@ struct Sprite {
 /// What a set of sprites is (or is being) rendered for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SpriteKey {
-    style: String,
+    image: String,
     /// Height, and the largest width (the frame's).
     h: usize,
     max_w: usize,
@@ -114,9 +232,10 @@ struct SpriteKey {
     modified: Option<SystemTime>,
 }
 
-pub struct Overlay {
-    library: Library,
-    /// The last style checked for changes: its id, modification time, and when it was checked.
+/// One sticker's sprites.
+#[derive(Default)]
+struct Layer {
+    /// The last image checked for changes: its id, modification time, and when it was checked.
     checked: Option<(String, Option<SystemTime>, Instant)>,
     /// The sprites being drawn (one per wave or animation frame; none if the artwork failed to
     /// load), and what they were rendered for.
@@ -124,6 +243,12 @@ pub struct Overlay {
     key: Option<SpriteKey>,
     /// A render running on a background thread (at most one at a time).
     pending: Option<(SpriteKey, Receiver<Vec<Sprite>>)>,
+}
+
+pub struct Overlay {
+    library: Library,
+    /// Per sticker id.
+    layers: HashMap<u32, Layer>,
     start: Instant,
 }
 
@@ -131,68 +256,83 @@ impl Overlay {
     pub fn new(library: Library) -> Self {
         Self {
             library,
-            checked: None,
-            sprites: Vec::new(),
-            key: None,
-            pending: None,
+            layers: HashMap::new(),
             start: Instant::now(),
         }
     }
 
-    /// Draws the cat into a YUYV frame of `w x h` (no-op when disabled).
+    /// Draws the stickers into a YUYV frame of `w x h` (no-op when they're off).
     ///
-    /// Sprites are rendered on a background thread when the style, its file or the size changes
-    /// (Neon's glow takes a while); meanwhile the previous sprites keep being drawn, so the video never stalls.
-    pub fn draw(&mut self, yuyv: &mut [u8], w: u32, h: u32, s: &OverlaySettings) {
-        if let Some((sp, x0, y0)) = self.place(w as usize, h as usize, s) {
-            blend(yuyv, w as usize, x0, y0, sp);
+    /// Sprites are rendered on a background thread when the image, its file or the size changes
+    /// (Neon's glow takes a while); meanwhile the previous sprites keep being drawn, so the
+    /// video never stalls.
+    pub fn draw(&mut self, yuyv: &mut [u8], w: u32, h: u32, s: &StickerSettings) {
+        if !self.sync(s) {
+            return;
+        }
+        for st in &s.items {
+            if let Some((sp, x0, y0)) = self.place(w as usize, h as usize, st) {
+                blend(yuyv, w as usize, x0, y0, sp);
+            }
         }
     }
 
-    /// Draws the cat into an RGB24 background of `w x h` (no-op when disabled). Used before the
-    /// person is composited, so the cat sits behind them.
-    pub fn draw_rgb(&mut self, rgb: &mut [u8], w: u32, h: u32, s: &OverlaySettings) {
-        if let Some((sp, x0, y0)) = self.place(w as usize, h as usize, s) {
-            blend_rgb(rgb, w as usize, x0, y0, sp);
+    /// Draws the stickers into an RGB24 background of `w x h` (no-op when they're off). Used
+    /// before the person is composited, so the stickers sit behind them.
+    pub fn draw_rgb(&mut self, rgb: &mut [u8], w: u32, h: u32, s: &StickerSettings) {
+        if !self.sync(s) {
+            return;
+        }
+        for st in &s.items {
+            if let Some((sp, x0, y0)) = self.place(w as usize, h as usize, st) {
+                blend_rgb(rgb, w as usize, x0, y0, sp);
+            }
         }
     }
 
-    /// Renders the sprites for a frame of `w x h` ahead of time (in the background), so the cat
-    /// shows up right away once frames are drawn again.
-    pub fn prepare(&mut self, w: u32, h: u32, s: &OverlaySettings) {
-        let _ = self.place(w as usize, h as usize, s);
+    /// Renders the sprites for a frame of `w x h` ahead of time (in the background), so the
+    /// stickers show up right away once frames are drawn again.
+    pub fn prepare(&mut self, w: u32, h: u32, s: &StickerSettings) {
+        if self.sync(s) {
+            for st in &s.items {
+                let _ = self.place(w as usize, h as usize, st);
+            }
+        }
     }
 
-    /// The current sprite and its top-left corner, if the cat is shown and rendered.
-    fn place(
-        &mut self,
-        w: usize,
-        h: usize,
-        s: &OverlaySettings,
-    ) -> Option<(&Sprite, usize, usize)> {
-        if !s.enabled {
+    /// Forgets the stickers that are gone; whether there is anything to draw.
+    fn sync(&mut self, s: &StickerSettings) -> bool {
+        self.layers
+            .retain(|id, _| s.enabled && s.items.iter().any(|st| st.id == *id));
+        s.enabled && !s.items.is_empty()
+    }
+
+    /// A sticker's current sprite and its top-left corner, if it's rendered.
+    fn place(&mut self, w: usize, h: usize, s: &Sticker) -> Option<(&Sprite, usize, usize)> {
+        if s.image.is_empty() || w < 2 || h < 1 {
             return None;
         }
         let sprite_h = ((s.size.clamp(*SIZE_RANGE.start(), *SIZE_RANGE.end()) * h as f32) as usize)
-            .clamp(8, h);
+            .clamp(8.min(h), h);
+        let layer = self.layers.entry(s.id).or_default();
         let wanted = SpriteKey {
-            style: s.style.clone(),
+            image: s.image.clone(),
             h: sprite_h,
             max_w: w & !1,
-            modified: self.modified(&s.style),
+            modified: layer.modified(&self.library, &s.image),
         };
-        self.update_sprites(wanted);
-        if self.sprites.is_empty() {
+        layer.update_sprites(&self.library, wanted);
+        if layer.sprites.is_empty() {
             return None; // first render still running, or the artwork can't be used
         }
-        let n = self.sprites.len();
-        let animation: Duration = self.sprites.iter().map(|sp| sp.delay).sum();
+        let n = layer.sprites.len();
+        let animation: Duration = layer.sprites.iter().map(|sp| sp.delay).sum();
         let frame = if !animation.is_zero() && s.wave {
             // An animation plays in a loop, at its own pace (`wave` off: its first frame only).
             let mut t = self.start.elapsed().as_millis() % animation.as_millis().max(1);
             let mut i = 0;
-            while i + 1 < n && t >= self.sprites[i].delay.as_millis() {
-                t -= self.sprites[i].delay.as_millis();
+            while i + 1 < n && t >= layer.sprites[i].delay.as_millis() {
+                t -= layer.sprites[i].delay.as_millis();
                 i += 1;
             }
             i
@@ -202,7 +342,7 @@ impl Overlay {
         } else {
             0
         };
-        let sp = &self.sprites[frame];
+        let sp = &layer.sprites[frame];
         if sp.w > w || sp.h > h {
             return None; // rendered for a larger frame than the current one
         }
@@ -212,23 +352,44 @@ impl Overlay {
         Some((sp, x0, y0))
     }
 
+    /// Test helper: draws until every sticker's sprites are ready (renders are asynchronous).
+    #[cfg(test)]
+    fn draw_ready(&mut self, yuyv: &mut [u8], w: u32, h: u32, s: &StickerSettings) {
+        for _ in 0..400 {
+            let mut scratch = yuyv.to_vec();
+            self.draw(&mut scratch, w, h, s);
+            let ready = s.items.iter().all(|st| {
+                self.layers.get(&st.id).is_some_and(|l| {
+                    l.pending.is_none() && l.key.as_ref().is_some_and(|k| k.image == st.image)
+                })
+            });
+            if ready {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        self.draw(yuyv, w, h, s);
+    }
+}
+
+impl Layer {
     /// A user image's modification time, checked every [`RECHECK`] (not on every frame).
-    fn modified(&mut self, style: &str) -> Option<SystemTime> {
-        if nekos::builtin_svg(style).is_some() {
+    fn modified(&mut self, library: &Library, image: &str) -> Option<SystemTime> {
+        if stickers::builtin_svg(image).is_some() {
             return None;
         }
         match &self.checked {
-            Some((id, t, at)) if id == style && at.elapsed() < RECHECK => *t,
+            Some((id, t, at)) if id == image && at.elapsed() < RECHECK => *t,
             _ => {
-                let t = self.library.modified(style);
-                self.checked = Some((style.to_string(), t, Instant::now()));
+                let t = library.modified(image);
+                self.checked = Some((image.to_string(), t, Instant::now()));
                 t
             }
         }
     }
 
     /// Swaps in finished renders and starts a new one when the wanted sprites differ.
-    fn update_sprites(&mut self, wanted: SpriteKey) {
+    fn update_sprites(&mut self, library: &Library, wanted: SpriteKey) {
         if let Some((key, rx)) = &self.pending {
             match rx.try_recv() {
                 Ok(sprites) => {
@@ -246,12 +407,12 @@ impl Overlay {
             return;
         }
         let (tx, rx) = crossbeam_channel::bounded(1);
-        let (library, key) = (self.library.clone(), wanted.clone());
+        let (library, key) = (library.clone(), wanted.clone());
         let spawned = std::thread::Builder::new()
-            .name("overlay-render".into())
+            .name("sticker-render".into())
             .spawn(move || {
                 let sprites = render(&library, &key).unwrap_or_else(|e| {
-                    log::warn!("maneki-neko {:?} can't be shown: {e}", key.style);
+                    log::warn!("sticker {:?} can't be shown: {e}", key.image);
                     Vec::new()
                 });
                 let _ = tx.send(sprites);
@@ -259,20 +420,6 @@ impl Overlay {
         if spawned.is_ok() {
             self.pending = Some((wanted, rx));
         }
-    }
-
-    /// Test helper: draws until the sprites for `s` are ready (renders are asynchronous).
-    #[cfg(test)]
-    fn draw_ready(&mut self, yuyv: &mut [u8], w: u32, h: u32, s: &OverlaySettings) {
-        for _ in 0..400 {
-            let mut scratch = yuyv.to_vec();
-            self.draw(&mut scratch, w, h, s);
-            if self.pending.is_none() && self.key.as_ref().is_some_and(|k| k.style == s.style) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        self.draw(yuyv, w, h, s);
     }
 }
 
@@ -291,7 +438,7 @@ fn sprite_size(aspect: f32, h: usize, max_w: usize) -> (usize, usize) {
 /// Renders the sprites for `key`: one per wave frame when the artwork has a paw rig, one per frame
 /// of an animation, else one.
 fn render(library: &Library, key: &SpriteKey) -> Result<Vec<Sprite>, String> {
-    let art = library.load(&key.style)?;
+    let art = library.load(&key.image)?;
     match &art {
         Art::Svg { paw, .. } => {
             let opts = usvg::Options {
@@ -459,20 +606,35 @@ mod tests {
         [128u8, 128, 128, 128].repeat(w * h / 2)
     }
 
+    /// The stickers on, showing `items`.
+    fn on(items: Vec<Sticker>) -> StickerSettings {
+        StickerSettings {
+            enabled: true,
+            items,
+            ..StickerSettings::default()
+        }
+    }
+
+    fn sticker(image: &str) -> Sticker {
+        Sticker {
+            image: image.into(),
+            ..Sticker::default()
+        }
+    }
+
     #[test]
     fn draws_only_when_enabled_and_inside_the_frame() {
         let (w, h) = (320, 180);
         let mut overlay = Overlay::new(Library::new(None));
         let mut frame = grey_frame(w, h);
-        let off = OverlaySettings::default();
+        let off = StickerSettings::default();
         overlay.draw(&mut frame, w as u32, h as u32, &off);
-        assert_eq!(frame, grey_frame(w, h), "disabled: untouched");
+        assert_eq!(frame, grey_frame(w, h), "off: untouched");
 
-        let on = OverlaySettings {
-            enabled: true,
+        let on = on(vec![Sticker {
             x: 0.9, // too far right: clamped so the cat stays inside
-            ..off
-        };
+            ..Sticker::default()
+        }]);
         overlay.draw_ready(&mut frame, w as u32, h as u32, &on);
         assert_ne!(frame, grey_frame(w, h));
         // Top-left corner area is far from the cat: untouched.
@@ -486,9 +648,52 @@ mod tests {
         assert!(bright);
     }
 
-    fn key(style: &str, h: usize) -> SpriteKey {
+    #[test]
+    fn draws_several_stickers_and_forgets_removed_ones() {
+        let (w, h) = (320, 180);
+        let mut o = Overlay::new(Library::new(None));
+        let left = Sticker {
+            id: 7,
+            x: 0.0,
+            y: 0.0,
+            size: 0.3,
+            wave: false,
+            ..sticker("classic")
+        };
+        let right = Sticker {
+            id: 9,
+            x: 0.8,
+            y: 0.6,
+            ..left.clone()
+        };
+        let two = on(vec![left.clone(), right]);
+        let mut frame = grey_frame(w, h);
+        o.draw_ready(&mut frame, w as u32, h as u32, &two);
+        let touched = |f: &[u8], x0: usize, x1: usize, y0: usize, y1: usize| {
+            (y0..y1).any(|y| (x0..x1).any(|x| f[(y * w + x) * 2] != 128))
+        };
+        assert!(touched(&frame, 0, w / 4, 0, h / 4), "top-left sticker");
+        assert!(
+            touched(&frame, w * 3 / 4, w, h * 3 / 4, h),
+            "bottom-right sticker"
+        );
+        assert_eq!(o.layers.len(), 2);
+        // An empty image (a random sticker with nothing to pick) draws nothing.
+        let mut frame = grey_frame(w, h);
+        o.draw(&mut frame, w as u32, h as u32, &on(vec![sticker("")]));
+        assert_eq!(frame, grey_frame(w, h));
+        assert_eq!(
+            o.layers.len(),
+            0,
+            "the removed stickers' sprites are dropped"
+        );
+        o.draw_ready(&mut frame, w as u32, h as u32, &on(vec![left]));
+        assert_eq!(o.layers.len(), 1);
+    }
+
+    fn key(image: &str, h: usize) -> SpriteKey {
         SpriteKey {
-            style: style.into(),
+            image: image.into(),
             h,
             max_w: 1000,
             modified: None,
@@ -496,29 +701,29 @@ mod tests {
     }
 
     #[test]
-    fn every_builtin_style_renders_and_waves() {
+    fn every_builtin_image_renders_and_waves() {
         let lib = Library::new(None);
-        for style in lib.list().styles {
-            let sprites = render(&lib, &key(&style.id, 100)).unwrap();
-            assert_eq!(sprites.len(), WAVE_FRAMES, "{}", style.id);
+        for image in lib.list(&BTreeMap::new()).images {
+            let sprites = render(&lib, &key(&image.id, 100)).unwrap();
+            assert_eq!(sprites.len(), WAVE_FRAMES, "{}", image.id);
             let (rest, mid) = (&sprites[0], &sprites[WAVE_FRAMES / 2]);
             assert_eq!((rest.w, rest.h), (92, 100));
             assert!(
                 rest.a.iter().any(|&a| a > 0),
                 "{} draws something",
-                style.id
+                image.id
             );
-            // Colours, not just alpha: an opaque style (the ukiyo-e print) has a fixed alpha.
-            assert_ne!(rest.rgba, mid.rgba, "{}: the paw moves", style.id);
+            // Colours, not just alpha: an opaque image (the ukiyo-e print) has a fixed alpha.
+            assert_ne!(rest.rgba, mid.rgba, "{}: the paw moves", image.id);
         }
     }
 
     #[test]
     fn user_images_render_with_their_proportions() {
-        let dir = crate::persist::testutil::TempDir::new("overlay-nekos");
+        let dir = crate::persist::testutil::TempDir::new("overlay-stickers");
         std::fs::create_dir_all(&dir.0).unwrap();
-        std::fs::write(dir.0.join("wide.png"), crate::nekos::tests::png(40, 20)).unwrap();
-        std::fs::write(dir.0.join("rig.svg"), crate::nekos::tests::RIGGED).unwrap();
+        std::fs::write(dir.0.join("wide.png"), crate::stickers::tests::png(40, 20)).unwrap();
+        std::fs::write(dir.0.join("rig.svg"), crate::stickers::tests::RIGGED).unwrap();
         let lib = Library::new(Some(dir.0.clone()));
 
         let png = render(&lib, &key("wide.png", 50)).unwrap();
@@ -548,7 +753,7 @@ mod tests {
         let s = &render(&lib, &narrow).unwrap()[0];
         assert_eq!((s.w, s.h), (60, 30));
 
-        std::fs::write(dir.0.join("dance.gif"), crate::nekos::tests::gif(20, 10)).unwrap();
+        std::fs::write(dir.0.join("dance.gif"), crate::stickers::tests::gif(20, 10)).unwrap();
         let gif = render(&lib, &key("dance.gif", 50)).unwrap();
         assert_eq!(gif.len(), 2, "one sprite per animation frame");
         assert_eq!((gif[0].w, gif[0].h), (100, 50));
@@ -565,34 +770,29 @@ mod tests {
     fn animations_play_at_their_own_pace() {
         let dir = crate::persist::testutil::TempDir::new("overlay-gif");
         std::fs::create_dir_all(&dir.0).unwrap();
-        std::fs::write(dir.0.join("dance.gif"), crate::nekos::tests::gif(20, 10)).unwrap();
+        std::fs::write(dir.0.join("dance.gif"), crate::stickers::tests::gif(20, 10)).unwrap();
         let mut o = Overlay::new(Library::new(Some(dir.0.clone())));
         let (w, h) = (320, 180);
-        let s = OverlaySettings {
-            enabled: true,
-            wave: true,
-            style: "dance.gif".into(),
-            ..OverlaySettings::default()
-        };
+        let st = sticker("dance.gif");
+        let s = on(vec![st.clone()]);
         let mut frame = grey_frame(w, h);
         o.draw_ready(&mut frame, w as u32, h as u32, &s);
-        let at = |o: &mut Overlay, ms: u64| {
+        let at = |o: &mut Overlay, st: &Sticker, ms: u64| {
             o.start = Instant::now() - Duration::from_millis(ms);
-            let (sp, _, _) = o.place(w, h, &s).unwrap();
+            let (sp, _, _) = o.place(w, h, st).unwrap();
             sp.delay.as_millis()
         };
         // 50 ms red, then 200 ms green, in a 250 ms loop.
-        assert_eq!(at(&mut o, 10), 50);
-        assert_eq!(at(&mut o, 100), 200);
-        assert_eq!(at(&mut o, 260), 50);
-        assert_eq!(at(&mut o, 490), 200);
+        assert_eq!(at(&mut o, &st, 10), 50);
+        assert_eq!(at(&mut o, &st, 100), 200);
+        assert_eq!(at(&mut o, &st, 260), 50);
+        assert_eq!(at(&mut o, &st, 490), 200);
         // Not "waving": the first frame only.
-        let still = OverlaySettings {
+        let still = Sticker {
             wave: false,
-            ..s.clone()
+            ..st.clone()
         };
-        o.start = Instant::now() - Duration::from_millis(100);
-        assert_eq!(o.place(w, h, &still).unwrap().0.delay.as_millis(), 50);
+        assert_eq!(at(&mut o, &still, 100), 50);
     }
 
     #[test]
@@ -600,20 +800,16 @@ mod tests {
         let dir = crate::persist::testutil::TempDir::new("overlay-edit");
         std::fs::create_dir_all(&dir.0).unwrap();
         let file = dir.0.join("cat.png");
-        std::fs::write(&file, crate::nekos::tests::png(20, 20)).unwrap();
+        std::fs::write(&file, crate::stickers::tests::png(20, 20)).unwrap();
         let mut o = Overlay::new(Library::new(Some(dir.0.clone())));
         let (w, h) = (320, 180);
-        let s = OverlaySettings {
-            enabled: true,
-            style: "cat.png".into(),
-            ..OverlaySettings::default()
-        };
+        let s = on(vec![sticker("cat.png")]);
         let mut frame = grey_frame(w, h);
         o.draw_ready(&mut frame, w as u32, h as u32, &s);
-        let first = o.key.clone().unwrap();
+        let first = o.layers[&1].key.clone().unwrap();
         assert!(first.modified.is_some());
         // A different picture, with a later modification time.
-        std::fs::write(&file, crate::nekos::tests::png(40, 20)).unwrap();
+        std::fs::write(&file, crate::stickers::tests::png(40, 20)).unwrap();
         let later = std::time::SystemTime::now() + Duration::from_secs(5);
         std::fs::File::options()
             .write(true)
@@ -621,22 +817,25 @@ mod tests {
             .unwrap()
             .set_modified(later)
             .unwrap();
-        o.checked = None; // skip the RECHECK wait
+        o.layers.get_mut(&1).unwrap().checked = None; // skip the RECHECK wait
         o.draw_ready(&mut frame, w as u32, h as u32, &s);
-        let second = o.key.clone().unwrap();
-        assert_eq!(second.modified, Some(later));
-        assert_eq!(o.sprites[0].w, 2 * o.sprites[0].h, "the new, wider picture");
+        let layer = &o.layers[&1];
+        assert_eq!(layer.key.as_ref().unwrap().modified, Some(later));
+        assert_eq!(
+            layer.sprites[0].w,
+            2 * layer.sprites[0].h,
+            "the new, wider picture"
+        );
     }
 
     #[test]
     fn draws_into_an_rgb_background() {
         let (w, h) = (320, 180);
         let mut o = Overlay::new(Library::new(None));
-        let s = OverlaySettings {
-            enabled: true,
+        let s = on(vec![Sticker {
             wave: false,
-            ..OverlaySettings::default()
-        };
+            ..Sticker::default()
+        }]);
         let blank = vec![0u8; w * h * 3];
         let mut rgb = blank.clone();
         for _ in 0..400 {
@@ -659,22 +858,87 @@ mod tests {
     }
 
     #[test]
-    fn switching_style_rerenders() {
+    fn switching_image_rerenders() {
         let (w, h) = (320, 180);
         let mut o = Overlay::new(Library::new(None));
-        let classic = OverlaySettings {
-            enabled: true,
+        let classic = Sticker {
             wave: false,
-            ..OverlaySettings::default()
+            ..Sticker::default()
         };
         let mut a = grey_frame(w, h);
-        o.draw_ready(&mut a, w as u32, h as u32, &classic);
+        o.draw_ready(&mut a, w as u32, h as u32, &on(vec![classic.clone()]));
         let mut b = grey_frame(w, h);
-        let kuro = OverlaySettings {
-            style: "kuro".into(),
+        let kuro = Sticker {
+            image: "kuro".into(),
             ..classic
         };
-        o.draw_ready(&mut b, w as u32, h as u32, &kuro);
+        o.draw_ready(&mut b, w as u32, h as u32, &on(vec![kuro]));
         assert_ne!(a, b, "a black cat looks different from a white one");
+    }
+
+    #[test]
+    fn random_stickers_pick_different_images_with_their_tags() {
+        let lib = Library::new(None);
+        let mut s = on(vec![
+            sticker("classic"),
+            Sticker {
+                id: 2,
+                random: true,
+                tags: vec!["black".into()],
+                ..sticker("kuro")
+            },
+            Sticker {
+                id: 3,
+                random: true,
+                tags: vec!["black".into()],
+                ..sticker("")
+            },
+        ]);
+        s.tags.insert("kuro".into(), vec!["black".into()]);
+        s.tags.insert("neon".into(), vec!["black".into()]);
+        for _ in 0..20 {
+            let picks = random_picks(&lib, &s);
+            // Sticker 2 leaves kuro for neon; sticker 3 then avoids neon while it can: kuro.
+            assert_eq!(picks, [(2, "neon".to_string()), (3, "kuro".to_string())]);
+        }
+        // Nothing to pick: left as is.
+        s.disabled = vec!["neon".into()];
+        assert_eq!(random_picks(&lib, &s), [(3, "kuro".to_string())]);
+        s.enabled = false;
+        assert!(random_picks(&lib, &s).is_empty());
+    }
+
+    #[test]
+    fn the_old_single_cat_becomes_a_sticker() {
+        let old: LegacyOverlay = serde_json::from_str(
+            r#"{"enabled": true, "x": 0.1, "y": 0.2, "size": 0.3, "wave": false,
+                "style": "kuro", "random": true, "disabled": ["spooky"]}"#,
+        )
+        .unwrap();
+        let s = old.into_stickers(&["mine.png".into()]);
+        assert!(s.enabled);
+        assert_eq!(
+            s.items,
+            [Sticker {
+                id: 1,
+                x: 0.1,
+                y: 0.2,
+                size: 0.3,
+                wave: false,
+                image: "kuro".into(),
+                random: true,
+                tags: vec![stickers::DEFAULT_TAG.into()],
+            }]
+        );
+        assert_eq!(s.disabled, ["spooky"]);
+        // The user's images were part of the random pick: they get the cats' tag.
+        assert_eq!(s.tags["mine.png"], [stickers::DEFAULT_TAG]);
+        let fixed: LegacyOverlay = serde_json::from_str(
+            r#"{"enabled": false, "x": 0.1, "y": 0.2, "size": 0.3, "wave": true}"#,
+        )
+        .unwrap();
+        let s = fixed.into_stickers(&["mine.png".into()]);
+        assert_eq!(s.items[0].image, stickers::DEFAULT_IMAGE);
+        assert!(!s.items[0].random && s.tags.is_empty());
     }
 }

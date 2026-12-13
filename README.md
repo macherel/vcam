@@ -49,7 +49,7 @@ newer).
    watches the virtual camera.
 
 3. **Use it**: pick **VCam** as the camera in your video app, and open
-   **http://127.0.0.1:8137/** to change the background, the maneki-neko, the face decoration, the
+   **http://127.0.0.1:8137/** to change the background, the stickers, the face decoration, the
    camera and so on.
 
 **Tray icon**: vcam shows a camera icon in the top bar (KDE, most desktops, and GNOME with the
@@ -269,19 +269,26 @@ removes (a folder with everything in it).
 
 The page has no right-click menu.
 
-## Maneki-neko
+## Stickers
 
-A beckoning lucky cat (maneki-neko) can sit in a corner of the picture. Turn it on in the web UI,
-then drag it in the preview to move it, or drag its corner handle to resize it; arrow keys
-(Shift+arrows to resize) also work. Its paw waves unless you untick "Beckoning paw". It's part of
-the background: you're composited in front of it, so it disappears behind you when you lean over
-it. In passthrough mode there's no segmentation, so it's drawn on top. Its position and size are
-relative to the frame, so they stay right when the resolution changes.
+Stickers are images placed in the picture: the twelve built-in maneki-nekos (beckoning lucky
+cats) and your own images, as many as you like at once. Turn them on under "Stickers" in the web
+UI and add some with "+" (after On/Off), which opens the new sticker's settings. Each one is then
+handled in the preview: drag
+it to move it, or drag its corner handle to resize it (arrow keys, Shift+arrows to resize, also
+work). Hovering it shows a gear, which opens its settings, and a "×", which removes it (Enter and
+Delete on a focused sticker do the same). They're part of the background: you're composited in front of them, so
+they disappear behind you when you lean over them. In passthrough mode there's no segmentation,
+so they're drawn on top. Their positions and sizes are relative to the frame, so they stay right
+when the resolution changes.
 
-There are twelve styles, all original vector art in [web/nekos/](web/nekos/), rendered with resvg
-at the current size:
+A sticker's settings choose what it shows, "One image" (picked in the list of images) or "Random
+image" (see below), and set its size and "Beckoning paw" (the cat's paw waves).
 
-| Style | Look |
+The built-in images are original vector art in [web/nekos/](web/nekos/), rendered with resvg at
+the current size:
+
+| Image | Look |
 |---|---|
 | `classic` | White calico, red collar, gold koban coin |
 | `kuro` | Black cat with gold linework (wards off bad luck) |
@@ -296,36 +303,69 @@ at the current size:
 | `watercolor` | Soft watercolour washes under an ink sketch |
 | `steampunk` | Bronze cat with goggles, a copper bracer and brass gears |
 
-Pick one from the drop-down menu in the web UI; that also turns the cat on. The API equivalent is `PATCH /api/config`
-with `{"overlay": {"enabled": true, "style": "kuro", "x": 0.76, "y": 0.62, "size": 0.34, "wave":
-true}}`, where x and y are the top-left corner and size is the height, all as fractions of the
-frame. Each style's artwork is also served at `/nekos/<style>.svg`.
+Choosing an image also turns the stickers on. Each image's artwork is served at
+`/stickers/<image>.svg`.
 
-**Managing the cats.** With "Advanced" ticked on the Effects panel, the gear button beside the "Maneki-neko" title
-opens the list of every cat. Untick
-one to switch it off: it's hidden from the menu and never picked at random (switching off the cat
-shown moves to the first one still on; at least one stays on). This works for the built-in styles
-too. "Switch them all on" puts them all back. API: `PATCH /api/config` with
-`{"overlay": {"disabled": ["spooky"]}}`.
+**Choosing an image.** In a sticker's settings, "One image" lists the images switched on; the
+tags above them narrow the list down to the images with that tag (several tags: with any of
+them), "All" shows them all again. The tags chosen stay while you reopen the same sticker's
+settings.
 
-**Your own cats.** In that list, click "Add an image…" (or drop images on the list, or one on the
-cat button, which also shows it), and "×" on one of your images (or Delete on the keyboard) to
-remove it. The images live in `~/.config/vcam/nekos/`
-(`<config dir>/nekos/` with `--config-dir`), so you can also copy files there: SVG, PNG, JPEG,
-WebP or GIF, up to 20 MB and 4096×4096 pixels. Animated GIF, WebP and PNG (APNG) play in a loop
-at their own pace (up to 300 frames); the checkbox then reads "Play the animation", and unticking
-it shows the first frame only (`"wave": false` in the API). Use transparency for anything
-that isn't the cat. They're listed after the built-in styles, by file name, each time you open
-the menu or the list, so there's no need to restart vcam; an edited file is picked up within a couple of
-seconds. In the API, the style is the file name (`"style": "my-cat.png"`): `GET /api/nekos`
-lists the styles with their proportions, `POST /api/nekos?name=my-cat.png` (the file as the
-body) adds one and `DELETE /api/nekos/my-cat.png` removes it.
+**Random stickers.** "Random image" in a sticker's settings makes it
+show another image each time an app starts using the virtual camera, picked among the images with
+one of the tags chosen in its settings (click a tag to use it or not; only the tags of images
+switched on are offered, and a random sticker starts with `maneki-neko`). Below the tags, a
+preview shows the images it picks from, the one showing now outlined: click one (or reach it with
+the arrow keys and press Enter) to show it now; the sticker stays random. Several
+random stickers avoid showing the same image while they can. The next images are picked (and
+drawn) when the camera turns off, and at startup, so they're there from the first frame; the web
+UI shows them in the meantime.
 
-**A random cat.** Tick "A random cat each time the camera turns on": each time an app starts using
-the virtual camera, vcam shows another cat, picked at random among the built-in styles and your
-images. The next cat is picked (and drawn) when the camera turns off, and at startup, so it's
-there from the first frame; the web UI shows it in the meantime. Only the cats switched on (see
-above) are drawn. API: `PATCH /api/config` with `{"overlay": {"random": true}}`.
+**Tags, and switching images off.** With "Advanced" ticked, the gear button beside the
+"Stickers" title opens the list of every image. Type a tag in an image's "+ tag" field and press
+Enter to add it; the existing tags it doesn't have yet are suggested below the field, filtered as
+you type (click one, or reach them with the Down arrow); "×" on a tag removes it. The built-in cats start
+with the `maneki-neko` tag. Untick an image to switch it off: it's hidden from the menu and never
+picked at random, nor offered in a sticker's settings (at least one stays on); "Switch them all
+on" puts them all back.
+
+**Ordering the images.** Drag an image by its ⋮⋮ handle (top-left of its tile) to move it in the
+list: a blue line shows where it goes, beside the nearest tile, so dropping it left of a row's
+first tile puts it at the start of that row (left of the very first one, first); on the keyboard, the arrow keys on the handle move it one place, Home and End to the start
+or the end, and Alt+Left/Right do the same from anywhere in the tile. The order is saved, and a
+sticker's settings list the images in it.
+
+**Your own images.** Click "Add images…" in that list, or drop images on it: the new images are
+added at the end of the list, pulse briefly and the first one's "+ tag" field gets the focus, ready to tag it. A sticker's settings
+then offer them. "×" on one of your images
+(or Delete on the keyboard) deletes it; stickers showing it switch to another image. The images
+live in `~/.config/vcam/stickers/` (`<config dir>/stickers/` with `--config-dir`; vcam moves the
+older `nekos/` folder there), so you can also copy files there: SVG, PNG, JPEG, WebP or GIF, up to
+20 MB and 4096×4096 pixels. Animated GIF, WebP and PNG (APNG) play in a loop at their own pace
+(up to 300 frames); the checkbox then reads "Play the animation", and unticking it shows the
+first frame only (`"wave": false` in the API). Use transparency for anything that isn't part of
+the picture. Files copied into the folder are listed after the others, by file name, each time
+you open the menu or the list, so there's no need to restart vcam; an edited file is picked up within a couple of
+seconds.
+
+**API.** `PATCH /api/config` with `stickers`:
+
+```json
+{"stickers": {"enabled": true, "items": [
+  {"id": 1, "x": 0.76, "y": 0.62, "size": 0.34, "wave": true, "image": "kuro"},
+  {"id": 2, "x": 0.05, "y": 0.1, "size": 0.3, "wave": true, "image": "kin", "random": true,
+   "tags": ["maneki-neko"]}]}}
+```
+
+`items` replaces the whole list; x and y are the top-left corner and size is the height, all as
+fractions of the frame; `image` is a built-in name or the file name of your image. To change some
+stickers only, send `"update": [{"id": 2, "x": 0.4}]`. `"disabled": ["spooky"]` switches images
+off, `"tags": {"kuro": ["maneki-neko", "black"]}` sets an image's tags and
+`"order": ["kuro", "my-cat.png"]` puts these images first, in that order (the others follow).
+`GET /api/stickers` lists the images in that order with their proportions and tags,
+`POST /api/stickers?name=my-cat.png` (the file as the body) adds one at the end and `DELETE /api/stickers/my-cat.png` deletes it. Settings saved by older
+versions (a single maneki-neko under `overlay`) become one sticker.
+
 - The paw only beckons on an SVG with the same "paw rig" as the built-in cats: the raised paw in
   a group `<g id="paw" transform="rotate(0 X Y)">`, which vcam rotates around (X, Y). Other
   images don't beckon ("Beckoning paw" is then greyed out).
@@ -379,7 +419,7 @@ Konami code (↑ ↑ ↓ ↓ ← → ← → B A, outside of a text field) to op
 | `blur` | The Blur mode | on |
 | `background_image` | The Image mode: an image, animation or video behind you | on |
 | `background_links` | Backgrounds from a link (once or updated at regular intervals) and favorite links | on |
-| `maneki_neko` | The maneki-neko | on |
+| `stickers` | The stickers (images in the background) | on |
 | `face_decorations` | Face decorations (and finding faces) | on |
 | `face_debug` | Showing what the face detector finds (needs `face_decorations`) | off |
 | `model_choice` | Choosing the segmentation model (switched off, the model in use is kept) | off |
@@ -405,15 +445,15 @@ While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
 - MediaPipe smoothing;
 - the devices: camera, its format, resolution and frame rate, the virtual camera, and the output
   resolution;
-- the maneki-neko: on/off, one of twelve styles, waving, and its position and size, which you set by
-  dragging it in the preview;
+- the stickers: on/off, each one's image (or the tags a random one picks among), waving, and its
+  position and size, which you set by dragging it in the preview; the images' tags;
 - the face decorations (several at once) and the face detector's debug view.
 
 The page shows the settings you change often: the background mode and image, favorite links,
-the maneki-neko and the face decorations. The **Background** panel sits next to the preview, the
-**Effects** panel (maneki-neko and face decorations, side by side) below it, and **Devices** under
+the stickers and the face decorations. The **Background** panel sits next to the preview, the
+**Effects** panel (stickers and face decorations, side by side) below it, and **Devices** under
 Background. Each of the three has an **Advanced** switch for the others: blur strength, links and
-the model in Background; the cat's options and the face detector's debug view in Effects; the
+the model in Background; the stickers' options and the face detector's debug view in Effects; the
 camera's format, resolution and frame rate, the idle delay and the output resolution in Devices. Help texts are hidden: hover (or tap) the **?** next to a setting to read them. The
 **Preview** (open) and **Devices** (folded) panels fold with a click on their title; a folded
 preview requests no frames, so it doesn't keep the camera on. These choices are remembered by
@@ -508,7 +548,7 @@ and retries every 2 seconds.
 **Saving:** every change made in the web UI or through the API is saved to `~/.config/vcam/`
 (`$XDG_CONFIG_HOME/vcam`) and restored at the next start:
 - `settings.json` holds the mode, blur strength, smoothing, matte resolution, model, camera idle
-  timeout, camera, output, maneki-neko and face decorations;
+  timeout, camera, output, stickers (with the images' tags) and face decorations;
 - `background` holds the original uploaded image, animation or video.
 
 Both files are readable only by you. At startup, an option typed on the command line wins over the

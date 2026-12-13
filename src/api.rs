@@ -32,14 +32,14 @@ use crate::capture::{
 };
 use crate::control::{
     CameraPatch, CameraSettings, CameraStatus, DecorationPatch, Features, FeaturesPatch, Mode,
-    ModelChoice, ModelStatus, OutputPatch, OutputSettings, OutputStatus, OverlayPatch, PatchError,
-    Settings, SettingsPatch, Shared, Status,
+    ModelChoice, ModelStatus, OutputPatch, OutputSettings, OutputStatus, PatchError, Settings,
+    SettingsPatch, Shared, Status, StickerPatch, StickersPatch,
 };
 use crate::decorations::{self, DecorationInfo, DecorationSettings};
 use crate::favorites::{Arrangement, Favorite, FavoriteFolder, FavoriteNode, Favorites};
 use crate::live::{self, LiveBackground, LiveStatus};
-use crate::nekos::{self, NekoInfo, NekoList};
-use crate::overlay::OverlaySettings;
+use crate::overlay::{Sticker, StickerSettings};
+use crate::stickers::{self, StickerImage, StickerLibrary};
 
 /// Largest accepted background image upload.
 const MAX_UPLOAD: usize = 300 * 1024 * 1024;
@@ -72,9 +72,9 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         delete_background,
         get_preview,
         get_devices,
-        get_nekos,
-        add_neko,
-        delete_neko,
+        get_stickers,
+        add_sticker_image,
+        delete_sticker_image,
         get_decorations,
         reset_features
     ),
@@ -102,15 +102,17 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
         OutputSettings,
         CameraPatch,
         OutputPatch,
-        OverlaySettings,
-        OverlayPatch,
+        StickerSettings,
+        Sticker,
+        StickersPatch,
+        StickerPatch,
         DecorationSettings,
         DecorationPatch,
         DecorationInfo,
         Features,
         FeaturesPatch,
-        NekoInfo,
-        NekoList,
+        StickerImage,
+        StickerLibrary,
         InputFormat,
         DeviceList,
         CameraDevice,
@@ -147,7 +149,7 @@ fn feature_off(shared: &Shared, on: impl Fn(&Features) -> bool, name: &str) -> O
 
 /// Builds the router (separate from [`serve`] so tests can drive it directly).
 pub fn router(shared: Arc<Shared>) -> Router {
-    // Built-in artwork, e.g. /nekos/kuro.svg and /decorations/crown.svg.
+    // Built-in artwork, e.g. /stickers/kuro.svg and /decorations/crown.svg.
     let svg = |found: Option<&'static str>, what: &'static str| match found {
         Some(svg) => (
             [
@@ -165,10 +167,10 @@ pub fn router(shared: Arc<Shared>) -> Router {
             .into_response(),
         None => error(StatusCode::NOT_FOUND, format!("no such {what}")),
     };
-    let neko_svg = move |axum::extract::Path(file): axum::extract::Path<String>| async move {
+    let sticker_svg = move |axum::extract::Path(file): axum::extract::Path<String>| async move {
         svg(
-            file.strip_suffix(".svg").and_then(nekos::builtin_svg),
-            "maneki-neko style",
+            file.strip_suffix(".svg").and_then(stickers::builtin_svg),
+            "sticker image",
         )
     };
     let decoration_svg = move |axum::extract::Path(file): axum::extract::Path<String>| async move {
@@ -208,19 +210,22 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/preview", get(get_preview))
         .route("/devices", get(get_devices))
         .route(
-            "/nekos",
-            get(get_nekos)
-                .post(add_neko)
+            "/stickers",
+            get(get_stickers)
+                .post(add_sticker_image)
                 .layer(DefaultBodyLimit::max(21 * 1024 * 1024)),
         )
-        .route("/nekos/{id}", axum::routing::delete(delete_neko))
+        .route(
+            "/stickers/{id}",
+            axum::routing::delete(delete_sticker_image),
+        )
         .route("/decorations", get(get_decorations))
         .route("/features", axum::routing::delete(reset_features));
     Router::new()
         .route("/", get(|| async { Html(INDEX_HTML) }))
-        .route("/nekos/{file}", get(neko_svg))
+        .route("/stickers/{file}", get(sticker_svg))
         .route("/decorations/{file}", get(decoration_svg))
-        .route("/nekos/custom/{file}", get(custom_neko))
+        .route("/stickers/custom/{file}", get(custom_sticker_image))
         .nest("/api", api)
         .merge(SwaggerUi::new("/docs").url("/api/openapi.json", ApiDoc::openapi()))
         .with_state(shared)
@@ -268,55 +273,84 @@ async fn get_decorations() -> Json<Vec<DecorationInfo>> {
     Json(decorations::list())
 }
 
-/// Maneki-neko styles: the built-in ones, then the image files in the user's folder
-/// (`<config dir>/nekos`: SVG, PNG, JPEG, WebP or GIF), read again on every call. Use an `id` as
-/// `overlay.style` in `PATCH /api/config`.
+/// Sticker images: the built-in maneki-nekos, then the image files in the user's folder
+/// (`<config dir>/stickers`: SVG, PNG, JPEG, WebP or GIF), read again on every call, with their
+/// tags. Use an `id` as a sticker's `image` in `PATCH /api/config`.
 #[utoipa::path(
     get,
-    path = "/api/nekos",
+    path = "/api/stickers",
     tag = "config",
-    responses((status = 200, description = "Available styles", body = NekoList))
+    responses((status = 200, description = "Available images", body = StickerLibrary))
 )]
-async fn get_nekos(State(shared): State<Arc<Shared>>) -> Response {
-    let lib = shared.nekos.clone();
-    match tokio::task::spawn_blocking(move || lib.list()).await {
+async fn get_stickers(State(shared): State<Arc<Shared>>) -> Response {
+    let lib = shared.stickers.clone();
+    let st = shared.settings().stickers;
+    let listed = move || {
+        let mut list = lib.list(&st.tags);
+        stickers::sort_by_order(&mut list.images, &st.order);
+        list
+    };
+    match tokio::task::spawn_blocking(listed).await {
         Ok(list) => Json(list).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
-/// Query of `POST /api/nekos`.
+/// Query of `POST /api/stickers`.
 #[derive(serde::Deserialize, utoipa::IntoParams)]
-struct AddNekoQuery {
-    /// The image's file name; the style is named after it (made unique, with the extension of the
-    /// actual format).
+struct AddStickerQuery {
+    /// The image's file name; the image is named after it (made unique, with the extension of
+    /// the actual format).
     name: Option<String>,
 }
 
-/// Adds a maneki-neko image (SVG, PNG, JPEG, WebP or GIF, at most 20 MB) to the user's folder.
-/// The raw file is the request body. Answers with the new style; use its `id` as
-/// `overlay.style`.
+/// Adds an image (SVG, PNG, JPEG, WebP or GIF, at most 20 MB) to the user's folder, at the end of
+/// the images' order. The raw file is the request body. Answers with the new image; use its `id`
+/// as a sticker's `image`.
 #[utoipa::path(
     post,
-    path = "/api/nekos",
+    path = "/api/stickers",
     tag = "config",
-    params(AddNekoQuery),
+    params(AddStickerQuery),
     request_body(content = Vec<u8>, content_type = "application/octet-stream"),
     responses(
-        (status = 201, description = "Added", body = NekoInfo),
+        (status = 201, description = "Added", body = StickerImage),
         (status = 400, description = "Not a usable image", body = ApiError)
     )
 )]
-async fn add_neko(
+async fn add_sticker_image(
     State(shared): State<Arc<Shared>>,
-    axum::extract::Query(q): axum::extract::Query<AddNekoQuery>,
+    axum::extract::Query(q): axum::extract::Query<AddStickerQuery>,
     body: Bytes,
 ) -> Response {
-    let lib = shared.nekos.clone();
+    let lib = shared.stickers.clone();
     let name = q.name.unwrap_or_default();
-    match tokio::task::spawn_blocking(move || lib.add(&name, body.to_vec())).await {
-        Ok(Ok(info)) => {
-            log::info!("added maneki-neko {:?}", info.id);
+    let added = move || {
+        let info = lib.add(&name, body.to_vec())?;
+        // The order of every image, the new one last (the user's images are otherwise sorted
+        // by name, which could put it anywhere).
+        let mut images = lib.list(&Default::default()).images;
+        images.retain(|i| i.id != info.id);
+        Ok::<_, String>((info, images))
+    };
+    match tokio::task::spawn_blocking(added).await {
+        Ok(Ok((mut info, mut others))) => {
+            log::info!("added sticker image {:?}", info.id);
+            let st = shared.settings().stickers;
+            stickers::sort_by_order(&mut others, &st.order);
+            let mut order: Vec<String> = others.into_iter().map(|i| i.id).collect();
+            order.push(info.id.clone());
+            let patch = SettingsPatch {
+                stickers: Some(StickersPatch {
+                    order: Some(order),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            if let Err(e) = shared.update_settings(&patch) {
+                log::warn!("couldn't put sticker image {:?} last: {e:?}", info.id);
+            }
+            info.tags = stickers::tags_of(&info.id, &st.tags);
             (StatusCode::CREATED, Json(info)).into_response()
         }
         Ok(Err(e)) => error(StatusCode::BAD_REQUEST, e),
@@ -324,56 +358,82 @@ async fn add_neko(
     }
 }
 
-/// Deletes a maneki-neko image from the user's folder (and from `overlay.disabled`). If it was
-/// the one shown, the cat goes back to the first style that is switched on.
+/// Deletes an image from the user's folder, and from `stickers.disabled`, `stickers.tags` and
+/// `stickers.order`.
+/// The stickers showing it switch to another image: a random one with their tags for random
+/// stickers, else the first image switched on.
 #[utoipa::path(
     delete,
-    path = "/api/nekos/{id}",
+    path = "/api/stickers/{id}",
     tag = "config",
-    params(("id" = String, Path, description = "The style's id (the image's file name)")),
+    params(("id" = String, Path, description = "The image's id (its file name)")),
     responses(
         (status = 200, description = "Deleted; the updated configuration", body = Settings),
-        (status = 400, description = "A built-in style", body = ApiError),
+        (status = 400, description = "A built-in image", body = ApiError),
         (status = 404, description = "No such image", body = ApiError)
     )
 )]
-async fn delete_neko(
+async fn delete_sticker_image(
     State(shared): State<Arc<Shared>>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Response {
-    let lib = shared.nekos.clone();
+    let lib = shared.stickers.clone();
     let target = id.clone();
     match tokio::task::spawn_blocking(move || lib.remove(&target)).await {
-        Ok(Ok(())) => log::info!("deleted maneki-neko {id:?}"),
-        Ok(Err(nekos::RemoveError::BuiltIn)) => {
-            return error(StatusCode::BAD_REQUEST, "built-in styles can't be deleted");
+        Ok(Ok(())) => log::info!("deleted sticker image {id:?}"),
+        Ok(Err(stickers::RemoveError::BuiltIn)) => {
+            return error(StatusCode::BAD_REQUEST, "built-in images can't be deleted");
         }
-        Ok(Err(nekos::RemoveError::NotFound)) => {
-            return error(StatusCode::NOT_FOUND, "no such maneki-neko image");
+        Ok(Err(stickers::RemoveError::NotFound)) => {
+            return error(StatusCode::NOT_FOUND, "no such sticker image");
         }
-        Ok(Err(nekos::RemoveError::Io(e))) => return error(StatusCode::CONFLICT, e),
+        Ok(Err(stickers::RemoveError::Io(e))) => return error(StatusCode::CONFLICT, e),
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
-    let ov = shared.settings().overlay;
-    let style = if ov.style == id {
-        let lib = shared.nekos.clone();
-        let disabled = ov.disabled.clone();
-        let first = tokio::task::spawn_blocking(move || lib.first_enabled(&disabled))
-            .await
-            .unwrap_or_else(|_| nekos::DEFAULT_STYLE.into());
-        Some(first)
-    } else {
-        None
-    };
-    let disabled = ov
+    let st = shared.settings().stickers;
+    let lib = shared.stickers.clone();
+    let gone = id.clone();
+    // Replacements for the stickers that showed it (listing reads the folder).
+    let update = tokio::task::spawn_blocking(move || {
+        let first = lib.first_enabled(&st.disabled, &st.order);
+        let shown: Vec<String> = st.items.iter().map(|i| i.image.clone()).collect();
+        st.items
+            .iter()
+            .filter(|i| i.image == gone)
+            .map(|i| StickerPatch {
+                id: i.id,
+                image: Some(if i.random {
+                    lib.random_image(&i.tags, &st.tags, &st.disabled, &gone, &shown)
+                        .unwrap_or_default()
+                } else {
+                    first.clone()
+                }),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    let st = shared.settings().stickers;
+    let disabled = st
         .disabled
         .contains(&id)
-        .then(|| ov.disabled.iter().filter(|d| **d != id).cloned().collect());
-    if style.is_some() || disabled.is_some() {
+        .then(|| st.disabled.iter().filter(|d| **d != id).cloned().collect());
+    let tags = st
+        .tags
+        .contains_key(&id)
+        .then(|| [(id.clone(), Vec::new())].into());
+    let order = st
+        .order
+        .contains(&id)
+        .then(|| st.order.iter().filter(|o| **o != id).cloned().collect());
+    if !update.is_empty() || disabled.is_some() || tags.is_some() || order.is_some() {
         let patch = SettingsPatch {
-            overlay: Some(OverlayPatch {
-                style,
+            stickers: Some(StickersPatch {
+                update: (!update.is_empty()).then_some(update),
                 disabled,
+                tags,
+                order,
                 ..Default::default()
             }),
             ..Default::default()
@@ -385,20 +445,20 @@ async fn delete_neko(
     Json(shared.settings()).into_response()
 }
 
-/// A user's maneki-neko image, as is. SVGs are sandboxed (no scripts, no external loads).
-async fn custom_neko(
+/// A user's sticker image, as is. SVGs are sandboxed (no scripts, no external loads).
+async fn custom_sticker_image(
     State(shared): State<Arc<Shared>>,
     axum::extract::Path(file): axum::extract::Path<String>,
 ) -> Response {
-    let Some(path) = shared.nekos.custom_path(&file) else {
-        return error(StatusCode::NOT_FOUND, "no such maneki-neko image");
+    let Some(path) = shared.stickers.custom_path(&file) else {
+        return error(StatusCode::NOT_FOUND, "no such sticker image");
     };
     match tokio::task::spawn_blocking(move || std::fs::read(path)).await {
         Ok(Ok(bytes)) => (
             [
                 (
                     header::CONTENT_TYPE,
-                    HeaderValue::from_static(nekos::content_type(&file)),
+                    HeaderValue::from_static(stickers::content_type(&file)),
                 ),
                 (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
                 (
@@ -415,7 +475,7 @@ async fn custom_neko(
             bytes,
         )
             .into_response(),
-        _ => error(StatusCode::NOT_FOUND, "no such maneki-neko image"),
+        _ => error(StatusCode::NOT_FOUND, "no such sticker image"),
     }
 }
 
@@ -476,19 +536,34 @@ async fn patch_config(
     };
     // Device changes are applied by the video loop first (with rollback on failure); the rest of
     // the patch is committed only if that worked.
-    if let Some(style) = patch.overlay.as_ref().and_then(|o| o.style.as_ref())
-        && !shared.nekos.exists(style)
-    {
-        let folder = shared
-            .nekos
-            .dir()
-            .map_or("the config directory's nekos folder".into(), |d| {
-                d.display().to_string()
-            });
-        return error(
-            StatusCode::CONFLICT,
-            format!("no maneki-neko named {style:?} (built-in styles, or image files in {folder})"),
-        );
+    if let Some(p) = &patch.stickers {
+        let images = p
+            .items
+            .iter()
+            .flatten()
+            .map(|i| &i.image)
+            .chain(p.update.iter().flatten().filter_map(|u| u.image.as_ref()));
+        let lib = shared.stickers.clone();
+        let images: Vec<String> = images.cloned().collect();
+        let missing = tokio::task::spawn_blocking(move || {
+            images.into_iter().find(|i| !i.is_empty() && !lib.exists(i))
+        })
+        .await
+        .unwrap_or_default();
+        if let Some(image) = missing {
+            let folder = shared
+                .stickers
+                .dir()
+                .map_or("the config directory's stickers folder".into(), |d| {
+                    d.display().to_string()
+                });
+            return error(
+                StatusCode::CONFLICT,
+                format!(
+                    "no sticker image named {image:?} (built-in images, or image files in {folder})"
+                ),
+            );
+        }
     }
     let _guard = shared.device_lock.lock().await;
     let current = shared.settings();
@@ -1090,6 +1165,13 @@ mod tests {
     }
 
     fn shared_with_store(store: Option<crate::persist::Store>) -> Arc<Shared> {
+        shared_with(store, crate::stickers::Library::new(None))
+    }
+
+    fn shared_with(
+        store: Option<crate::persist::Store>,
+        library: crate::stickers::Library,
+    ) -> Arc<Shared> {
         let mut settings = Settings {
             model: Some(ModelChoice::Mediapipe),
             ..crate::control::tests::base()
@@ -1103,7 +1185,7 @@ mod tests {
                 ..Default::default()
             },
             store,
-            crate::nekos::Library::new(None),
+            library,
         );
         // Stand-in for the video loop: accepts device changes, except opening /dev/zero.
         std::thread::spawn(move || {
@@ -1541,11 +1623,117 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stickers_list_images_with_their_tags() {
+        let app = router(shared());
+        let get = || Request::get("/api/stickers").body(Body::empty()).unwrap();
+        let (st, body) = call(&app, get()).await;
+        assert_eq!(st, StatusCode::OK);
+        let lib: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(lib["images"].as_array().unwrap().len(), 12);
+        assert_eq!(lib["images"][1]["id"], "kuro");
+        assert_eq!(lib["images"][1]["tags"], serde_json::json!(["maneki-neko"]));
+        assert_eq!(lib["tags"], serde_json::json!(["maneki-neko"]));
+        // Tags changed through the configuration show up in the list.
+        let (st, _) = call(
+            &app,
+            patch(r#"{"stickers": {"tags": {"kuro": ["Black", "maneki-neko"]}}}"#),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let lib: serde_json::Value = serde_json::from_slice(&call(&app, get()).await.1).unwrap();
+        assert_eq!(
+            lib["images"][1]["tags"],
+            serde_json::json!(["black", "maneki-neko"])
+        );
+        assert_eq!(lib["tags"], serde_json::json!(["black", "maneki-neko"]));
+        // Two stickers, one random; an unknown image is refused.
+        let two = r#"{"stickers": {"enabled": true, "items": [
+            {"id": 1, "x": 0.1, "y": 0.1, "size": 0.3, "wave": true, "image": "kin"},
+            {"id": 2, "x": 0.6, "y": 0.5, "size": 0.3, "wave": false, "image": "kuro",
+             "random": true, "tags": ["black"]}]}}"#;
+        let (st, body) = call(&app, patch(two)).await;
+        assert_eq!(st, StatusCode::OK);
+        let cfg: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            cfg["stickers"]["items"][1]["tags"],
+            serde_json::json!(["black"])
+        );
+        let bad = r#"{"stickers": {"update": [{"id": 1, "image": "nope.png"}]}}"#;
+        assert_eq!(call(&app, patch(bad)).await.0, StatusCode::CONFLICT);
+        let svg = Request::get("/stickers/kuro.svg")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&app, svg).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn images_are_added_last_and_can_be_reordered() {
+        let dir = crate::persist::testutil::TempDir::new("api-order");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let app = router(shared_with(
+            None,
+            crate::stickers::Library::new(Some(dir.0.clone())),
+        ));
+        let ids = |body: &[u8]| -> Vec<String> {
+            let lib: serde_json::Value = serde_json::from_slice(body).unwrap();
+            lib["images"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| i["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let get = || Request::get("/api/stickers").body(Body::empty()).unwrap();
+        let add = |name: &str| {
+            Request::post(format!("/api/stickers?name={name}"))
+                .body(Body::from(crate::stickers::tests::png(2, 2)))
+                .unwrap()
+        };
+        // "zebra" then "apple": sorted by name, "apple" would come before "zebra".
+        assert_eq!(call(&app, add("zebra.png")).await.0, StatusCode::CREATED);
+        assert_eq!(call(&app, add("apple.png")).await.0, StatusCode::CREATED);
+        let list = ids(&call(&app, get()).await.1);
+        assert_eq!(list.len(), 14);
+        assert_eq!(list[12..], ["zebra.png", "apple.png"]);
+        // Reordered: the images named first, the others after them.
+        let (st, _) = call(
+            &app,
+            patch(r#"{"stickers": {"order": ["apple.png", "kuro", "apple.png"]}}"#),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let list = ids(&call(&app, get()).await.1);
+        assert_eq!(list[..3], ["apple.png", "kuro", "classic"]);
+        assert_eq!(list.len(), 14);
+        // The first image switched on replaces a deleted one; it leaves the order.
+        let one = r#"{"stickers": {"items": [
+            {"id": 1, "x": 0.1, "y": 0.1, "size": 0.3, "wave": true, "image": "zebra.png"}],
+            "disabled": ["apple.png"]}}"#;
+        assert_eq!(call(&app, patch(one)).await.0, StatusCode::OK);
+        let del = Request::delete("/api/stickers/zebra.png")
+            .body(Body::empty())
+            .unwrap();
+        let (st, body) = call(&app, del).await;
+        assert_eq!(st, StatusCode::OK);
+        let cfg: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(cfg["stickers"]["items"][0]["image"], "kuro");
+        assert_eq!(cfg["stickers"]["order"][0], "apple.png");
+        assert!(
+            !cfg["stickers"]["order"]
+                .as_array()
+                .unwrap()
+                .contains(&"zebra.png".into())
+        );
+        let bad = r#"{"stickers": {"order": [""]}}"#;
+        assert_eq!(call(&app, patch(bad)).await.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
     async fn features_switch_off_and_back_to_their_defaults() {
         let app = router(shared());
         let (st, body) = call(
             &app,
-            patch(r#"{"features": {"background_image": false, "maneki_neko": false}}"#),
+            patch(r#"{"features": {"background_image": false, "stickers": false}}"#),
         )
         .await;
         assert_eq!(st, StatusCode::OK);
@@ -1561,7 +1749,7 @@ mod tests {
             .body(Body::from(r#"{"url": "https://example.com/a.jpg"}"#))
             .unwrap();
         assert_eq!(call(&app, link).await.0, StatusCode::CONFLICT);
-        for p in [r#"{"mode": "image"}"#, r#"{"overlay": {"enabled": true}}"#] {
+        for p in [r#"{"mode": "image"}"#, r#"{"stickers": {"enabled": true}}"#] {
             assert_eq!(call(&app, patch(p)).await.0, StatusCode::CONFLICT, "{p}");
         }
         assert_eq!(
@@ -1581,7 +1769,7 @@ mod tests {
                 "blur": true,
                 "background_image": true,
                 "background_links": true,
-                "maneki_neko": true,
+                "stickers": true,
                 "face_decorations": true,
                 "face_debug": false,
                 "model_choice": false,

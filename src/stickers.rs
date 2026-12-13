@@ -1,13 +1,21 @@
-//! Maneki-neko artwork: the built-in styles, plus the user's own images in `<config dir>/nekos/`.
+// Copyright (C) 2026 Bruno Macherel
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Sticker images: the built-in maneki-nekos, plus the user's own images in
+//! `<config dir>/stickers/`.
 //!
-//! A style is named by an id: the built-in names (`classic`, `kuro`...) or the file name of an
+//! An image is named by an id: the built-in names (`classic`, `kuro`...) or the file name of an
 //! image in the folder (`my-cat.png`). User images can be SVG, PNG, JPEG, WebP or GIF; animated
-//! GIF, WebP and PNG (APNG) play in a loop. The folder is read again each time styles are listed, so files can be added, replaced
-//! or removed while vcam runs.
+//! GIF, WebP and PNG (APNG) play in a loop. The folder is read again each time images are listed,
+//! so files can be added, replaced or removed while vcam runs.
+//!
+//! Images carry tags (the built-in cats start with [`DEFAULT_TAG`]), kept in the settings; a
+//! random sticker is picked among the images with one of its tags.
 //!
 //! The paw beckons when the artwork is an SVG with the same "paw rig" as the built-in cats: a
 //! group `<g id="paw" transform="rotate(0 X Y)">` holding the raised paw, rotated around (X, Y).
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -17,7 +25,8 @@ use utoipa::ToSchema;
 
 use crate::persist::OwnerOnly;
 
-/// The built-in styles: id, display name, artwork. All original art in `web/nekos/`.
+/// The built-in images (maneki-nekos): id, display name, artwork. All original art in
+/// `web/nekos/`.
 const BUILTIN: [(&str, &str, &str); 12] = [
     (
         "classic",
@@ -45,9 +54,16 @@ const BUILTIN: [(&str, &str, &str); 12] = [
     ),
 ];
 
-pub const DEFAULT_STYLE: &str = "classic";
+pub const DEFAULT_IMAGE: &str = "classic";
+/// The tag the built-in images have until their tags are changed.
+pub const DEFAULT_TAG: &str = "maneki-neko";
 /// Name of the user's folder inside the config directory.
-pub const FOLDER: &str = "nekos";
+pub const FOLDER: &str = "stickers";
+/// Where the user's images were kept before stickers (when there was a single maneki-neko).
+const LEGACY_FOLDER: &str = "nekos";
+/// Largest number of tags on an image or a random sticker, and longest tag.
+pub const MAX_TAGS: usize = 20;
+pub const MAX_TAG_LEN: usize = 40;
 /// User images larger than this are ignored (they're drawn at a few hundred pixels anyway).
 const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 /// Largest accepted width or height of a user bitmap.
@@ -57,39 +73,107 @@ const MAX_FRAMES: usize = 300;
 const MAX_ANIMATION_BYTES: usize = 256 * 1024 * 1024;
 const EXTENSIONS: [&str; 6] = ["svg", "png", "jpg", "jpeg", "webp", "gif"];
 
-/// The SVG of a built-in style.
+/// The SVG of a built-in image.
 pub fn builtin_svg(id: &str) -> Option<&'static str> {
     BUILTIN.iter().find(|b| b.0 == id).map(|b| b.2)
 }
 
-/// A style that can be chosen.
+/// The tags of image `id`: those set in `tags` (the settings' `stickers.tags`), else the default
+/// ones ([`DEFAULT_TAG`] for the built-in images, none for the user's).
+pub fn tags_of(id: &str, tags: &BTreeMap<String, Vec<String>>) -> Vec<String> {
+    match tags.get(id) {
+        Some(t) => t.clone(),
+        None if builtin_svg(id).is_some() => vec![DEFAULT_TAG.into()],
+        None => Vec::new(),
+    }
+}
+
+/// A tag as stored: trimmed, lowercase, inner blanks collapsed to one space. `None` if empty or
+/// too long.
+pub fn normalize_tag(tag: &str) -> Option<String> {
+    let t = tag
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    (!t.is_empty() && t.chars().count() <= MAX_TAG_LEN).then_some(t)
+}
+
+/// Puts the images in the order chosen in the settings (`stickers.order`): those it names
+/// first, in that order, then the others in their default order (new images are appended to
+/// it, so they come last).
+pub fn sort_by_order(images: &mut [StickerImage], order: &[String]) {
+    let rank: HashMap<&str, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.as_str(), i))
+        .collect();
+    images.sort_by_key(|i| rank.get(i.id.as_str()).copied().unwrap_or(usize::MAX));
+}
+
+/// Normalized, sorted, without duplicates; an error if a tag is empty or too long, or there are
+/// too many.
+pub fn normalize_tags(tags: &[String]) -> Result<Vec<String>, String> {
+    let mut out = tags
+        .iter()
+        .map(|t| {
+            normalize_tag(t)
+                .ok_or_else(|| format!("tags must be 1 to {MAX_TAG_LEN} characters long"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    out.sort();
+    out.dedup();
+    if out.len() > MAX_TAGS {
+        return Err(format!("at most {MAX_TAGS} tags"));
+    }
+    Ok(out)
+}
+
+/// Moves the user's images from the folder used before stickers (`nekos`) to [`FOLDER`], once.
+pub fn migrate_folder(config_dir: &Path) {
+    let (old, new) = (config_dir.join(LEGACY_FOLDER), config_dir.join(FOLDER));
+    if old.is_dir() && !new.exists() {
+        match std::fs::rename(&old, &new) {
+            Ok(()) => log::info!("moved {} to {}", old.display(), new.display()),
+            Err(e) => log::warn!("could not move {} to {}: {e}", old.display(), new.display()),
+        }
+    }
+}
+
+/// An image that can be shown as a sticker.
 #[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
-pub struct NekoInfo {
-    /// Value for `overlay.style`: a built-in name, or the file name of a user image.
+pub struct StickerImage {
+    /// Value for a sticker's `image`: a built-in name, or the file name of a user image.
     #[schema(example = "classic")]
     pub id: String,
     /// Display name.
     pub name: String,
     /// Where the artwork is served (user images carry a version, so edits show up).
-    #[schema(example = "/nekos/classic.svg")]
+    #[schema(example = "/stickers/classic.svg")]
     pub url: String,
     /// Width / height of the artwork.
     pub aspect: f32,
-    /// Whether the paw can beckon (built-in styles, and SVGs with the paw rig).
+    /// Whether the paw can beckon (built-in images, and SVGs with the paw rig).
     pub waves: bool,
     /// Whether it's an animation (GIF, WebP or PNG), which plays in a loop.
     pub animated: bool,
     /// Whether it comes from the user's folder.
     pub custom: bool,
+    /// Its tags (see `stickers.tags` in the configuration).
+    #[schema(example = json!(["maneki-neko"]))]
+    pub tags: Vec<String>,
 }
 
-/// The available styles and where users can add their own.
+/// The available images and where users can add their own.
 #[derive(Clone, Debug, Serialize, ToSchema)]
-pub struct NekoList {
-    /// The folder read for user images (`<config dir>/nekos`), `null` if there is no config
+pub struct StickerLibrary {
+    /// The folder read for user images (`<config dir>/stickers`), `null` if there is no config
     /// directory. It may not exist yet.
     pub folder: Option<String>,
-    pub styles: Vec<NekoInfo>,
+    /// The built-in images first, then the user's by name.
+    pub images: Vec<StickerImage>,
+    /// Every tag in use, sorted.
+    pub tags: Vec<String>,
 }
 
 /// Loaded artwork, ready to render.
@@ -177,7 +261,7 @@ fn svg_options(dir: Option<&Path>) -> usvg::Options<'static> {
     }
 }
 
-/// The built-in styles and the user's folder.
+/// The built-in images and the user's folder.
 #[derive(Clone, Debug)]
 pub struct Library {
     dir: Option<PathBuf>,
@@ -193,7 +277,7 @@ impl Library {
         self.dir.as_deref()
     }
 
-    /// The file of a user style, if `id` is a valid image file name (the file may not exist).
+    /// The file of a user image, if `id` is a valid image file name (the file may not exist).
     pub fn custom_path(&self, id: &str) -> Option<PathBuf> {
         let dir = self.dir.as_ref()?;
         let valid_name = !id.is_empty()
@@ -203,7 +287,7 @@ impl Library {
         (valid_name && extension(id).is_some()).then(|| dir.join(id))
     }
 
-    /// Whether `id` names a built-in style or an existing user image.
+    /// Whether `id` names a built-in image or an existing user image.
     pub fn exists(&self, id: &str) -> bool {
         builtin_svg(id).is_some() || self.custom_path(id).is_some_and(|p| p.is_file())
     }
@@ -214,51 +298,72 @@ impl Library {
         std::fs::metadata(p).and_then(|m| m.modified()).ok()
     }
 
-    /// Built-in styles first, then the user's images by name. Unusable files are skipped (and
-    /// logged).
-    /// A random style other than `current` and the `disabled` ones (built-in or the user's), if
-    /// there is one.
-    pub fn random_style(&self, current: &str, disabled: &[String]) -> Option<String> {
+    /// A random image with one of `wanted` tags, not `disabled`, preferably not one of `avoid`
+    /// (the image shown and those of the other stickers), never `current`. `None` if there is
+    /// none.
+    pub fn random_image(
+        &self,
+        wanted: &[String],
+        tags: &BTreeMap<String, Vec<String>>,
+        disabled: &[String],
+        current: &str,
+        avoid: &[String],
+    ) -> Option<String> {
         let ids: Vec<String> = self
-            .list()
-            .styles
+            .list(tags)
+            .images
             .into_iter()
-            .map(|s| s.id)
-            .filter(|id| id != current && !disabled.contains(id))
+            .filter(|i| {
+                i.id != current
+                    && !disabled.contains(&i.id)
+                    && i.tags.iter().any(|t| wanted.contains(t))
+            })
+            .map(|i| i.id)
             .collect();
-        if ids.is_empty() {
+        let fresh: Vec<&String> = ids.iter().filter(|id| !avoid.contains(id)).collect();
+        let pool: Vec<&String> = if fresh.is_empty() {
+            ids.iter().collect()
+        } else {
+            fresh
+        };
+        if pool.is_empty() {
             return None;
         }
-        // A fresh randomly-seeded hasher is random enough to pick a cat.
+        // A fresh randomly-seeded hasher is random enough to pick an image.
         use std::hash::{BuildHasher, Hasher};
         let r = std::collections::hash_map::RandomState::new()
             .build_hasher()
             .finish();
-        Some(ids[(r % ids.len() as u64) as usize].clone())
+        Some(pool[(r % pool.len() as u64) as usize].clone())
     }
 
-    /// The first style (in listing order) that isn't `disabled`; the default style if they all
+    /// The first image (in listing order) that isn't `disabled`; the default one if they all
     /// are.
-    pub fn first_enabled(&self, disabled: &[String]) -> String {
-        self.list()
-            .styles
+    pub fn first_enabled(&self, disabled: &[String], order: &[String]) -> String {
+        let mut images = self.list(&BTreeMap::new()).images;
+        sort_by_order(&mut images, order);
+        images
             .into_iter()
-            .map(|s| s.id)
+            .map(|i| i.id)
             .find(|id| !disabled.contains(id))
-            .unwrap_or_else(|| DEFAULT_STYLE.into())
+            .unwrap_or_else(|| DEFAULT_IMAGE.into())
     }
 
-    pub fn list(&self) -> NekoList {
-        let mut styles: Vec<NekoInfo> = BUILTIN
+    /// The built-in images first, then the user's by name, with their `tags` (the settings'
+    /// `stickers.tags`). Unusable files are skipped (and logged). See [`sort_by_order`] for the
+    /// order chosen in the settings.
+    pub fn list(&self, tags: &BTreeMap<String, Vec<String>>) -> StickerLibrary {
+        let mut images: Vec<StickerImage> = BUILTIN
             .iter()
-            .map(|(id, name, _)| NekoInfo {
+            .map(|(id, name, _)| StickerImage {
                 id: (*id).into(),
                 name: (*name).into(),
-                url: format!("/nekos/{id}.svg"),
+                url: format!("/stickers/{id}.svg"),
                 aspect: 230.0 / 250.0,
                 waves: true,
                 animated: false,
                 custom: false,
+                tags: Vec::new(),
             })
             .collect();
         let mut custom = Vec::new();
@@ -275,15 +380,24 @@ impl Library {
                 // Only what's needed to list it: animations aren't decoded here.
                 match self.probe(&id) {
                     Ok(shape) => custom.push(self.info(&id, &shape)),
-                    Err(e) => log::warn!("maneki-neko {}: {e}", entry.path().display()),
+                    Err(e) => log::warn!("sticker {}: {e}", entry.path().display()),
                 }
             }
         }
         custom.sort_by_key(|n| n.name.to_lowercase());
-        styles.extend(custom);
-        NekoList {
+        images.extend(custom);
+        for i in &mut images {
+            i.tags = tags_of(&i.id, tags);
+        }
+        let mut all: Vec<String> = images.iter().flat_map(|i| i.tags.clone()).collect();
+        // Tags only set on random stickers' images that are gone still count as known.
+        all.extend(tags.values().flatten().cloned());
+        all.sort();
+        all.dedup();
+        StickerLibrary {
             folder: self.dir.as_ref().map(|d| d.display().to_string()),
-            styles,
+            images,
+            tags: all,
         }
     }
 
@@ -328,7 +442,7 @@ impl Library {
         })
     }
 
-    fn info(&self, id: &str, shape: &Shape) -> NekoInfo {
+    fn info(&self, id: &str, shape: &Shape) -> StickerImage {
         let Shape {
             aspect,
             waves,
@@ -341,18 +455,19 @@ impl Library {
         let name = Path::new(id)
             .file_stem()
             .map_or(id.into(), |s| s.to_string_lossy().into_owned());
-        NekoInfo {
+        StickerImage {
             id: id.into(),
             name,
-            url: format!("/nekos/custom/{}?v={version}", url_escape(id)),
+            url: format!("/stickers/custom/{}?v={version}", url_escape(id)),
             aspect,
             waves,
             animated,
             custom: true,
+            tags: Vec::new(),
         }
     }
 
-    /// Loads (and validates) a style's artwork.
+    /// Loads (and validates) an image's artwork.
     pub fn load(&self, id: &str) -> Result<Art, String> {
         if let Some(svg) = builtin_svg(id) {
             return Ok(Art::Svg {
@@ -368,7 +483,7 @@ impl Library {
     fn read_custom(&self, id: &str) -> Result<(Vec<u8>, bool), String> {
         let path = self
             .custom_path(id)
-            .ok_or_else(|| format!("no maneki-neko named {id:?}"))?;
+            .ok_or_else(|| format!("no sticker image named {id:?}"))?;
         let meta = std::fs::metadata(&path).map_err(|e| format!("can't read it: {e}"))?;
         if meta.len() > MAX_FILE_BYTES {
             return Err(format!(
@@ -426,8 +541,8 @@ impl Library {
     }
 
     /// Adds an uploaded image to the folder (created if needed) under a free name based on
-    /// `name`, after checking that it can be drawn. Returns the new style.
-    pub fn add(&self, name: &str, bytes: Vec<u8>) -> Result<NekoInfo, String> {
+    /// `name`, after checking that it can be drawn. Returns the new image (without tags).
+    pub fn add(&self, name: &str, bytes: Vec<u8>) -> Result<StickerImage, String> {
         let dir = self
             .dir
             .as_ref()
@@ -473,7 +588,7 @@ impl Library {
             .take(100)
             .collect::<String>();
         let stem = if stem.is_empty() {
-            "neko".to_string()
+            "sticker".to_string()
         } else {
             stem
         };
@@ -520,7 +635,7 @@ impl Library {
         Err("too many files with that name".into())
     }
 
-    /// Deletes a user image. Built-in styles can't be removed.
+    /// Deletes a user image. Built-in images can't be removed.
     pub fn remove(&self, id: &str) -> Result<(), RemoveError> {
         if builtin_svg(id).is_some() {
             return Err(RemoveError::BuiltIn);
@@ -680,8 +795,8 @@ pub(crate) mod tests {
         assert!(info.animated && !info.waves);
         assert_eq!(info.aspect, 3.0);
         let listed = lib
-            .list()
-            .styles
+            .list(&BTreeMap::new())
+            .images
             .into_iter()
             .find(|s| s.id == "dance.gif")
             .unwrap();
@@ -707,7 +822,7 @@ pub(crate) mod tests {
         let turned = art.svg_with_paw(12.5).unwrap();
         assert!(turned.contains(r#"<g id="paw" transform="rotate(12.50 80 10)">"#));
         for (_, _, svg) in BUILTIN {
-            let rig = find_paw_rig(svg).expect("built-in styles have the paw rig");
+            let rig = find_paw_rig(svg).expect("built-in images have the paw rig");
             assert_eq!((rig.cx, rig.cy), (70.0, 168.0));
         }
         assert!(find_paw_rig(r#"<svg><g id="paw"><rect/></g></svg>"#).is_none());
@@ -729,8 +844,8 @@ pub(crate) mod tests {
         std::fs::write(dir.0.join("notes.txt"), b"hello").unwrap();
         std::fs::write(dir.0.join(".hidden.png"), png(4, 4)).unwrap();
         let lib = Library::new(Some(dir.0.clone()));
-        let list = lib.list();
-        let ids: Vec<&str> = list.styles.iter().map(|s| s.id.as_str()).collect();
+        let list = lib.list(&BTreeMap::new());
+        let ids: Vec<&str> = list.images.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(
             ids,
             [
@@ -751,7 +866,7 @@ pub(crate) mod tests {
                 "Rigged.svg"
             ]
         );
-        let get = |id: &str| list.styles.iter().find(|s| s.id == id).unwrap();
+        let get = |id: &str| list.images.iter().find(|s| s.id == id).unwrap();
         assert!(get("Rigged.svg").waves && get("Rigged.svg").custom);
         assert_eq!(get("Rigged.svg").aspect, 2.0);
         assert!(!get("plain.svg").waves);
@@ -760,7 +875,7 @@ pub(crate) mod tests {
         assert!(
             get("blue cat.PNG")
                 .url
-                .starts_with("/nekos/custom/blue%20cat.PNG?v=")
+                .starts_with("/stickers/custom/blue%20cat.PNG?v=")
         );
         assert!(get("classic").waves && !get("classic").custom);
 
@@ -780,7 +895,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             lib.add("", RIGGED.as_bytes().to_vec()).unwrap().id,
-            "neko.svg"
+            "sticker.svg"
         );
         assert!(lib.add("x.png", b"garbage".to_vec()).is_err());
         assert!(lib.add("x.svg", b"<svg nope".to_vec()).is_err());
@@ -791,19 +906,81 @@ pub(crate) mod tests {
         assert_eq!(lib.remove("../settings.json"), Err(RemoveError::NotFound));
         assert!(Library::new(None).add("a.png", png(2, 2)).is_err());
 
-        // A random style is never the current one, nor a disabled one.
-        let lib = Library::new(None);
-        let disabled: Vec<String> = BUILTIN[2..].iter().map(|b| b.0.to_string()).collect();
-        for _ in 0..20 {
-            let r = lib.random_style("classic", &[]).unwrap();
-            assert!(r != "classic" && builtin_svg(&r).is_some());
-            assert_eq!(lib.random_style("classic", &disabled).unwrap(), "kuro");
-        }
-        assert!(lib.random_style("kuro", &disabled[..]).is_some()); // classic is left
-        let all: Vec<String> = BUILTIN.iter().map(|b| b.0.to_string()).collect();
-        assert!(lib.random_style("classic", &all).is_none());
+        // No folder: only the built-ins, with the default tag.
+        let list = Library::new(None).list(&BTreeMap::new());
+        assert_eq!(list.images.len(), BUILTIN.len());
+        assert!(list.images.iter().all(|i| i.tags == [DEFAULT_TAG]));
+        assert_eq!(list.tags, [DEFAULT_TAG]);
+    }
 
-        // No folder: only the built-ins.
-        assert_eq!(Library::new(None).list().styles.len(), BUILTIN.len());
+    #[test]
+    fn tags_and_random_images() {
+        let dir = TempDir::new("stickers-tags");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("dog.png"), png(4, 4)).unwrap();
+        std::fs::write(dir.0.join("hat.png"), png(4, 4)).unwrap();
+        let lib = Library::new(Some(dir.0.clone()));
+        let s = |v: &[&str]| v.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        let mut tags = BTreeMap::new();
+        tags.insert("dog.png".to_string(), s(&["animal"]));
+        tags.insert("kuro".to_string(), s(&["animal", "black"]));
+        assert_eq!(tags_of("dog.png", &tags), ["animal"]);
+        assert_eq!(tags_of("hat.png", &tags), Vec::<String>::new());
+        assert_eq!(tags_of("classic", &tags), [DEFAULT_TAG]);
+        let list = lib.list(&tags);
+        assert_eq!(list.tags, ["animal", "black", DEFAULT_TAG]);
+
+        // Only images with one of the tags, never the current one.
+        for _ in 0..20 {
+            let r = lib
+                .random_image(&s(&["animal"]), &tags, &[], "", &[])
+                .unwrap();
+            assert!(r == "dog.png" || r == "kuro", "{r}");
+            assert_eq!(
+                lib.random_image(&s(&["animal"]), &tags, &[], "kuro", &[]),
+                Some("dog.png".into())
+            );
+            // Disabled images are left out.
+            assert_eq!(
+                lib.random_image(&s(&["animal"]), &tags, &s(&["dog.png"]), "", &[]),
+                Some("kuro".into())
+            );
+            // Images other stickers show are avoided while there are others.
+            assert_eq!(
+                lib.random_image(&s(&["animal"]), &tags, &[], "", &s(&["kuro"])),
+                Some("dog.png".into())
+            );
+            assert!(
+                lib.random_image(&s(&["animal"]), &tags, &[], "", &s(&["kuro", "dog.png"]))
+                    .is_some()
+            );
+            let r = lib
+                .random_image(&s(&["black", DEFAULT_TAG]), &tags, &[], "", &[])
+                .unwrap();
+            assert!(builtin_svg(&r).is_some() && r != "dog.png");
+        }
+        assert_eq!(
+            lib.random_image(&s(&["animal"]), &tags, &s(&["dog.png"]), "kuro", &[]),
+            None
+        );
+        assert_eq!(lib.random_image(&s(&["nope"]), &tags, &[], "", &[]), None);
+
+        assert_eq!(normalize_tag("  Big   Cats "), Some("big cats".into()));
+        assert_eq!(normalize_tag("  "), None);
+        assert_eq!(normalize_tags(&s(&["B", "a", "b "])).unwrap(), ["a", "b"]);
+        assert!(normalize_tags(&s(&[""])).is_err());
+        assert!(normalize_tags(&(0..30).map(|i| i.to_string()).collect::<Vec<_>>()).is_err());
+    }
+
+    #[test]
+    fn the_old_folder_is_moved_once() {
+        let dir = TempDir::new("stickers-migrate");
+        std::fs::create_dir_all(dir.0.join("nekos")).unwrap();
+        std::fs::write(dir.0.join("nekos/cat.png"), png(2, 2)).unwrap();
+        migrate_folder(&dir.0);
+        assert!(dir.0.join("stickers/cat.png").is_file() && !dir.0.join("nekos").exists());
+        std::fs::create_dir_all(dir.0.join("nekos")).unwrap();
+        migrate_folder(&dir.0); // already moved: left alone
+        assert!(dir.0.join("nekos").is_dir());
     }
 }
