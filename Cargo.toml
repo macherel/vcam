@@ -3,7 +3,7 @@ members = [".", "crates/vcam-shm", "crates/vcam-camera-windows"]
 
 [package]
 name = "vcam"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 authors = ["Bruno Macherel"]
 description = "Virtual webcam for Linux and Windows 11 with background blur and replacement"
