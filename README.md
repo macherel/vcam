@@ -702,7 +702,8 @@ it never lags behind the image. The cost is about one frame of extra latency.
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md), and the
+[code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
