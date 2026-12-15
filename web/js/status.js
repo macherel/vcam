@@ -23,7 +23,7 @@ export function renderStatus() {
   $("m-comp").textContent = status.composite_ms.toFixed(1);
   $("m-seg").textContent = config && config.mode !== "passthrough" ? status.segmentation_ms.toFixed(1) : "–";
   const c = status.camera, o = status.output;
-  $("s-camera").textContent = `${c.name} (${c.device})`;
+  $("s-camera").textContent = c.name ? `${c.name} (${c.device})` : c.device;
   const n = status.readers;
   $("s-use").textContent =
     n === null ? tr("always on (the virtual camera doesn't report its viewers)")
@@ -31,7 +31,8 @@ export function renderStatus() {
     : config && config.camera_idle_timeout === "never" ? tr("always on (set to never turn off)")
     : status.camera_active ? tr("on for this preview (no app is using the virtual camera)")
     : tr("off: no app is using the virtual camera");
-  $("s-format").textContent = `${c.format} ${c.width}×${c.height}` +
+  // Known once the camera has been on (it starts off when no app is using the virtual camera).
+  $("s-format").textContent = !c.format ? "–" : `${c.format} ${c.width}×${c.height}` +
     (config && (config.camera.width !== c.width || config.camera.height !== c.height)
       ? " " + tr("(asked {size})", { size: `${config.camera.width}×${config.camera.height}` }) : "");
   $("s-output").textContent = `${o.device} ${o.width}×${o.height}`;

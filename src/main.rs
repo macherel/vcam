@@ -448,7 +448,7 @@ fn main() -> Result<()> {
     };
     let dump = args.dump.clone().map(|p| (p, args.dump_frames.max(1)));
 
-    let (sink, output_cfg) = match open_sink(&output_cfg, args.fps, dump.as_ref()) {
+    let (mut sink, output_cfg) = match open_sink(&output_cfg, args.fps, dump.as_ref()) {
         Ok(s) => (s, output_cfg),
         Err(e) if output_cfg != cli_output => {
             log::warn!(
@@ -463,16 +463,49 @@ fn main() -> Result<()> {
         Err(e) => return Err(e),
     };
     let (w, h) = (output_cfg.width, output_cfg.height);
-    let (capture, camera_cfg) = match start_camera(&camera_cfg, w, h) {
-        Ok(c) => (c, camera_cfg),
-        Err(e) if camera_cfg != cli_camera => {
+    // The camera starts only if it's wanted right away: an app already reads the virtual camera,
+    // or the camera never turns off (or readers aren't reported). Otherwise it stays off (its
+    // light too) until someone watches.
+    let readers = watch_readers(&mut sink);
+    let wanted = readers.is_none_or(|n| n > 0) || camera_idle_timeout == IdleTimeout::NEVER;
+    let (capture, camera_cfg, camera_info) = if wanted {
+        let (capture, camera_cfg) = match start_camera(&camera_cfg, w, h) {
+            Ok(c) => (c, camera_cfg),
+            Err(e) if camera_cfg != cli_camera => {
+                log::warn!(
+                    "saved camera can't be used ({e:#}); using {}",
+                    cli_camera.device
+                );
+                (start_camera(&cli_camera, w, h)?, cli_camera.clone())
+            }
+            Err(e) => return Err(e),
+        };
+        let status = camera_status(&camera_cfg, &capture.info);
+        (Some(capture), camera_cfg, status)
+    } else {
+        // Without opening it: is the saved camera still there? (Listing doesn't turn it on.)
+        let cameras = capture::list_devices().cameras;
+        let present = |cfg: &CameraSettings| cameras.iter().find(|c| c.path == cfg.device);
+        let camera_cfg = if present(&camera_cfg).is_none() && camera_cfg != cli_camera {
             log::warn!(
-                "saved camera can't be used ({e:#}); using {}",
+                "saved camera {} is not connected; using {}",
+                camera_cfg.device,
                 cli_camera.device
             );
-            (start_camera(&cli_camera, w, h)?, cli_camera.clone())
-        }
-        Err(e) => return Err(e),
+            cli_camera.clone()
+        } else {
+            camera_cfg
+        };
+        log::info!("no app is using the virtual camera: the camera stays off");
+        // Known once the camera turns on.
+        let status = CameraStatus {
+            device: camera_cfg.device.clone(),
+            name: present(&camera_cfg)
+                .map(|c| c.name.clone())
+                .unwrap_or_default(),
+            ..Default::default()
+        };
+        (None, camera_cfg, status)
     };
 
     // Segmentation. Without it (no ONNX Runtime / model) only passthrough works.
@@ -617,7 +650,9 @@ fn main() -> Result<()> {
     i18n::set(settings.language);
     let status = Status {
         version: env!("CARGO_PKG_VERSION").into(),
-        camera: camera_status(&camera_cfg, &capture.info),
+        camera: camera_info,
+        camera_active: capture.is_some(),
+        readers,
         output: output_status(&output_cfg, dump.is_some()),
         model: initial.as_ref().map(|(s, p)| model_status(s, p)),
         available_models: files.available(),
@@ -666,11 +701,11 @@ fn main() -> Result<()> {
         fps: args.fps,
         dump,
         sink: Some(sink),
-        capture: Some(capture),
+        capture,
         camera_cfg,
         output_cfg,
         camera_retry_at: None,
-        readers: None,
+        readers,
         idle_since: None,
         last_placeholder: Instant::now(),
         active: None,
@@ -690,8 +725,6 @@ fn main() -> Result<()> {
         engine.activate(seg, path)?;
     }
     engine.update_playback();
-    engine.watch_readers();
-    engine.shared.update_status(|st| st.camera_active = true);
 
     log::info!("running ({mode:?}), press Ctrl+C to stop");
     install_signal_handlers();
@@ -774,6 +807,25 @@ fn open_sink(out: &OutputSettings, fps: u32, dump: Option<&(PathBuf, u32)>) -> R
         },
         None => Sink::Camera(output::open(&out.device, out.width, out.height, fps)?),
     })
+}
+
+/// Starts reader tracking on a (newly opened) virtual camera: the number of apps reading it, or
+/// `None` if not reported (the camera then stays on all the time).
+fn watch_readers(sink: &mut Sink) -> Option<u32> {
+    match sink {
+        Sink::Camera(cam) => {
+            if cam.watch_readers() {
+                Some(cam.poll_readers().unwrap_or(0))
+            } else {
+                log::info!(
+                    "this v4l2loopback doesn't report its readers: the camera stays on all the \
+                     time"
+                );
+                None
+            }
+        }
+        Sink::Dump { .. } => None,
+    }
 }
 
 fn start_camera(cam: &CameraSettings, out_w: u32, out_h: u32) -> Result<capture::Capture> {
@@ -1013,20 +1065,7 @@ impl Engine {
 
     /// Starts reader tracking on a (newly opened) virtual camera.
     fn watch_readers(&mut self) {
-        self.readers = match &mut self.sink {
-            Some(Sink::Camera(cam)) => {
-                if cam.watch_readers() {
-                    Some(cam.poll_readers().unwrap_or(0))
-                } else {
-                    log::info!(
-                        "this v4l2loopback doesn't report its readers: the camera stays on all \
-                         the time"
-                    );
-                    None
-                }
-            }
-            _ => None, // --dump
-        };
+        self.readers = self.sink.as_mut().and_then(watch_readers);
         let readers = self.readers;
         self.shared.update_status(|st| st.readers = readers);
     }
