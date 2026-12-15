@@ -44,6 +44,20 @@ use crate::stickers::{self, StickerImage, StickerLibrary};
 /// Largest accepted background image upload.
 const MAX_UPLOAD: usize = 300 * 1024 * 1024;
 const INDEX_HTML: &str = include_str!("../web/index.html");
+/// The page, with the system's language filled in: "Automatic" follows it, as the tray menu does.
+fn index_html() -> String {
+    let code = match crate::i18n::system() {
+        Some(crate::i18n::Language::En) => "en",
+        Some(crate::i18n::Language::Fr) => "fr",
+        Some(crate::i18n::Language::De) => "de",
+        _ => "",
+    };
+    INDEX_HTML.replacen(
+        r#"<meta name="vcam-system-language" content="">"#,
+        &format!(r#"<meta name="vcam-system-language" content="{code}">"#),
+        1,
+    )
+}
 /// The web UI's style sheets and scripts (see index.html), served at `/css/…` and `/js/…`.
 const WEB_FILES: &[(&str, &str)] = &[
     (
@@ -270,7 +284,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/decorations", get(get_decorations))
         .route("/features", axum::routing::delete(reset_features));
     Router::new()
-        .route("/", get(|| async { Html(INDEX_HTML) }))
+        .route("/", get(|| async { Html(index_html()) }))
         .route("/css/{*path}", get(web_file))
         .route("/js/{*path}", get(web_file))
         .route("/stickers/{file}", get(sticker_svg))
@@ -1380,6 +1394,21 @@ mod tests {
             .header("content-type", "application/json")
             .body(Body::from(json.to_string()))
             .unwrap()
+    }
+
+    /// The page tells its script the system's language, for "Automatic".
+    #[test]
+    fn the_page_carries_the_system_language() {
+        let page = index_html();
+        let code = match crate::i18n::system() {
+            Some(crate::i18n::Language::Fr) => "fr",
+            Some(crate::i18n::Language::De) => "de",
+            Some(crate::i18n::Language::En) => "en",
+            _ => "",
+        };
+        assert!(page.contains(&format!(
+            r#"<meta name="vcam-system-language" content="{code}">"#
+        )));
     }
 
     /// Every file of web/css and web/js is served, and the page loads them all: index.html, then the

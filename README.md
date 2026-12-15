@@ -474,9 +474,10 @@ preview requests no frames, so it doesn't keep the camera on. These choices are 
 the browser.
 
 **Language:** the page and the tray menu speak English, French and German. The menu at the
-bottom of the page (each language with its flag) chooses one; "Automatic" (the default) follows the browser's languages for the
-page and the system's (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG` on Linux; the user's locale
-on Windows) for the tray menu, and falls back to English. The choice is saved with the other
+bottom of the page (each language with its flag) chooses one; "Automatic" (the default) follows the system's language
+(`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG` on Linux; the user's locale on Windows) for both
+the page and the tray menu; failing that, the page tries the browser's languages, and both fall
+back to English. The choice is saved with the other
 settings (`"language": "auto" | "en" | "fr" | "de"` in `PATCH /api/config`) and the page reloads
 in the new language; the tray menu follows within a second. Messages coming from vcam itself (the
 API's errors) stay in English. The translations live in

@@ -24,12 +24,18 @@ export const setLanguageSetting = (setting) => { languageSetting = setting; };
 /// The page's language: "en", "fr" or "de". Changing it reloads the page.
 export const lang = chooseLanguage(languageSetting);
 
-/// The language for a setting: "auto" (or nothing) follows the browser's languages.
+/// The language for a setting: "auto" (or nothing) follows the system's language, as the tray
+/// menu does (the server fills it in the page), else the browser's languages.
 export function chooseLanguage(setting) {
   if (setting && setting !== "auto") return LANGUAGES[setting] ? setting : "en";
-  return browserLanguage();
+  return autoLanguage();
 }
-export function browserLanguage() {
+/// The language "Automatic" stands for: the system's, else the browser's, else English.
+export function autoLanguage() {
+  const system = document.querySelector('meta[name="vcam-system-language"]')?.content;
+  return LANGUAGES[system] ? system : browserLanguage();
+}
+function browserLanguage() {
   for (const tag of navigator.languages || [navigator.language]) {
     const code = String(tag || "").slice(0, 2).toLowerCase();
     if (LANGUAGES[code]) return code;

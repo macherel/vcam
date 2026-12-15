@@ -336,8 +336,8 @@ pub struct Settings {
     pub decoration: DecorationSettings,
     /// Which features are switched on.
     pub features: Features,
-    /// The language of the web UI and the tray menu: `auto` follows the browser's (for the web
-    /// UI) or the system's (for the tray menu).
+    /// The language of the web UI and the tray menu: `auto` follows the system's (else, for the
+    /// web UI, the browser's).
     pub language: Language,
 }
 

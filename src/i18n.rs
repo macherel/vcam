@@ -15,8 +15,7 @@ use utoipa::ToSchema;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
-    /// The system's (for the tray) or the browser's (for the web UI), if one of the others;
-    /// else English.
+    /// The system's, if one of the others (the web UI then tries the browser's); else English.
     #[default]
     Auto,
     En,

@@ -3,7 +3,7 @@
 
 // The language menu (below the cards), and following the language setting.
 
-import { LANGUAGES, browserLanguage, chooseLanguage, lang, languageSetting, setLanguageSetting, tr } from "./i18n.js";
+import { LANGUAGES, autoLanguage, chooseLanguage, lang, languageSetting, setLanguageSetting, tr } from "./i18n.js";
 import { $, config, patch } from "./core.js";
 
 /// Follows the language setting: reloads the page if it asks for another language.
@@ -14,10 +14,10 @@ export function followLanguage() {
     if (chooseLanguage(setting) !== lang) { location.reload(); return; }
     setLanguageSetting(setting);
   }
-  // The menu's entries: Automatic (with the browser's language), then each language.
+  // The menu's entries: Automatic (with the language it stands for), then each language.
   const list = $("language-list");
   if (!list.children.length) {
-    const auto = browserLanguage();
+    const auto = autoLanguage();
     const entries = [["auto", tr("Automatic ({name})", { name: LANGUAGES[auto] }), auto],
       ...Object.entries(LANGUAGES).map(([code, name]) => [code, name, code])];
     for (const [value, name, flagOf] of entries) {
