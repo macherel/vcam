@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 109.1 60">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam, unwrapped around the forehead (100 units per eye
+       distance), from -25° to +25°. -->
+  <path d="M 6 30 Q 54.5 -6 103 30 Q 54.5 66 6 30 Z" fill="#fff" stroke="#2b1a12" stroke-width="4" stroke-linejoin="round"/>
+  <circle cx="54.5" cy="30" r="15" fill="#2e9e6a" stroke="#14543a" stroke-width="2"/>
+  <circle cx="54.5" cy="30" r="7" fill="#111"/>
+  <circle cx="50" cy="25" r="3" fill="#fff"/>
+  <g stroke="#2b1a12" stroke-width="3" stroke-linecap="round">
+    <path d="M 30 16 L 26 6 M 54.5 12 L 54.5 2 M 79 16 L 83 6"/>
+  </g>
+</svg>

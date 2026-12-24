@@ -126,12 +126,24 @@ impl Saved {
             self.stickers = None;
         }
         if let Some(d) = &mut self.decoration {
-            d.styles.retain(|st| {
-                let known = decorations::exists(st);
+            // The user's decorations are kept even if their file is gone: they're just not drawn.
+            let known = |st: &String| {
+                let known = decorations::valid_id(st);
                 if !known {
                     log::warn!("ignoring the saved decoration {st:?} (unknown)");
                 }
                 known
+            };
+            d.styles.retain(known);
+            d.disabled.retain(known);
+            d.custom.retain(|id, p| {
+                let ok = decorations::valid_id(id)
+                    && decorations::builtin_svg(id).is_none()
+                    && p.check().is_ok();
+                if !ok {
+                    log::warn!("ignoring where the decoration {id:?} goes (invalid)");
+                }
+                ok
             });
         }
         if let Some(Err(e)) = self.live_background.as_ref().map(|l| l.validate()) {

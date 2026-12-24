@@ -41,7 +41,12 @@ export function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove("show"), 4000);
 }
 
+/// Counts the changes sent: a reading of the configuration started before one may be stale (see
+/// app.js's refresh()).
+export let changesSent = 0;
+
 export async function patch(changes) {
+  changesSent++;
   try {
     config = await api("PATCH", "/config", JSON.stringify(changes), { "content-type": "application/json" });
   } catch (e) {

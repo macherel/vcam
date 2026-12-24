@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 279.3 60">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam, unwrapped around the face: x is the distance round a head
+       of radius 1 eye distance (100 units per eye distance), from -80° to +80°, centred on the
+       nose tip; the cheeks are at ±35°. -->
+  <defs>
+    <radialGradient id="pink">
+      <stop offset="0" stop-color="#ff5c8a" stop-opacity="0.75"/>
+      <stop offset="0.6" stop-color="#ff7aa0" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#ff9ab8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="78.5" cy="30" rx="34" ry="21" fill="url(#pink)"/>
+  <ellipse cx="200.8" cy="30" rx="34" ry="21" fill="url(#pink)"/>
+  <g fill="none" stroke="#ff4f7f" stroke-width="2.5" stroke-linecap="round" opacity="0.6">
+    <path d="M 66 24 L 62 34 M 76 24 L 72 34 M 86 24 L 82 34"/>
+    <path d="M 194 24 L 190 34 M 204 24 L 200 34 M 214 24 L 210 34"/>
+  </g>
+</svg>

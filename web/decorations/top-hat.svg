@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 260">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam, sits on top of the head; the brim's middle is at y=232. -->
+  <defs>
+    <linearGradient id="silk" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#1b1b1f"/>
+      <stop offset="0.35" stop-color="#4a4a55"/>
+      <stop offset="0.6" stop-color="#232329"/>
+      <stop offset="1" stop-color="#0c0c0e"/>
+    </linearGradient>
+  </defs>
+  <path d="M 56 226 L 48 26 Q 130 8 212 26 L 204 226 Z" fill="url(#silk)" stroke="#000" stroke-width="4" stroke-linejoin="round"/>
+  <ellipse cx="130" cy="25" rx="82" ry="14" fill="#2c2c33" stroke="#000" stroke-width="4"/>
+  <path d="M 54 176 Q 130 190 206 176 L 205 212 Q 130 226 55 212 Z" fill="#c62828" stroke="#5d0f0f" stroke-width="3"/>
+  <path d="M 6 236 Q 20 220 60 220 Q 130 236 200 220 Q 240 220 254 236 Q 130 262 6 236 Z" fill="#26262c" stroke="#000" stroke-width="4" stroke-linejoin="round"/>
+</svg>

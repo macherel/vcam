@@ -8,10 +8,10 @@
 //! tilt. The artwork is rendered once (on a background thread) into a chain of halving sizes, and
 //! warped per frame from the nearest larger size: a fraction of a millisecond per face.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 use crossbeam_channel::{Receiver, TryRecvError};
@@ -21,12 +21,21 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::face::{Detection, Detector, Pose, Tracker};
+use crate::stickers::{self, Art, Library, StickerImage};
 
 /// A built-in decoration and where it goes on the face.
 struct Builtin {
     id: &'static str,
     name: &'static str,
     svg: &'static str,
+    /// Where it's worn: sets the drawing order.
+    place: Place,
+    fit: Fit,
+}
+
+/// Where a decoration goes on the face, and how it follows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fit {
     /// Width of the artwork, in distances between the eyes.
     width: f32,
     /// The artwork's point that is put on the face, as fractions of its width and height.
@@ -38,7 +47,37 @@ struct Builtin {
     from: FacePoint,
     /// How it follows the head turning.
     wrap: Wrap,
+    /// How it moves by itself.
+    motion: Motion,
 }
+
+/// How a decoration moves by itself, over time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Motion {
+    Still,
+    /// Turns round the head, this many radians a second (to the right of the picture at the
+    /// front): for artwork unwrapped all the way round it ([`Wrap::Around`] at 180°).
+    Orbit(f32),
+    /// Falls, this many times its own height a second, coming back at the top; it fades out
+    /// near its top and bottom edges.
+    Fall(f32),
+}
+
+impl Motion {
+    /// Where it is after `secs` seconds: the angle turned (radians, below a full turn), or the
+    /// fraction of its height fallen (below 1).
+    fn phase(self, secs: f64) -> f32 {
+        match self {
+            Motion::Still => 0.0,
+            Motion::Orbit(speed) => (secs * speed as f64).rem_euclid(std::f64::consts::TAU) as f32,
+            Motion::Fall(speed) => (secs * speed as f64).rem_euclid(1.0) as f32,
+        }
+    }
+}
+
+/// How much of the height of falling artwork ([`Motion::Fall`]) fades in at the top and out at
+/// the bottom.
+const FALL_FADE: f32 = 0.12;
 
 /// How a decoration follows the head turning left or right.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +91,9 @@ enum Wrap {
     /// Kept flat, over the middle of the head rather than the front of the face: looks the same
     /// from every side (a pointed hat).
     OverHead,
+    /// Kept flat where it's attached (the user's decorations, made for a face seen from the
+    /// front).
+    Flat,
     /// A pair of glasses: a rigid, gently curved frame on the bridge of the nose, and straight
     /// temples from its hinges back to the ears. See [`GLASSES_FRONT`].
     Glasses,
@@ -89,7 +131,7 @@ const fn around(degrees: f32, radius: f32, on: Ring) -> Wrap {
 const fn unwrapped_width(wrap: Wrap) -> f32 {
     match wrap {
         Wrap::Around { span, radius, .. } => 2.0 * span * radius,
-        Wrap::OverHead | Wrap::Glasses => 0.0,
+        Wrap::OverHead | Wrap::Glasses | Wrap::Flat => 0.0,
     }
 }
 
@@ -112,78 +154,470 @@ const GLASSES_WIDTH: f32 = 4.42;
 const BEARD: Wrap = around(100.0, 1.25, Ring::Face);
 /// Round the lower face, narrower than the head.
 const MUSTACHE: Wrap = around(65.0, 0.85, Ring::Face);
+/// Round the chin, narrower still.
+const GOATEE: Wrap = around(40.0, 0.8, Ring::Face);
+/// Round the cheeks, at the nose tip.
+const BLUSH: Wrap = around(80.0, 1.0, Ring::Face);
+/// On the forehead.
+const BINDI: Wrap = around(10.0, HEAD_RADIUS, Ring::Face);
+const THIRD_EYE: Wrap = around(25.0, HEAD_RADIUS, Ring::Face);
+/// All round the forehead, just wider than the crown's ring.
+const HEADBAND: Wrap = around(180.0, 1.05, Ring::Skull);
+/// All round the head, floating a little away from it: turned with [`Motion::Orbit`], the hearts
+/// go round it, hidden while behind it.
+const HEARTS: Wrap = around(180.0, 1.6, Ring::Skull);
 
-/// In drawing order (several can be worn at once): headwear first, then the face.
-const BUILTIN: [Builtin; 7] = [
+/// In the web UI's order. Several can be worn at once: they're drawn by place (headwear first,
+/// then the eyes, the chin, under the nose), in this order within a place. The blush comes first
+/// among the eyes so glasses go over it; the snow is "under the nose" so it falls over everything.
+const BUILTIN: &[Builtin] = &[
     Builtin {
         id: "cat-ears",
         name: "Cat ears",
         svg: include_str!("../web/decorations/cat-ears.svg"),
-        width: unwrapped_width(CAT_EARS),
-        anchor: [0.5, 0.9],
-        at: [0.0, -0.95],
-        from: FacePoint::Eyes,
-        wrap: CAT_EARS,
+        place: Place::Head,
+        fit: Fit {
+            width: unwrapped_width(CAT_EARS),
+            anchor: [0.5, 0.9],
+            at: [0.0, -0.95],
+            from: FacePoint::Eyes,
+            wrap: CAT_EARS,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "bunny-ears",
+        name: "Bunny ears",
+        svg: include_str!("../web/decorations/bunny-ears.svg"),
+        place: Place::Head,
+        fit: Fit {
+            width: unwrapped_width(CAT_EARS),
+            anchor: [0.5, 226.0 / 240.0],
+            at: [0.0, -0.95],
+            from: FacePoint::Eyes,
+            wrap: CAT_EARS,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "reindeer-antlers",
+        name: "Reindeer antlers",
+        svg: include_str!("../web/decorations/reindeer-antlers.svg"),
+        place: Place::Head,
+        fit: Fit {
+            width: unwrapped_width(CAT_EARS),
+            anchor: [0.5, 226.0 / 240.0],
+            at: [0.0, -1.0],
+            from: FacePoint::Eyes,
+            wrap: CAT_EARS,
+            motion: Motion::Still,
+        },
     },
     Builtin {
         id: "party-hat",
         name: "Party hat",
         svg: include_str!("../web/decorations/party-hat.svg"),
-        width: 1.5,
-        anchor: [0.5, 0.95],
-        at: [0.25, -1.2],
-        from: FacePoint::Eyes,
-        wrap: Wrap::OverHead,
+        place: Place::Head,
+        fit: Fit {
+            width: 1.5,
+            anchor: [0.5, 0.95],
+            at: [0.25, -1.2],
+            from: FacePoint::Eyes,
+            wrap: Wrap::OverHead,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "wizard-hat",
+        name: "Wizard hat",
+        svg: include_str!("../web/decorations/wizard-hat.svg"),
+        place: Place::Head,
+        fit: Fit {
+            width: 3.0,
+            anchor: [0.5, 268.0 / 300.0],
+            at: [0.0, -0.9],
+            from: FacePoint::Eyes,
+            wrap: Wrap::OverHead,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "top-hat",
+        name: "Top hat",
+        svg: include_str!("../web/decorations/top-hat.svg"),
+        place: Place::Head,
+        fit: Fit {
+            width: 2.6,
+            anchor: [0.5, 232.0 / 260.0],
+            at: [0.0, -0.95],
+            from: FacePoint::Eyes,
+            wrap: Wrap::OverHead,
+            motion: Motion::Still,
+        },
     },
     Builtin {
         id: "crown",
         name: "Crown",
         svg: include_str!("../web/decorations/crown.svg"),
-        width: unwrapped_width(CROWN),
-        anchor: [0.5, 110.0 / 118.0],
-        at: [0.0, -1.1],
-        from: FacePoint::Eyes,
-        wrap: CROWN,
+        place: Place::Head,
+        fit: Fit {
+            width: unwrapped_width(CROWN),
+            anchor: [0.5, 110.0 / 118.0],
+            at: [0.0, -1.1],
+            from: FacePoint::Eyes,
+            wrap: CROWN,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "flower-crown",
+        name: "Flower crown",
+        svg: include_str!("../web/decorations/flower-crown.svg"),
+        place: Place::Head,
+        fit: Fit {
+            width: unwrapped_width(CROWN),
+            anchor: [0.5, 0.75],
+            at: [0.0, -0.85],
+            from: FacePoint::Eyes,
+            wrap: CROWN,
+            motion: Motion::Still,
+        },
     },
     Builtin {
         id: "santa-hat",
         name: "Santa hat",
         svg: include_str!("../web/decorations/santa-hat.svg"),
-        width: 3.0,
-        anchor: [0.5, 0.93],
-        at: [0.05, -0.8],
-        from: FacePoint::Eyes,
-        wrap: Wrap::OverHead,
+        place: Place::Head,
+        fit: Fit {
+            width: 3.0,
+            anchor: [0.5, 0.93],
+            at: [0.05, -0.8],
+            from: FacePoint::Eyes,
+            wrap: Wrap::OverHead,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "pirate-hat",
+        name: "Pirate hat",
+        svg: include_str!("../web/decorations/pirate-hat.svg"),
+        place: Place::Head,
+        fit: Fit {
+            width: 3.2,
+            anchor: [0.5, 158.0 / 200.0],
+            at: [0.0, -0.9],
+            from: FacePoint::Eyes,
+            wrap: Wrap::OverHead,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "hard-hat",
+        name: "Hard hat",
+        svg: include_str!("../web/decorations/hard-hat.svg"),
+        place: Place::Head,
+        fit: Fit {
+            width: 2.9,
+            anchor: [0.5, 145.0 / 170.0],
+            at: [0.0, -0.85],
+            from: FacePoint::Eyes,
+            wrap: Wrap::OverHead,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "halo",
+        name: "Halo",
+        svg: include_str!("../web/decorations/halo.svg"),
+        place: Place::Head,
+        fit: Fit {
+            width: 2.0,
+            anchor: [0.5, 0.5],
+            at: [0.0, -1.85],
+            from: FacePoint::Eyes,
+            wrap: Wrap::OverHead,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "headband",
+        name: "Headband",
+        svg: include_str!("../web/decorations/headband.svg"),
+        place: Place::Head,
+        fit: Fit {
+            width: unwrapped_width(HEADBAND),
+            anchor: [0.5, 0.5],
+            at: [0.0, -0.6],
+            from: FacePoint::Eyes,
+            wrap: HEADBAND,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "orbiting-hearts",
+        name: "Orbiting hearts",
+        svg: include_str!("../web/decorations/orbiting-hearts.svg"),
+        place: Place::Head,
+        fit: Fit {
+            width: unwrapped_width(HEARTS),
+            anchor: [0.5, 0.5],
+            at: [0.0, -1.45],
+            from: FacePoint::Eyes,
+            wrap: HEARTS,
+            motion: Motion::Orbit(0.8),
+        },
+    },
+    Builtin {
+        id: "blush",
+        name: "Blush",
+        svg: include_str!("../web/decorations/blush.svg"),
+        place: Place::Eyes,
+        fit: Fit {
+            width: unwrapped_width(BLUSH),
+            anchor: [0.5, 0.5],
+            at: [0.0, -0.05],
+            from: FacePoint::NoseToMouth(0.0),
+            wrap: BLUSH,
+            motion: Motion::Still,
+        },
     },
     Builtin {
         id: "sunglasses",
         name: "Sunglasses",
         svg: include_str!("../web/decorations/sunglasses.svg"),
-        width: GLASSES_WIDTH,
-        anchor: [0.5, 0.4],
-        at: [0.0, 0.0],
-        from: FacePoint::Eyes,
-        wrap: Wrap::Glasses,
+        place: Place::Eyes,
+        fit: Fit {
+            width: GLASSES_WIDTH,
+            anchor: [0.5, 0.4],
+            at: [0.0, 0.0],
+            from: FacePoint::Eyes,
+            wrap: Wrap::Glasses,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "round-glasses",
+        name: "Round glasses",
+        svg: include_str!("../web/decorations/round-glasses.svg"),
+        place: Place::Eyes,
+        fit: Fit {
+            width: GLASSES_WIDTH,
+            anchor: [0.5, 0.4],
+            at: [0.0, 0.0],
+            from: FacePoint::Eyes,
+            wrap: Wrap::Glasses,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "heart-glasses",
+        name: "Heart glasses",
+        svg: include_str!("../web/decorations/heart-glasses.svg"),
+        place: Place::Eyes,
+        fit: Fit {
+            width: GLASSES_WIDTH,
+            anchor: [0.5, 0.4],
+            at: [0.0, 0.0],
+            from: FacePoint::Eyes,
+            wrap: Wrap::Glasses,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "3d-glasses",
+        name: "3D glasses",
+        svg: include_str!("../web/decorations/3d-glasses.svg"),
+        place: Place::Eyes,
+        fit: Fit {
+            width: GLASSES_WIDTH,
+            anchor: [0.5, 0.4],
+            at: [0.0, 0.0],
+            from: FacePoint::Eyes,
+            wrap: Wrap::Glasses,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "pirate-patch",
+        name: "Eye patch",
+        svg: include_str!("../web/decorations/pirate-patch.svg"),
+        place: Place::Eyes,
+        fit: Fit {
+            width: GLASSES_WIDTH,
+            anchor: [0.5, 0.4],
+            at: [0.0, 0.0],
+            from: FacePoint::Eyes,
+            wrap: Wrap::Glasses,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "superhero-mask",
+        name: "Superhero mask",
+        svg: include_str!("../web/decorations/superhero-mask.svg"),
+        place: Place::Eyes,
+        fit: Fit {
+            width: GLASSES_WIDTH,
+            anchor: [0.5, 0.4],
+            at: [0.0, 0.0],
+            from: FacePoint::Eyes,
+            wrap: Wrap::Glasses,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "venetian-mask",
+        name: "Venetian mask",
+        svg: include_str!("../web/decorations/venetian-mask.svg"),
+        place: Place::Eyes,
+        fit: Fit {
+            width: GLASSES_WIDTH,
+            anchor: [0.5, 110.0 / 170.0],
+            at: [0.0, 0.0],
+            from: FacePoint::Eyes,
+            wrap: Wrap::Glasses,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "bindi",
+        name: "Bindi",
+        svg: include_str!("../web/decorations/bindi.svg"),
+        place: Place::Eyes,
+        fit: Fit {
+            width: unwrapped_width(BINDI),
+            anchor: [0.5, 0.5],
+            at: [0.0, -0.4],
+            from: FacePoint::Eyes,
+            wrap: BINDI,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "third-eye",
+        name: "Third eye",
+        svg: include_str!("../web/decorations/third-eye.svg"),
+        place: Place::Eyes,
+        fit: Fit {
+            width: unwrapped_width(THIRD_EYE),
+            anchor: [0.5, 0.5],
+            at: [0.0, -0.6],
+            from: FacePoint::Eyes,
+            wrap: THIRD_EYE,
+            motion: Motion::Still,
+        },
     },
     Builtin {
         id: "santa-beard",
         name: "Santa beard",
         svg: include_str!("../web/decorations/santa-beard.svg"),
-        width: unwrapped_width(BEARD),
-        anchor: [0.5, 0.3],
-        at: [0.0, 0.0],
-        from: FacePoint::NoseToMouth(1.0),
-        wrap: BEARD,
+        place: Place::Chin,
+        fit: Fit {
+            width: unwrapped_width(BEARD),
+            anchor: [0.5, 0.3],
+            at: [0.0, 0.0],
+            from: FacePoint::NoseToMouth(1.0),
+            wrap: BEARD,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "goatee",
+        name: "Goatee",
+        svg: include_str!("../web/decorations/goatee.svg"),
+        place: Place::Chin,
+        fit: Fit {
+            width: unwrapped_width(GOATEE),
+            anchor: [0.5, 10.0 / 90.0],
+            at: [0.0, 0.0],
+            from: FacePoint::NoseToMouth(1.0),
+            wrap: GOATEE,
+            motion: Motion::Still,
+        },
     },
     Builtin {
         id: "mustache",
         name: "Mustache",
         svg: include_str!("../web/decorations/mustache.svg"),
-        width: unwrapped_width(MUSTACHE),
-        anchor: [0.5, 0.35],
-        at: [0.0, 0.0],
-        from: FacePoint::NoseToMouth(0.6),
-        wrap: MUSTACHE,
+        place: Place::Nose,
+        fit: Fit {
+            width: unwrapped_width(MUSTACHE),
+            anchor: [0.5, 0.35],
+            at: [0.0, 0.0],
+            from: FacePoint::NoseToMouth(0.6),
+            wrap: MUSTACHE,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "handlebar-mustache",
+        name: "Handlebar mustache",
+        svg: include_str!("../web/decorations/handlebar-mustache.svg"),
+        place: Place::Nose,
+        fit: Fit {
+            width: unwrapped_width(MUSTACHE),
+            anchor: [0.5, 0.38],
+            at: [0.0, 0.0],
+            from: FacePoint::NoseToMouth(0.6),
+            wrap: MUSTACHE,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "whiskers",
+        name: "Whiskers",
+        svg: include_str!("../web/decorations/whiskers.svg"),
+        place: Place::Nose,
+        fit: Fit {
+            width: 3.0,
+            anchor: [0.5, 0.5],
+            at: [0.0, 0.0],
+            from: FacePoint::NoseToMouth(0.4),
+            wrap: Wrap::Flat,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "clown-nose",
+        name: "Clown nose",
+        svg: include_str!("../web/decorations/clown-nose.svg"),
+        place: Place::Nose,
+        fit: Fit {
+            width: 0.55,
+            anchor: [0.5, 0.5],
+            at: [0.0, 0.0],
+            from: FacePoint::NoseToMouth(0.0),
+            wrap: Wrap::Flat,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "pig-snout",
+        name: "Pig snout",
+        svg: include_str!("../web/decorations/pig-snout.svg"),
+        place: Place::Nose,
+        fit: Fit {
+            width: 0.8,
+            anchor: [0.5, 0.5],
+            at: [0.0, 0.0],
+            from: FacePoint::NoseToMouth(0.05),
+            wrap: Wrap::Flat,
+            motion: Motion::Still,
+        },
+    },
+    Builtin {
+        id: "snow",
+        name: "Snow",
+        svg: include_str!("../web/decorations/snow.svg"),
+        place: Place::Nose,
+        fit: Fit {
+            width: 3.5,
+            anchor: [0.5, 0.5],
+            at: [0.0, -0.3],
+            from: FacePoint::Eyes,
+            wrap: Wrap::OverHead,
+            motion: Motion::Fall(0.12),
+        },
     },
 ];
 
@@ -196,55 +630,241 @@ pub fn builtin_svg(id: &str) -> Option<&'static str> {
     builtin(id).map(|b| b.svg)
 }
 
-/// Whether `id` names a decoration.
-pub fn exists(id: &str) -> bool {
-    builtin(id).is_some()
+/// Whether `id` can name a decoration: a built-in one, or the file name of one of the user's
+/// (which may not exist: see [`exists`]).
+pub fn valid_id(id: &str) -> bool {
+    builtin(id).is_some() || is_custom_id(id)
+}
+
+/// Whether `id` is the file name of a user decoration (an image file name).
+fn is_custom_id(id: &str) -> bool {
+    stickers::is_image_file_name(id)
+}
+
+/// Whether `id` names a built-in decoration or an existing file in the user's folder.
+pub fn exists(lib: &Library, id: &str) -> bool {
+    builtin(id).is_some() || (is_custom_id(id) && lib.custom_path(id).is_some_and(|p| p.is_file()))
+}
+
+/// Where a decoration is worn. The user's decorations are put there; it also sets the drawing
+/// order: headwear first, then the eyes, the chin, under the nose.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    /// On top of the head (a hat): its bottom edge just above the eyebrows.
+    #[default]
+    Head,
+    /// Over the eyes (glasses, a mask): centred between them.
+    Eyes,
+    /// Round the chin (a beard): its top edge at the mouth.
+    Chin,
+    /// Under the nose (a mustache): centred between the nose and the mouth.
+    Nose,
+}
+
+impl Place {
+    /// The width a decoration is given there until changed, in distances between the eyes.
+    pub fn default_size(self) -> f32 {
+        match self {
+            Place::Head => 2.4,
+            Place::Eyes => 2.6,
+            Place::Chin => 3.0,
+            Place::Nose => 1.8,
+        }
+    }
+}
+
+/// Name of the user's folder inside the config directory.
+pub const FOLDER: &str = "decorations";
+
+/// Bounds of [`Placement::size`] and [`Placement::shift`].
+pub const SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.3..=8.0;
+pub const SHIFT_RANGE: std::ops::RangeInclusive<f32> = -3.0..=3.0;
+
+/// Where one of the user's decorations goes on the face.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct Placement {
+    pub place: Place,
+    /// Its width, in distances between the eyes (0.3 to 8); `null`: the place's default.
+    #[serde(default)]
+    #[schema(example = 2.4)]
+    pub size: Option<f32>,
+    /// Moves it down (positive) or up (negative), in distances between the eyes (-3 to 3).
+    #[serde(default)]
+    pub shift: f32,
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Self {
+            place: Place::Head,
+            size: None,
+            shift: 0.0,
+        }
+    }
+}
+
+impl Placement {
+    /// An error if the size or the shift is out of range.
+    pub fn check(&self) -> Result<(), String> {
+        if let Some(size) = self.size
+            && !SIZE_RANGE.contains(&size)
+        {
+            return Err(format!(
+                "a decoration's size must be between {} and {}",
+                SIZE_RANGE.start(),
+                SIZE_RANGE.end()
+            ));
+        }
+        if !SHIFT_RANGE.contains(&self.shift) {
+            return Err(format!(
+                "a decoration's shift must be between {} and {}",
+                SHIFT_RANGE.start(),
+                SHIFT_RANGE.end()
+            ));
+        }
+        Ok(())
+    }
+
+    fn fit(&self) -> Fit {
+        let width = self.size.unwrap_or(self.place.default_size());
+        let (anchor, at, from) = match self.place {
+            Place::Head => ([0.5, 1.0], -0.9, FacePoint::Eyes),
+            Place::Eyes => ([0.5, 0.5], 0.0, FacePoint::Eyes),
+            Place::Chin => ([0.5, 0.05], 0.0, FacePoint::NoseToMouth(1.0)),
+            Place::Nose => ([0.5, 0.5], 0.0, FacePoint::NoseToMouth(0.6)),
+        };
+        Fit {
+            width,
+            anchor,
+            at: [0.0, at + self.shift],
+            from,
+            wrap: if self.place == Place::Head {
+                Wrap::OverHead
+            } else {
+                Wrap::Flat
+            },
+            motion: Motion::Still,
+        }
+    }
 }
 
 /// A decoration that can be chosen.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct DecorationInfo {
-    /// What to put in `decoration.style`.
+    /// What to put in `decoration.styles`: a built-in name, or the file name of a user
+    /// decoration.
     #[schema(example = "sunglasses")]
     pub id: String,
     #[schema(example = "Sunglasses")]
     pub name: String,
-    /// Its artwork (SVG).
+    /// Its artwork (user decorations carry a version, so edits show up).
     #[schema(example = "/decorations/sunglasses.svg")]
     pub url: String,
+    /// Whether it comes from the user's folder (`<config dir>/decorations`). Where it goes is
+    /// then set in `decoration.custom`.
+    pub custom: bool,
 }
 
-pub fn list() -> Vec<DecorationInfo> {
-    BUILTIN
+/// The built-in decorations, then the image files in the user's folder by name (read again on
+/// every call; unusable files are skipped). Blocking: reads the folder.
+pub fn list(lib: &Library) -> Vec<DecorationInfo> {
+    let mut all: Vec<DecorationInfo> = BUILTIN
         .iter()
         .map(|b| DecorationInfo {
             id: b.id.into(),
             name: b.name.into(),
             url: format!("/decorations/{}.svg", b.id),
+            custom: false,
         })
-        .collect()
+        .collect();
+    all.extend(
+        lib.list(&Default::default())
+            .images
+            .into_iter()
+            .filter(|i| i.custom)
+            .map(custom_info),
+    );
+    all
+}
+
+/// A user decoration as listed, from the image the library describes.
+pub fn custom_info(i: StickerImage) -> DecorationInfo {
+    DecorationInfo {
+        url: i
+            .url
+            .replacen("/stickers/custom/", "/decorations/custom/", 1),
+        id: i.id,
+        name: i.name,
+        custom: true,
+    }
 }
 
 /// Which decorations are drawn on the faces.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(default)]
 pub struct DecorationSettings {
-    /// The decorations worn, any number of them (see `GET /api/decorations`); none: off. They're
-    /// drawn in the order of `GET /api/decorations`, headwear first.
+    /// Whether the decorations chosen in `styles` are drawn. Switching them off keeps the choice,
+    /// so they can be picked while off and shown later.
+    pub enabled: bool,
+    /// The decorations chosen, any number of them (see `GET /api/decorations`), drawn while
+    /// `enabled`. They're drawn headwear first, then the eyes, the chin, under the nose.
     #[schema(example = json!(["crown", "sunglasses"]))]
     pub styles: Vec<String>,
+    /// Decorations switched off: left out of the web UI's choice, and never drawn.
+    #[schema(example = json!(["santa-hat"]))]
+    pub disabled: Vec<String>,
+    /// Where each of the user's decorations goes (by file name); one not listed goes on the
+    /// head, at its default size.
+    #[schema(example = json!({"my-hat.png": {"place": "head", "size": 2.4, "shift": 0.0}}))]
+    pub custom: BTreeMap<String, Placement>,
     /// Debug: marks what the face detector finds on each face, in every frame (with or without a
     /// decoration): its box (white), the eyes (red: right eye, green: left eye), the nose tip
     /// (blue), the mouth (yellow) and the ears (magenta: right, cyan: left). Right and left are
     /// the person's: their right eye is on the left of the picture.
-    #[serde(default)]
     pub debug: bool,
 }
 
+impl Default for DecorationSettings {
+    /// On, with nothing chosen: the first decoration picked shows at once. (Settings saved
+    /// before `enabled` existed come back on too.)
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            styles: Vec::new(),
+            disabled: Vec::new(),
+            custom: BTreeMap::new(),
+            debug: false,
+        }
+    }
+}
+
 impl DecorationSettings {
+    /// The decorations drawn: the ones chosen and not switched off, while they're on.
+    pub fn worn(&self) -> impl Iterator<Item = &String> {
+        self.styles
+            .iter()
+            .filter(|s| self.enabled && !self.disabled.contains(s))
+    }
+
     /// Whether faces need to be found: something is worn, or the debug markers are on.
     pub fn active(&self) -> bool {
-        !self.styles.is_empty() || self.debug
+        self.worn().next().is_some() || self.debug
+    }
+
+    /// Where `id` goes and in which order it's drawn (lower first): `None` if it's neither a
+    /// built-in decoration nor a user's.
+    fn fit(&self, id: &str) -> Option<(Place, usize, Fit)> {
+        if let Some(i) = BUILTIN.iter().position(|b| b.id == id) {
+            let b = &BUILTIN[i];
+            return Some((b.place, i, b.fit));
+        }
+        is_custom_id(id).then(|| {
+            let p = self.custom.get(id).copied().unwrap_or_default();
+            (p.place, BUILTIN.len(), p.fit())
+        })
     }
 }
 
@@ -264,27 +884,76 @@ struct Sprites {
     levels: Vec<Level>,
 }
 
-/// Renders `style` for frames `frame_h` high: the largest size is about as wide as the frame is
+/// Artwork to render.
+enum Source {
+    /// SVG text, and the folder its relative links are read from.
+    Svg(String, Option<PathBuf>),
+    /// Straight (not premultiplied) RGBA.
+    Raster(image::RgbaImage),
+}
+
+impl Source {
+    /// The artwork of decoration `id`: built-in, or loaded from the user's folder (an
+    /// animation's first frame). Blocking.
+    fn load(lib: &Library, id: &str) -> Result<Source, String> {
+        if let Some(svg) = builtin_svg(id) {
+            return Ok(Source::Svg(svg.into(), None));
+        }
+        if !is_custom_id(id) {
+            return Err(format!("no decoration {id:?}"));
+        }
+        Ok(match lib.load(id)? {
+            Art::Svg { text, .. } => Source::Svg(text, lib.dir().map(PathBuf::from)),
+            Art::Raster(img) => Source::Raster(img),
+            Art::Animated(mut frames) => Source::Raster(frames.swap_remove(0).0),
+        })
+    }
+}
+
+/// Renders artwork for frames `frame_h` high: the largest size is about as wide as the frame is
 /// high (a decoration on a face filling the frame), down to a few dozen pixels.
-fn render(style: &str, frame_h: u32) -> Result<Sprites, String> {
-    let b = builtin(style).ok_or_else(|| format!("no decoration {style:?}"))?;
-    let tree = usvg::Tree::from_str(b.svg, &usvg::Options::default()).map_err(|e| e.to_string())?;
-    let size = tree.size();
+fn render(source: Source, frame_h: u32) -> Result<Sprites, String> {
     let w = (frame_h as f32).clamp(64.0, 1600.0);
-    let h = (w * size.height() / size.width()).max(1.0);
-    let mut pixmap =
-        tiny_skia::Pixmap::new(w as u32, h as u32).ok_or("decoration too small to draw")?;
-    let scale = w / size.width();
-    resvg::render(
-        &tree,
-        tiny_skia::Transform::from_scale(scale, scale),
-        &mut pixmap.as_mut(),
-    );
-    let mut levels = vec![Level {
-        w: pixmap.width() as usize,
-        h: pixmap.height() as usize,
-        px: pixmap.take(),
-    }];
+    let pixmap = match source {
+        Source::Svg(text, dir) => {
+            let opt = usvg::Options {
+                resources_dir: dir,
+                ..Default::default()
+            };
+            let tree = usvg::Tree::from_str(&text, &opt).map_err(|e| e.to_string())?;
+            let size = tree.size();
+            let h = (w * size.height() / size.width()).max(1.0);
+            let mut pixmap =
+                tiny_skia::Pixmap::new(w as u32, h as u32).ok_or("decoration too small to draw")?;
+            let scale = w / size.width();
+            resvg::render(
+                &tree,
+                tiny_skia::Transform::from_scale(scale, scale),
+                &mut pixmap.as_mut(),
+            );
+            pixmap.take()
+        }
+        Source::Raster(img) => {
+            let h = (w * img.height() as f32 / img.width() as f32).max(1.0);
+            let img = image::imageops::resize(
+                &img,
+                w as u32,
+                h as u32,
+                image::imageops::FilterType::Triangle,
+            );
+            // Premultiplied, as tiny-skia renders.
+            let mut px = img.into_raw();
+            for p in px.as_chunks_mut::<4>().0 {
+                let a = p[3] as u32;
+                for c in &mut p[..3] {
+                    *c = ((*c as u32 * a + 127) / 255) as u8;
+                }
+            }
+            px
+        }
+    };
+    let (w, h) = (w as usize, pixmap.len() / 4 / w as usize);
+    let mut levels = vec![Level { w, h, px: pixmap }];
     // Each next size: 2x2 pixel averages of the previous one.
     while let Some(l) = levels.last()
         && l.w >= 32
@@ -338,7 +1007,6 @@ impl Level {
     }
 }
 
-/// Draws `b` on the face at `pose` into a YUYV frame of `w x h`.
 /// How far the nose tip stands in front of the eyes, in eye distances: when the head turns, it
 /// moves aside by this times the sine of the turn.
 const NOSE_DEPTH: f32 = 0.8;
@@ -420,6 +1088,8 @@ enum Bend {
         head: Head,
         span: f32,
         half: f32,
+        /// How far the artwork has turned round the head (radians; see [`Motion::Orbit`]).
+        turn: f32,
     },
     /// Sampled from left to right across the artwork (see [`glasses`]).
     Glasses(Box<[Seen; GLASSES_SAMPLES]>),
@@ -429,8 +1099,19 @@ impl Bend {
     fn map(&self, along: f32) -> Option<(f32, f32)> {
         match self {
             Bend::Flat => Some((along, 1.0)),
-            &Bend::Round { head, span, half } => {
+            &Bend::Round {
+                head,
+                span,
+                half,
+                turn,
+            } => {
                 let (angle, facing) = round_head(along, head)?;
+                let angle = if turn == 0.0 {
+                    angle
+                } else {
+                    use std::f32::consts::{PI, TAU};
+                    (angle - turn + PI).rem_euclid(TAU) - PI
+                };
                 Some((angle / span * half, edge(along, head, facing)))
             }
             Bend::Glasses(seen) => {
@@ -533,7 +1214,17 @@ fn edge(along: f32, head: Head, facing: f32) -> f32 {
 /// how far the nose tip is ([`NOSE_DEPTH`]). It moves aside with the nose when the head turns.
 const BRIDGE: f32 = 0.5;
 
-fn draw_on_face(yuyv: &mut [u8], w: usize, h: usize, sprites: &Sprites, b: &Builtin, pose: &Pose) {
+/// Draws `b` on the face at `pose` into a YUYV frame of `w x h`, moved to `phase` (see
+/// [`Motion::phase`]).
+fn draw_on_face(
+    yuyv: &mut [u8],
+    w: usize,
+    h: usize,
+    sprites: &Sprites,
+    b: &Fit,
+    pose: &Pose,
+    phase: f32,
+) {
     let width = b.width * pose.eye_dist;
     if width < 2.0 || pose.alpha <= 0.0 {
         return;
@@ -563,6 +1254,11 @@ fn draw_on_face(yuyv: &mut [u8], w: usize, h: usize, sprites: &Sprites, b: &Buil
         ox += by * cos;
         oy += by * sin;
     };
+    let turn = if matches!(b.motion, Motion::Orbit(_)) {
+        phase
+    } else {
+        0.0
+    };
     let bend = match b.wrap {
         Wrap::Around {
             span,
@@ -572,6 +1268,7 @@ fn draw_on_face(yuyv: &mut [u8], w: usize, h: usize, sprites: &Sprites, b: &Buil
             head: Head::of(pose, [ox, oy]).scaled(radius / HEAD_RADIUS),
             span,
             half,
+            turn,
         },
         Wrap::Around {
             span,
@@ -587,6 +1284,7 @@ fn draw_on_face(yuyv: &mut [u8], w: usize, h: usize, sprites: &Sprites, b: &Buil
                 head: ring,
                 span,
                 half,
+                turn,
             }
         }
         Wrap::Glasses => {
@@ -601,6 +1299,7 @@ fn draw_on_face(yuyv: &mut [u8], w: usize, h: usize, sprites: &Sprites, b: &Buil
             shift(-head.rz * head.s);
             Bend::Flat
         }
+        Wrap::Flat => Bend::Flat,
     };
     let (px, py) = (ox + ax * cos - ay * sin, oy + ax * sin + ay * cos);
     let (sx, sy) = (b.anchor[0] * level.w as f32, b.anchor[1] * level.h as f32);
@@ -643,6 +1342,19 @@ fn draw_on_face(yuyv: &mut [u8], w: usize, h: usize, sprites: &Sprites, b: &Buil
         return;
     }
     let fade = pose.alpha.clamp(0.0, 1.0);
+    // The artwork's row to sample for row `qy` of where it's drawn, and its opacity there: falling
+    // artwork is moved down, round from its bottom to its top, and fades at its edges.
+    let fallen = matches!(b.motion, Motion::Fall(_)).then(|| phase * level.h as f32);
+    let source_row = |qy: f32| match fallen {
+        Some(by) if (0.0..level.h as f32).contains(&qy) => {
+            let edge = FALL_FADE * level.h as f32;
+            (
+                (qy - by).rem_euclid(level.h as f32),
+                (qy.min(level.h as f32 - qy) / edge).min(1.0),
+            )
+        }
+        _ => (qy, 1.0),
+    };
     // Stepping one pixel right in the frame moves this much in the sprite.
     let (step_x, step_y) = (cos / k, -sin / k);
     let over = |src: f32, dst: u8, a: f32| -> u8 {
@@ -654,8 +1366,10 @@ fn draw_on_face(yuyv: &mut [u8], w: usize, h: usize, sprites: &Sprites, b: &Buil
         for pair in (x0 / 2)..x1.div_ceil(2) {
             let (c0, a0) = column(qx);
             let (c1, a1) = column(qx + step_x);
-            let p0 = level.sample(c0, qy).map(|v| v * fade * a0);
-            let p1 = level.sample(c1, qy + step_y).map(|v| v * fade * a1);
+            let (r0, f0) = source_row(qy);
+            let (r1, f1) = source_row(qy + step_y);
+            let p0 = level.sample(c0, r0).map(|v| v * fade * a0 * f0);
+            let p1 = level.sample(c1, r1).map(|v| v * fade * a1 * f1);
             qx += 2.0 * step_x;
             qy += 2.0 * step_y;
             if p0[3] < 0.5 && p1[3] < 0.5 {
@@ -735,6 +1449,10 @@ fn draw_markers(yuyv: &mut [u8], w: usize, h: usize, f: &Detection) {
 // The decorator
 // ---------------------------------------------------------------------------------------------
 
+/// What a render was made for: a frame height, and the version (time changed) of a user
+/// decoration's file.
+type Made = (u32, Option<SystemTime>);
+
 /// Finds the faces and draws the decoration on them.
 pub struct Decorator {
     /// ONNX Runtime and the face model, if both are there.
@@ -748,16 +1466,23 @@ pub struct Decorator {
     /// Whether the last frame's detection failed (logged once until it works again).
     detect_failed: bool,
     tracker: Tracker,
-    /// Rendered artwork per style, for the frame height in its key, and renders running.
-    sprites: HashMap<String, (u32, Arc<Sprites>)>,
-    pending: HashMap<String, (u32, Receiver<Option<Sprites>>)>,
+    /// The user's decorations.
+    library: Library,
+    /// Rendered artwork per style, for the frame height and file version in its key, and renders
+    /// running.
+    sprites: HashMap<String, (Made, Arc<Sprites>)>,
+    pending: HashMap<String, (Made, Receiver<Option<Sprites>>)>,
+    /// Artwork that couldn't be drawn: not tried again until its file changes.
+    failed_art: HashMap<String, Option<SystemTime>>,
+    /// What moving decorations ([`Motion`]) are timed from.
+    start: Instant,
     /// Faces found in the last frame, and how long finding them took.
     pub faces: usize,
     pub detect_time: Duration,
 }
 
 impl Decorator {
-    pub fn new(env: Option<Environment>, model: Option<PathBuf>) -> Self {
+    pub fn new(env: Option<Environment>, model: Option<PathBuf>, library: Library) -> Self {
         Self {
             env,
             model,
@@ -766,8 +1491,11 @@ impl Decorator {
             failed: false,
             detect_failed: false,
             tracker: Tracker::default(),
+            library,
             sprites: HashMap::new(),
             pending: HashMap::new(),
+            failed_art: HashMap::new(),
+            start: Instant::now(),
             faces: 0,
             detect_time: Duration::ZERO,
         }
@@ -784,8 +1512,18 @@ impl Decorator {
     /// detected). Until the model and the artwork are loaded (on background threads), frames go
     /// out undecorated.
     pub fn draw(&mut self, rgb: &[u8], w: u32, h: u32, yuyv: &mut [u8], s: &DecorationSettings) {
-        for style in &s.styles {
-            self.update_sprites(style, h);
+        // Headwear first, then the eyes, the chin, under the nose; built-in ones first.
+        let mut worn: Vec<(Place, usize, &String, Fit)> = s
+            .worn()
+            .filter_map(|id| s.fit(id).map(|(place, i, fit)| (place, i, id, fit)))
+            .collect();
+        worn.sort_by_key(|w| (w.0, w.1));
+        let made: Vec<Made> = worn
+            .iter()
+            .map(|(_, _, id, _)| (h, self.library.modified(id).filter(|_| is_custom_id(id))))
+            .collect();
+        for ((_, _, id, _), made) in worn.iter().zip(&made) {
+            self.update_sprites(id, *made);
         }
         let Some(detector) = self.detector() else {
             return;
@@ -806,20 +1544,19 @@ impl Decorator {
         self.detect_failed = false;
         self.detect_time = t.elapsed();
         self.faces = faces.len();
-        let poses = self.tracker.update(&faces, h, Instant::now());
-        // Headwear first, then the face: the built-in order, whatever the order chosen.
-        for b in BUILTIN
-            .iter()
-            .filter(|b| s.styles.iter().any(|st| st == b.id))
-        {
-            let Some((sprite_h, sprites)) = self.sprites.get(b.id) else {
+        let now = Instant::now();
+        let poses = self.tracker.update(&faces, h, now);
+        let secs = now.duration_since(self.start).as_secs_f64();
+        for ((_, _, id, fit), made) in worn.iter().zip(&made) {
+            let Some((sprite_made, sprites)) = self.sprites.get(id.as_str()) else {
                 continue; // still being rendered
             };
-            if *sprite_h != h {
+            if sprite_made != made {
                 continue;
             }
+            let phase = fit.motion.phase(secs);
             for pose in &poses {
-                draw_on_face(yuyv, w as usize, h as usize, sprites, b, pose);
+                draw_on_face(yuyv, w as usize, h as usize, sprites, fit, pose, phase);
             }
         }
         if s.debug {
@@ -871,34 +1608,41 @@ impl Decorator {
     }
 
     /// Swaps in a finished render of `style`, and starts one when it's missing or was made for
-    /// another frame height.
-    fn update_sprites(&mut self, style: &str, h: u32) {
-        if let Some((pending_h, rx)) = self.pending.get(style) {
+    /// another frame height or another version of its file.
+    fn update_sprites(&mut self, style: &str, made: Made) {
+        if let Some((pending_made, rx)) = self.pending.get(style) {
             match rx.try_recv() {
                 Ok(Some(sp)) => {
-                    let ready = (*pending_h, Arc::new(sp));
+                    let ready = (*pending_made, Arc::new(sp));
                     self.sprites.insert(style.to_string(), ready);
                     self.pending.remove(style);
                 }
                 Ok(None) | Err(TryRecvError::Disconnected) => {
+                    // Not tried again until the file changes (built-ins always render).
+                    self.failed_art.insert(style.to_string(), pending_made.1);
                     self.pending.remove(style);
-                    return; // can't be drawn (built-ins always can): retried next frame
+                    return;
                 }
                 Err(TryRecvError::Empty) => return,
             }
         }
-        if self.sprites.get(style).is_some_and(|(sh, _)| *sh == h) || !exists(style) {
+        if self.sprites.get(style).is_some_and(|(m, _)| *m == made)
+            || self.failed_art.get(style).is_some_and(|v| *v == made.1)
+        {
             return;
         }
+        self.failed_art.remove(style);
         let (tx, rx) = crossbeam_channel::bounded(1);
         let id = style.to_string();
+        let lib = self.library.clone();
         std::thread::spawn(move || {
-            let sprites = render(&id, h)
+            let sprites = Source::load(&lib, &id)
+                .and_then(|src| render(src, made.0))
                 .inspect_err(|e| log::warn!("decoration {id:?} can't be drawn: {e}"))
                 .ok();
             let _ = tx.send(sprites);
         });
-        self.pending.insert(style.to_string(), (h, rx));
+        self.pending.insert(style.to_string(), (made, rx));
     }
 }
 
@@ -906,25 +1650,44 @@ impl Decorator {
 mod tests {
     use super::*;
 
+    fn art(id: &str) -> Source {
+        Source::Svg(builtin_svg(id).unwrap().into(), None)
+    }
+
     fn grey(w: usize, h: usize) -> Vec<u8> {
         [128u8, 128, 128, 128].repeat(w * h / 2)
     }
 
     #[test]
+    fn switching_off_keeps_the_choice() {
+        // Saved before `enabled` existed: still on.
+        let s: DecorationSettings = serde_json::from_str(r#"{"styles": ["crown"]}"#).unwrap();
+        assert!(s.enabled && s.active());
+        let off = DecorationSettings {
+            enabled: false,
+            ..s
+        };
+        assert_eq!(off.styles, ["crown"]);
+        assert!(off.worn().next().is_none() && !off.active());
+        assert!(DecorationSettings { debug: true, ..off }.active());
+    }
+
+    #[test]
     fn every_builtin_renders() {
-        for b in &BUILTIN {
-            let s = render(b.id, 720).unwrap();
+        for b in BUILTIN {
+            let s = render(art(b.id), 720).unwrap();
             assert_eq!(s.levels[0].w, 720, "{}", b.id);
             assert!(s.levels.len() >= 4);
             assert!(
-                s.levels[0].px.chunks(4).any(|p| p[3] == 255),
+                // Clearly visible somewhere (the blush is see-through).
+                s.levels[0].px.chunks(4).any(|p| p[3] >= 160),
                 "{} draws",
                 b.id
             );
-            assert!(builtin_svg(b.id).is_some() && exists(b.id));
+            assert!(builtin_svg(b.id).is_some() && exists(&Library::new(None), b.id));
         }
-        assert!(!exists("nope"));
-        assert_eq!(list().len(), BUILTIN.len());
+        assert!(!exists(&Library::new(None), "nope"));
+        assert_eq!(list(&Library::new(None)).len(), BUILTIN.len());
     }
 
     /// Bright pixels (luma) in a column range of a YUYV frame.
@@ -939,10 +1702,125 @@ mod tests {
     }
 
     #[test]
+    fn user_decorations_are_placed_and_ordered() {
+        let mut s = DecorationSettings {
+            styles: vec![
+                "mustache".into(),
+                "hat.png".into(),
+                "crown".into(),
+                "mask.svg".into(),
+            ],
+            ..Default::default()
+        };
+        s.custom.insert(
+            "mask.svg".into(),
+            Placement {
+                place: Place::Eyes,
+                size: Some(3.0),
+                shift: 0.5,
+            },
+        );
+        // Headwear first (built-in, then the user's), the eyes, under the nose.
+        let mut order: Vec<_> = s
+            .worn()
+            .map(|id| (s.fit(id).unwrap(), id.as_str()))
+            .collect();
+        order.sort_by_key(|((place, i, _), _)| (*place, *i));
+        let ids: Vec<&str> = order.iter().map(|(_, id)| *id).collect();
+        assert_eq!(ids, ["crown", "hat.png", "mask.svg", "mustache"]);
+        let (_, _, mask) = s.fit("mask.svg").unwrap();
+        assert_eq!(
+            (mask.width, mask.at, mask.wrap),
+            (3.0, [0.0, 0.5], Wrap::Flat)
+        );
+        let (_, _, hat) = s.fit("hat.png").unwrap();
+        assert_eq!(
+            (hat.width, hat.wrap),
+            (Place::Head.default_size(), Wrap::OverHead)
+        );
+        assert!(s.fit("nope").is_none());
+        // Switched off: not worn, even when chosen.
+        s.disabled = vec![
+            "crown".into(),
+            "hat.png".into(),
+            "mask.svg".into(),
+            "mustache".into(),
+        ];
+        assert!(!s.active());
+        assert!(
+            Placement {
+                size: Some(9.0),
+                ..Default::default()
+            }
+            .check()
+            .is_err()
+        );
+        assert!(
+            Placement {
+                shift: -4.0,
+                ..Default::default()
+            }
+            .check()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn user_images_are_drawn() {
+        let dir = crate::persist::testutil::TempDir::new("deco");
+        let lib = Library::new(Some(dir.0.clone()));
+        // Opaque red on the left half, transparent on the right.
+        let img = image::RgbaImage::from_fn(40, 20, |x, _| {
+            image::Rgba(if x < 20 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 0, 0, 0]
+            })
+        });
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let id = lib.add("my hat.png", png).unwrap().id;
+        assert!(exists(&lib, &id) && !exists(&lib, "other.png"));
+        assert!(list(&lib).iter().any(|d| d.id == id
+            && d.custom
+            && d.url.starts_with("/decorations/custom/my%20hat.png?v=")));
+        let sprites = render(Source::load(&lib, &id).unwrap(), 180).unwrap();
+        let top = &sprites.levels[0];
+        assert_eq!((top.w, top.h), (180, 90));
+        assert_eq!(&top.px[..4], &[255, 0, 0, 255]);
+        assert_eq!(&top.px[top.px.len() - 4..], &[0, 0, 0, 0], "premultiplied");
+
+        let (w, h) = (320, 180);
+        let pose = Pose {
+            x: 100.0,
+            y: 60.0,
+            eye_dist: 30.0,
+            roll: 0.0,
+            nose: [100.0, 76.0],
+            mouth: [100.0, 92.0],
+            ears: [[62.5, 60.0], [137.5, 60.0]],
+            alpha: 1.0,
+        };
+        let fit = Placement {
+            place: Place::Eyes,
+            size: Some(2.0),
+            shift: 0.0,
+        }
+        .fit();
+        let mut f = grey(w, h);
+        draw_on_face(&mut f, w, h, &sprites, &fit, &pose, 0.0);
+        // 60 px wide, 30 high, centred on the eyes: red on the left half only.
+        assert!(touched(&f, w, 50..70, 75..95));
+        assert!(!touched(&f, w, 50..70, 105..125));
+        assert!(!touched(&f, w, 80..h, 0..w));
+    }
+
+    #[test]
     fn follows_the_face_position_size_and_tilt() {
         let (w, h) = (320, 180);
-        let sprites = render("sunglasses", h as u32).unwrap();
-        let b = builtin("sunglasses").unwrap();
+        let sprites = render(art("sunglasses"), h as u32).unwrap();
+        let b = &builtin("sunglasses").unwrap().fit;
         let pose = Pose {
             x: 100.0,
             y: 60.0,
@@ -955,7 +1833,7 @@ mod tests {
             alpha: 1.0,
         };
         let mut f = grey(w, h);
-        draw_on_face(&mut f, w, h, &sprites, b, &pose);
+        draw_on_face(&mut f, w, h, &sprites, b, &pose, 0.0);
         // 2.3 x 30 = 69 px wide, around x = 100: drawn there, nowhere else.
         assert!(touched(&f, w, 50..70, 70..130));
         assert!(!touched(&f, w, 0..h, 140..w));
@@ -979,21 +1857,22 @@ mod tests {
                 ears: [[100.0, 22.5], [100.0, 97.5]],
                 ..pose
             },
+            0.0,
         );
         assert!(touched(&t, w, 28..35, 90..110) && touched(&t, w, 85..92, 90..110));
         assert!(!touched(&t, w, 0..h, 140..w));
 
         // Faded out: nothing.
         let mut n = grey(w, h);
-        draw_on_face(&mut n, w, h, &sprites, b, &Pose { alpha: 0.0, ..pose });
+        draw_on_face(&mut n, w, h, &sprites, b, &Pose { alpha: 0.0, ..pose }, 0.0);
         assert_eq!(n, grey(w, h));
     }
 
     #[test]
     fn the_mustache_follows_the_nose_and_mouth() {
         let (w, h) = (320, 180);
-        let sprites = render("mustache", h as u32).unwrap();
-        let b = builtin("mustache").unwrap();
+        let sprites = render(art("mustache"), h as u32).unwrap();
+        let b = &builtin("mustache").unwrap().fit;
         let level = Pose {
             x: 160.0,
             y: 60.0,
@@ -1013,7 +1892,7 @@ mod tests {
         // The topmost row drawn: just under the nose in both cases.
         let top = |p: &Pose| {
             let mut f = grey(w, h);
-            draw_on_face(&mut f, w, h, &sprites, b, p);
+            draw_on_face(&mut f, w, h, &sprites, b, p, 0.0);
             (0..h).find(|&y| touched(&f, w, y..y + 1, 0..w)).unwrap()
         };
         let (t_level, t_back) = (top(&level), top(&back));
@@ -1048,8 +1927,8 @@ mod tests {
     #[test]
     fn the_beard_wraps_around_a_turned_face() {
         let (w, h) = (320, 180);
-        let sprites = render("santa-beard", h as u32).unwrap();
-        let b = builtin("santa-beard").unwrap();
+        let sprites = render(art("santa-beard"), h as u32).unwrap();
+        let b = &builtin("santa-beard").unwrap().fit;
         let facing = Pose {
             x: 160.0,
             y: 50.0,
@@ -1070,7 +1949,7 @@ mod tests {
         };
         let extent = |p: &Pose| {
             let mut f = grey(w, h);
-            draw_on_face(&mut f, w, h, &sprites, b, p);
+            draw_on_face(&mut f, w, h, &sprites, b, p, 0.0);
             let cols: Vec<usize> = (0..w).filter(|&x| touched(&f, w, 0..h, x..x + 1)).collect();
             (
                 p.mouth[0] - cols[0] as f32,
@@ -1105,11 +1984,11 @@ mod tests {
             ..facing
         };
         for id in ["sunglasses", "mustache"] {
-            let sprites = render(id, h as u32).unwrap();
-            let b = builtin(id).unwrap();
+            let sprites = render(art(id), h as u32).unwrap();
+            let b = &builtin(id).unwrap().fit;
             let extent = |p: &Pose| {
                 let mut f = grey(w, h);
-                draw_on_face(&mut f, w, h, &sprites, b, p);
+                draw_on_face(&mut f, w, h, &sprites, b, p, 0.0);
                 let cols: Vec<usize> = (0..w).filter(|&x| touched(&f, w, 0..h, x..x + 1)).collect();
                 let cx = match b.from {
                     // On the bridge of the nose.
@@ -1138,8 +2017,8 @@ mod tests {
     #[test]
     fn faces_at_the_border_are_clipped() {
         let (w, h) = (320, 180);
-        let sprites = render("crown", h as u32).unwrap();
-        let b = builtin("crown").unwrap();
+        let sprites = render(art("crown"), h as u32).unwrap();
+        let b = &builtin("crown").unwrap().fit;
         for (x, y) in [(0.0, 0.0), (319.0, 179.0), (-200.0, 90.0), (160.0, 500.0)] {
             let mut f = grey(w, h);
             let pose = Pose {
@@ -1152,7 +2031,7 @@ mod tests {
                 ears: [[0.0, 0.0]; 2],
                 alpha: 1.0,
             };
-            draw_on_face(&mut f, w, h, &sprites, b, &pose); // must not panic
+            draw_on_face(&mut f, w, h, &sprites, b, &pose, 0.0); // must not panic
         }
     }
 
@@ -1167,11 +2046,16 @@ mod tests {
         let (w, h) = (img.width() & !1, img.height() & !1);
         let img = image::imageops::crop_imm(&img, 0, 0, w, h).to_image();
         let env = crate::segment::init_runtime(&root.join(crate::ONNXRUNTIME_LIB))?;
-        let mut d = Decorator::new(Some(env), Some(root.join(crate::FACE_MODEL)));
-        for b in &BUILTIN {
+        let mut d = Decorator::new(
+            Some(env),
+            Some(root.join(crate::FACE_MODEL)),
+            Library::new(None),
+        );
+        for b in BUILTIN {
             let s = DecorationSettings {
                 styles: vec![b.id.into()],
                 debug: true,
+                ..Default::default()
             };
             let mut yuyv = vec![0u8; (w * h * 2) as usize];
             // Loading is asynchronous, and faces fade in: draw until settled.
@@ -1199,5 +2083,70 @@ mod tests {
                 .save(root.join(format!("target/test-decoration-{}.png", b.id)))?;
         }
         Ok(())
+    }
+
+    #[test]
+    fn orbiting_artwork_wraps_all_the_way_round() {
+        let orbiting: Vec<_> = BUILTIN
+            .iter()
+            .filter(|b| matches!(b.fit.motion, Motion::Orbit(_)))
+            .collect();
+        assert!(!orbiting.is_empty());
+        for b in orbiting {
+            assert!(
+                matches!(b.fit.wrap, Wrap::Around { span, .. } if (span - std::f32::consts::PI).abs() < 1e-6),
+                "{} must go all the way round the head",
+                b.id
+            );
+        }
+        // A full turn comes back to the start; a fall, after one height.
+        assert!(Motion::Orbit(0.8).phase(std::f64::consts::TAU / 0.8) < 1e-4);
+        assert!(Motion::Fall(0.25).phase(4.0) < 1e-6);
+        assert!((Motion::Fall(0.25).phase(1.0) - 0.25).abs() < 1e-6);
+        assert_eq!(Motion::Still.phase(123.4), 0.0);
+    }
+
+    #[test]
+    fn hearts_go_round_and_snow_falls() {
+        let (w, h) = (320, 180);
+        let pose = Pose {
+            x: 160.0,
+            y: 100.0,
+            eye_dist: 30.0,
+            roll: 0.0,
+            nose: [160.0, 115.0],
+            mouth: [160.0, 130.0],
+            ears: [[122.5, 100.0], [197.5, 100.0]],
+            alpha: 1.0,
+        };
+        let frame = |id: &str, phase: f32| {
+            let sprites = render(art(id), h as u32).unwrap();
+            let mut f = grey(w, h);
+            draw_on_face(
+                &mut f,
+                w,
+                h,
+                &sprites,
+                &builtin(id).unwrap().fit,
+                &pose,
+                phase,
+            );
+            f
+        };
+        // Turning moves the hearts; a full turn brings them back.
+        let hearts = frame("orbiting-hearts", 0.0);
+        assert_ne!(hearts, grey(w, h));
+        assert_ne!(frame("orbiting-hearts", 0.5), hearts);
+        let round = frame("orbiting-hearts", std::f32::consts::TAU - 1e-4);
+        let differ = hearts
+            .iter()
+            .zip(&round)
+            .filter(|(a, b)| a.abs_diff(**b) > 8)
+            .count();
+        assert!(differ < 20, "{differ}");
+        // Falling moves the flakes.
+        let snow = frame("snow", 0.0);
+        assert_ne!(snow, grey(w, h));
+        assert_ne!(frame("snow", 0.3), snow);
     }
 }

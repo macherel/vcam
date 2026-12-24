@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 43.6 43.6">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam, unwrapped around the forehead (100 units per eye
+       distance). -->
+  <circle cx="21.8" cy="21.8" r="12" fill="#c2185b" stroke="#ffd54f" stroke-width="3"/>
+  <circle cx="18" cy="18" r="3" fill="#fff" opacity="0.6"/>
+</svg>

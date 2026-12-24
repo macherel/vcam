@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 442 100">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam, with the sunglasses' geometry: x is the distance round
+       a frame curved with a radius of 2.5 eye distances (100 units per eye distance); the
+       bridge is at x=221, the eye line at y=40. The hinges are at x=221±106.16; the temples
+       run from there 100 units back to the ears (x=221±206.16).
+       The straps are the temples. -->
+  <defs>
+    <linearGradient id="mask" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e53935"/>
+      <stop offset="1" stop-color="#9a1512"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke="#7a0f0d" stroke-width="7" stroke-linecap="round">
+    <path d="M 112 32 L 14.8 40 Q 8 42 4.8 52"/><path d="M 330 32 L 427.2 40 Q 434 42 437.2 52"/>
+  </g>
+  <path fill="url(#mask)" fill-rule="evenodd" stroke="#5c0b0a" stroke-width="4" stroke-linejoin="round"
+        d="M 221 24 C 250 8 302 6 336 18 C 346 44 332 74 300 80 C 270 84 245 70 221 60 C 197 70 172 84 142 80 C 110 74 96 44 106 18 C 140 6 192 8 221 24 Z
+           M 143 42 C 146 30 196 30 199 42 C 196 56 146 56 143 42 Z
+           M 243 42 C 246 30 296 30 299 42 C 296 56 246 56 243 42 Z"/>
+  <path d="M 118 22 Q 160 12 200 22" fill="none" stroke="#ff8a80" stroke-width="3" stroke-linecap="round" opacity="0.7"/>
+</svg>

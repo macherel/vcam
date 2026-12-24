@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 439.8 240">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam, unwrapped around the top of the head like the cat ears: x is
+       the distance round a head of radius 1.4 eye distances (100 units per eye distance), from
+       -90° to +90°. -->
+  <g transform="translate(158 128) rotate(-12)">
+    <ellipse rx="34" ry="112" fill="#f6f2ee" stroke="#6b5b53" stroke-width="5"/>
+    <ellipse cy="8" rx="17" ry="86" fill="#f7b7c8"/>
+    <path d="M -20 -70 Q -24 -30 -20 10" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity="0.8"/>
+  </g>
+  <g transform="matrix(-1 0 0 1 439.8 0)">
+  <g transform="translate(158 128) rotate(-12)">
+    <ellipse rx="34" ry="112" fill="#f6f2ee" stroke="#6b5b53" stroke-width="5"/>
+    <ellipse cy="8" rx="17" ry="86" fill="#f7b7c8"/>
+    <path d="M -20 -70 Q -24 -30 -20 10" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity="0.8"/>
+  </g>
+  </g>
+</svg>

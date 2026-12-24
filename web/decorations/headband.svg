@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 659.7 40">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam, unwrapped around the head: x is the distance round a head of
+       radius 1.05 eye distances (100 units per eye distance), all the way round, the front at
+       x=329.9. -->
+  <rect x="0" y="6" width="659.7" height="28" fill="#e53935" stroke="#8e1b19" stroke-width="3"/>
+  <rect x="0" y="16" width="659.7" height="8" fill="#fff"/>
+  <g fill="#e53935"><rect x="-6.0" y="14" width="12" height="12"/><rect x="49.0" y="14" width="12" height="12"/><rect x="104.0" y="14" width="12" height="12"/><rect x="158.9" y="14" width="12" height="12"/><rect x="213.9" y="14" width="12" height="12"/><rect x="268.9" y="14" width="12" height="12"/><rect x="323.9" y="14" width="12" height="12"/><rect x="378.8" y="14" width="12" height="12"/><rect x="433.8" y="14" width="12" height="12"/><rect x="488.8" y="14" width="12" height="12"/><rect x="543.8" y="14" width="12" height="12"/><rect x="598.7" y="14" width="12" height="12"/><rect x="653.7" y="14" width="12" height="12"/></g>
+</svg>

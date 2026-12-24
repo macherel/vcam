@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 84">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam, centred between the nose and the mouth (100 units per eye distance). -->
+  <g fill="none" stroke="#2b2b2b" stroke-width="3" stroke-linecap="round">
+    <path d="M 196 34 Q 250 22 296 14"/>
+    <path d="M 198 42 Q 250 40 298 42"/>
+    <path d="M 196 50 Q 248 58 292 72"/>
+  </g>
+  <g fill="#5a4636"><circle cx="176" cy="34" r="3"/><circle cx="186" cy="42" r="3"/><circle cx="176" cy="50" r="3"/></g>
+  <g transform="matrix(-1 0 0 1 300 0)">
+  <g fill="none" stroke="#2b2b2b" stroke-width="3" stroke-linecap="round">
+    <path d="M 196 34 Q 250 22 296 14"/>
+    <path d="M 198 42 Q 250 40 298 42"/>
+    <path d="M 196 50 Q 248 58 292 72"/>
+  </g>
+  <g fill="#5a4636"><circle cx="176" cy="34" r="3"/><circle cx="186" cy="42" r="3"/><circle cx="176" cy="50" r="3"/></g>
+  </g>
+</svg>

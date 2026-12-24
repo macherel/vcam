@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 442 100">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam, with the sunglasses' geometry: x is the distance round
+       a frame curved with a radius of 2.5 eye distances (100 units per eye distance); the
+       bridge is at x=221, the eye line at y=40. The hinges are at x=221±106.16; the temples
+       run from there 100 units back to the ears (x=221±206.16).
+       The patch is over the eye on the right of the picture (x=271); its strap goes across the
+       forehead to the other ear. -->
+  <g fill="none" stroke="#111" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 4.8 50 Q 8 38 30 30 L 116 14 L 200 8 L 246 12"/>
+    <path d="M 306 34 L 427.2 44 Q 435.2 48 437.2 60"/>
+  </g>
+  <path d="M 230 22 Q 271 6 312 22 Q 320 52 300 70 Q 271 86 242 70 Q 222 52 230 22 Z" fill="#141414" stroke="#000" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M 246 28 Q 266 20 286 24" fill="none" stroke="#555" stroke-width="3" stroke-linecap="round"/>
+</svg>

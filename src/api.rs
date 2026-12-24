@@ -35,7 +35,7 @@ use crate::control::{
     ModelChoice, ModelStatus, OutputPatch, OutputSettings, OutputStatus, PatchError, Settings,
     SettingsPatch, Shared, Status, StickerPatch, StickersPatch,
 };
-use crate::decorations::{self, DecorationInfo, DecorationSettings};
+use crate::decorations::{self, DecorationInfo, DecorationSettings, Place, Placement};
 use crate::favorites::{Arrangement, Favorite, FavoriteFolder, FavoriteNode, Favorites};
 use crate::live::{self, LiveBackground, LiveStatus};
 use crate::overlay::{Sticker, StickerSettings};
@@ -81,6 +81,10 @@ const WEB_FILES: &[(&str, &str)] = &[
     (
         "js/decorations.js",
         include_str!("../web/js/decorations.js"),
+    ),
+    (
+        "js/decoration-library.js",
+        include_str!("../web/js/decoration-library.js"),
     ),
     ("js/devices.js", include_str!("../web/js/devices.js")),
     ("js/favorites.js", include_str!("../web/js/favorites.js")),
@@ -138,6 +142,8 @@ const WEB_FILES: &[(&str, &str)] = &[
         add_sticker_image,
         delete_sticker_image,
         get_decorations,
+        add_decoration,
+        delete_decoration,
         reset_features
     ),
     components(schemas(
@@ -171,6 +177,8 @@ const WEB_FILES: &[(&str, &str)] = &[
         DecorationSettings,
         DecorationPatch,
         DecorationInfo,
+        Placement,
+        Place,
         Features,
         FeaturesPatch,
         StickerImage,
@@ -281,7 +289,16 @@ pub fn router(shared: Arc<Shared>) -> Router {
             "/stickers/{id}",
             axum::routing::delete(delete_sticker_image),
         )
-        .route("/decorations", get(get_decorations))
+        .route(
+            "/decorations",
+            get(get_decorations)
+                .post(add_decoration)
+                .layer(DefaultBodyLimit::max(21 * 1024 * 1024)),
+        )
+        .route(
+            "/decorations/{id}",
+            axum::routing::delete(delete_decoration),
+        )
         .route("/features", axum::routing::delete(reset_features));
     Router::new()
         .route("/", get(|| async { Html(index_html()) }))
@@ -290,6 +307,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/stickers/{file}", get(sticker_svg))
         .route("/decorations/{file}", get(decoration_svg))
         .route("/stickers/custom/{file}", get(custom_sticker_image))
+        .route("/decorations/custom/{file}", get(custom_decoration_image))
         .nest("/api", api)
         .merge(SwaggerUi::new("/docs").url("/api/openapi.json", ApiDoc::openapi()))
         .with_state(shared)
@@ -389,15 +407,119 @@ pub fn serve(addr: SocketAddr, shared: Arc<Shared>) -> Result<()> {
     Ok(())
 }
 
-/// Face decorations. Use an `id` as `decoration.style` in `PATCH /api/config`.
+/// Face decorations: the built-in ones, then the image files in the user's folder
+/// (`<config dir>/decorations`, see `decorations_folder` in `GET /api/status`: SVG, PNG, JPEG,
+/// WebP or GIF), read again on every call. Use an `id` in `decoration.styles` in
+/// `PATCH /api/config`.
 #[utoipa::path(
     get,
     path = "/api/decorations",
     tag = "config",
     responses((status = 200, description = "Available decorations", body = Vec<DecorationInfo>))
 )]
-async fn get_decorations() -> Json<Vec<DecorationInfo>> {
-    Json(decorations::list())
+async fn get_decorations(State(shared): State<Arc<Shared>>) -> Response {
+    let lib = shared.decorations.clone();
+    match tokio::task::spawn_blocking(move || decorations::list(&lib)).await {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Adds a decoration (SVG, PNG, JPEG, WebP or GIF, at most 20 MB; a transparent background works
+/// best) to the user's folder. The raw file is the request body. It goes on the head until
+/// placed otherwise in `decoration.custom`. Answers with the new decoration; use its `id` in
+/// `decoration.styles`.
+#[utoipa::path(
+    post,
+    path = "/api/decorations",
+    tag = "config",
+    params(AddStickerQuery),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream"),
+    responses(
+        (status = 201, description = "Added", body = DecorationInfo),
+        (status = 400, description = "Not a usable image", body = ApiError)
+    )
+)]
+async fn add_decoration(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Query(q): axum::extract::Query<AddStickerQuery>,
+    body: Bytes,
+) -> Response {
+    if let Some(off) = feature_off(&shared, |f| f.face_decorations, "face decorations") {
+        return off;
+    }
+    let lib = shared.decorations.clone();
+    let name = q.name.unwrap_or_default();
+    match tokio::task::spawn_blocking(move || lib.add(&name, body.to_vec())).await {
+        Ok(Ok(info)) => {
+            log::info!("added decoration {:?}", info.id);
+            (StatusCode::CREATED, Json(decorations::custom_info(info))).into_response()
+        }
+        Ok(Err(e)) => error(StatusCode::BAD_REQUEST, e),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Deletes a decoration from the user's folder, and from `decoration.styles`,
+/// `decoration.disabled` and `decoration.custom`.
+#[utoipa::path(
+    delete,
+    path = "/api/decorations/{id}",
+    tag = "config",
+    params(("id" = String, Path, description = "The decoration's id (its file name)")),
+    responses(
+        (status = 200, description = "Deleted; the updated configuration", body = Settings),
+        (status = 400, description = "A built-in decoration", body = ApiError),
+        (status = 404, description = "No such decoration", body = ApiError)
+    )
+)]
+async fn delete_decoration(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    if let Some(off) = feature_off(&shared, |f| f.face_decorations, "face decorations") {
+        return off;
+    }
+    if decorations::builtin_svg(&id).is_some() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "built-in decorations can't be deleted: switch them off instead",
+        );
+    }
+    let lib = shared.decorations.clone();
+    let target = id.clone();
+    match tokio::task::spawn_blocking(move || lib.remove(&target)).await {
+        Ok(Ok(())) => log::info!("deleted decoration {id:?}"),
+        Ok(Err(stickers::RemoveError::BuiltIn | stickers::RemoveError::NotFound)) => {
+            return error(StatusCode::NOT_FOUND, "no such decoration");
+        }
+        Ok(Err(stickers::RemoveError::Io(e))) => return error(StatusCode::CONFLICT, e),
+        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+    let d = shared.settings().decoration;
+    let without = |list: &[String]| {
+        list.contains(&id)
+            .then(|| list.iter().filter(|s| **s != id).cloned().collect())
+    };
+    let patch = DecorationPatch {
+        styles: without(&d.styles),
+        disabled: without(&d.disabled),
+        custom: d
+            .custom
+            .contains_key(&id)
+            .then(|| [(id.clone(), None)].into()),
+        ..Default::default()
+    };
+    if patch.styles.is_some() || patch.disabled.is_some() || patch.custom.is_some() {
+        let patch = SettingsPatch {
+            decoration: Some(patch),
+            ..Default::default()
+        };
+        if let Err(e) = shared.update_settings(&patch) {
+            return patch_error(e);
+        }
+    }
+    Json(shared.settings()).into_response()
 }
 
 /// Sticker images: the built-in maneki-nekos, then the image files in the user's folder
@@ -577,8 +699,22 @@ async fn custom_sticker_image(
     State(shared): State<Arc<Shared>>,
     axum::extract::Path(file): axum::extract::Path<String>,
 ) -> Response {
-    let Some(path) = shared.stickers.custom_path(&file) else {
-        return error(StatusCode::NOT_FOUND, "no such sticker image");
+    custom_file(shared.stickers.clone(), file, "no such sticker image").await
+}
+
+/// A user's decoration, as is, sandboxed like the stickers.
+async fn custom_decoration_image(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Path(file): axum::extract::Path<String>,
+) -> Response {
+    custom_file(shared.decorations.clone(), file, "no such decoration").await
+}
+
+/// An image file of the user's in `lib`'s folder, as is. SVGs are sandboxed (no scripts, no
+/// external loads).
+async fn custom_file(lib: stickers::Library, file: String, missing: &'static str) -> Response {
+    let Some(path) = lib.custom_path(&file) else {
+        return error(StatusCode::NOT_FOUND, missing);
     };
     match tokio::task::spawn_blocking(move || std::fs::read(path)).await {
         Ok(Ok(bytes)) => (
@@ -602,7 +738,7 @@ async fn custom_sticker_image(
             bytes,
         )
             .into_response(),
-        _ => error(StatusCode::NOT_FOUND, "no such sticker image"),
+        _ => error(StatusCode::NOT_FOUND, missing),
     }
 }
 
@@ -689,6 +825,20 @@ async fn patch_config(
                 format!(
                     "no sticker image named {image:?} (built-in images, or image files in {folder})"
                 ),
+            );
+        }
+    }
+    if let Some(styles) = patch.decoration.as_ref().and_then(|d| d.styles.clone()) {
+        let lib = shared.decorations.clone();
+        let missing = tokio::task::spawn_blocking(move || {
+            styles.into_iter().find(|s| !decorations::exists(&lib, s))
+        })
+        .await
+        .unwrap_or_default();
+        if let Some(id) = missing.filter(|id| decorations::valid_id(id)) {
+            return error(
+                StatusCode::CONFLICT,
+                format!("no decoration named {id:?} (see GET /api/decorations)"),
             );
         }
     }
@@ -1312,7 +1462,14 @@ mod tests {
                 ..Default::default()
             },
             store,
-            library,
+            library.clone(),
+            // Beside the stickers' folder, as in the config directory.
+            crate::stickers::Library::new(
+                library
+                    .dir()
+                    .and_then(|d| d.parent())
+                    .map(|d| d.join(decorations::FOLDER)),
+            ),
         );
         // Stand-in for the video loop: accepts device changes, except opening /dev/zero.
         std::thread::spawn(move || {
@@ -1914,6 +2071,83 @@ mod tests {
                 .0,
             StatusCode::BAD_REQUEST
         );
+    }
+
+    #[tokio::test]
+    async fn user_decorations() {
+        let dir = crate::persist::testutil::TempDir::new("api-deco");
+        let app = router(shared_with(
+            None,
+            crate::stickers::Library::new(Some(dir.0.join(crate::stickers::FOLDER))),
+        ));
+        let get = |uri: &str| Request::get(uri).body(Body::empty()).unwrap();
+        let json = |body: &[u8]| serde_json::from_slice::<serde_json::Value>(body).unwrap();
+        let (_, body) = call(&app, get("/api/status")).await;
+        assert!(
+            json(&body)["decorations_folder"]
+                .as_str()
+                .unwrap()
+                .ends_with("decorations")
+        );
+
+        // Not there yet: refused.
+        assert_eq!(
+            call(&app, patch(r#"{"decoration": {"styles": ["hat.png"]}}"#))
+                .await
+                .0,
+            StatusCode::CONFLICT
+        );
+        let png = crate::stickers::tests::png(8, 4);
+        let post = Request::post("/api/decorations?name=hat.png")
+            .body(Body::from(png))
+            .unwrap();
+        let (st, body) = call(&app, post).await;
+        assert_eq!(st, StatusCode::CREATED);
+        let added = json(&body);
+        assert_eq!(
+            (added["id"].as_str(), added["custom"].as_bool()),
+            (Some("hat.png"), Some(true))
+        );
+        let (_, body) = call(&app, get("/api/decorations")).await;
+        assert_eq!(
+            json(&body).as_array().unwrap().last().unwrap()["id"],
+            "hat.png"
+        );
+        let (st, img) = call(&app, get("/decorations/custom/hat.png")).await;
+        assert_eq!((st, &img[1..4]), (StatusCode::OK, &b"PNG"[..]));
+
+        let (st, body) = call(
+            &app,
+            patch(
+                r#"{"decoration": {"styles": ["hat.png", "crown"], "disabled": ["santa-hat"],
+                    "custom": {"hat.png": {"place": "eyes", "size": 2.0, "shift": 0.25}}}}"#,
+            ),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let d = &json(&body)["decoration"];
+        assert_eq!(d["styles"], serde_json::json!(["crown", "hat.png"]));
+        assert_eq!(d["custom"]["hat.png"]["place"], "eyes");
+        // Built-in ones can't be placed, nor sizes go out of range.
+        for bad in [
+            r#"{"decoration": {"custom": {"crown": {"place": "eyes"}}}}"#,
+            r#"{"decoration": {"custom": {"hat.png": {"place": "eyes", "size": 20}}}}"#,
+        ] {
+            assert_eq!(call(&app, patch(bad)).await.0, StatusCode::BAD_REQUEST);
+        }
+
+        let del = |id: &str| {
+            Request::delete(format!("/api/decorations/{id}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(call(&app, del("crown")).await.0, StatusCode::BAD_REQUEST);
+        let (st, body) = call(&app, del("hat.png")).await;
+        assert_eq!(st, StatusCode::OK);
+        let d = &json(&body)["decoration"];
+        assert_eq!(d["styles"], serde_json::json!(["crown"]));
+        assert_eq!(d["custom"], serde_json::json!({}));
+        assert_eq!(call(&app, del("hat.png")).await.0, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

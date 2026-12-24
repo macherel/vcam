@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 282.9 90">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam, unwrapped around the lower face like the mustache: x
+       is the distance round a head of radius 0.85 eye distances (146.7 units per eye distance),
+       from -65° to +65°. Sits between the nose and the mouth. -->
+  <path d="M 141.4 26 C 160 16 190 22 212 34 C 226 42 240 44 252 36 C 246 50 226 56 205 52 C 180 48 160 44 141.4 46 Z"
+        fill="#2b1a10" stroke="#140b06" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M 250 37 C 263 28 263 11 250 9 C 241 8 239 18 246 21" fill="none" stroke="#2b1a10" stroke-width="7" stroke-linecap="round"/>
+  <path d="M 150 30 C 170 24 192 28 210 38" fill="none" stroke="#6b4428" stroke-width="2.5" stroke-linecap="round" opacity="0.8"/>
+  <g transform="matrix(-1 0 0 1 282.9 0)">
+  <path d="M 141.4 26 C 160 16 190 22 212 34 C 226 42 240 44 252 36 C 246 50 226 56 205 52 C 180 48 160 44 141.4 46 Z"
+        fill="#2b1a10" stroke="#140b06" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M 250 37 C 263 28 263 11 250 9 C 241 8 239 18 246 21" fill="none" stroke="#2b1a10" stroke-width="7" stroke-linecap="round"/>
+  <path d="M 150 30 C 170 24 192 28 210 38" fill="none" stroke="#6b4428" stroke-width="2.5" stroke-linecap="round" opacity="0.8"/>
+  </g>
+</svg>

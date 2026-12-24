@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 442 100">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam, with the sunglasses' geometry: x is the distance round
+       a frame curved with a radius of 2.5 eye distances (100 units per eye distance); the
+       bridge is at x=221, the eye line at y=40. The hinges are at x=221±106.16; the temples
+       run from there 100 units back to the ears (x=221±206.16). -->
+  <defs>
+    <linearGradient id="lens" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff6fa3"/>
+      <stop offset="1" stop-color="#d81b60"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke="#ad1457" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 116 30 L 14.8 44 Q 6.8 48 4.8 60"/>
+    <path d="M 326 30 L 427.2 44 Q 435.2 48 437.2 60"/>
+  </g>
+  <path d="M 208 36 Q 221 26 234 36" fill="none" stroke="#ad1457" stroke-width="6" stroke-linecap="round"/>
+  <path d="M 132 32 L 116 30 M 310 32 L 326 30" fill="none" stroke="#ad1457" stroke-width="6" stroke-linecap="round"/>
+  <g fill="url(#lens)" fill-opacity="0.92" stroke="#ad1457" stroke-width="6" stroke-linejoin="round">
+    <path transform="translate(171 44)" d="M 0 30 C -52 2 -46 -36 -22 -36 C -9 -36 0 -27 0 -19 C 0 -27 9 -36 22 -36 C 46 -36 52 2 0 30 Z"/>
+    <path transform="translate(271 44)" d="M 0 30 C -52 2 -46 -36 -22 -36 C -9 -36 0 -27 0 -19 C 0 -27 9 -36 22 -36 C 46 -36 52 2 0 30 Z"/>
+  </g>
+  <g fill="#fff" opacity="0.45">
+    <ellipse cx="152" cy="28" rx="8" ry="5" transform="rotate(-30 152 28)"/>
+    <ellipse cx="252" cy="28" rx="8" ry="5" transform="rotate(-30 252 28)"/>
+  </g>
+</svg>

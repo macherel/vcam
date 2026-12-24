@@ -361,7 +361,7 @@ pub struct SettingsPatch {
     pub output: Option<OutputPatch>,
     /// Shows, hides, adds, removes, moves or changes stickers, and images' tags.
     pub stickers: Option<StickersPatch>,
-    /// Shows, hides or changes the face decoration.
+    /// Shows, hides or changes the face decorations.
     pub decoration: Option<DecorationPatch>,
     /// Switches features on or off (applied before the rest of the change).
     pub features: Option<FeaturesPatch>,
@@ -372,8 +372,17 @@ pub struct SettingsPatch {
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecorationPatch {
-    /// The decorations worn (replaces the whole list; `[]` takes them all off).
+    /// Shows or hides the decorations chosen, keeping the choice.
+    pub enabled: Option<bool>,
+    /// The decorations chosen (replaces the whole list; `[]` takes them all off).
     pub styles: Option<Vec<String>>,
+    /// The decorations switched off (replaces the whole list): not offered in the web UI, never
+    /// drawn.
+    pub disabled: Option<Vec<String>>,
+    /// Where the user's decorations go, by file name: each one given replaces its placement;
+    /// `null` puts it back on the head at its default size.
+    #[schema(value_type = Option<BTreeMap<String, decorations::Placement>>)]
+    pub custom: Option<BTreeMap<String, Option<decorations::Placement>>>,
     /// Debug: mark the face box, eyes, nose, mouth and ears found in each frame.
     pub debug: Option<bool>,
 }
@@ -655,16 +664,41 @@ impl Settings {
         }
         if let Some(d) = &patch.decoration {
             Features::check(ft.face_decorations, "face decorations")?;
-            if let Some(styles) = &d.styles {
-                if let Some(bad) = styles.iter().find(|st| !decorations::exists(st)) {
+            if let Some(enabled) = d.enabled {
+                s.decoration.enabled = enabled;
+            }
+            let ids = |list: &[String]| -> Result<Vec<String>, PatchError> {
+                if let Some(bad) = list.iter().find(|st| !decorations::valid_id(st)) {
                     return Err(PatchError::Invalid(format!(
                         "no decoration {bad:?} (see GET /api/decorations)"
                     )));
                 }
-                let mut styles = styles.clone();
-                styles.sort();
-                styles.dedup();
-                s.decoration.styles = styles;
+                let mut list = list.to_vec();
+                list.sort();
+                list.dedup();
+                Ok(list)
+            };
+            if let Some(styles) = &d.styles {
+                s.decoration.styles = ids(styles)?;
+            }
+            if let Some(disabled) = &d.disabled {
+                s.decoration.disabled = ids(disabled)?;
+            }
+            for (id, placement) in d.custom.iter().flatten() {
+                if !decorations::valid_id(id) || decorations::builtin_svg(id).is_some() {
+                    return Err(PatchError::Invalid(format!(
+                        "{id:?} is not one of your decorations: only theirs can be placed"
+                    )));
+                }
+                match placement {
+                    Some(p) => {
+                        p.check().map_err(PatchError::Invalid)?;
+                        s.decoration.custom.insert(id.clone(), *p);
+                    }
+                    None => {
+                        s.decoration.custom.remove(id);
+                    }
+                }
             }
             if let Some(debug) = d.debug {
                 Features::check(ft.face_debug, "face decoration debug")?;
@@ -689,7 +723,7 @@ impl Settings {
             self.stickers.enabled = false;
         }
         if !f.face_decorations {
-            self.decoration.styles.clear();
+            self.decoration.enabled = false;
         }
         if !f.face_decorations || !f.face_debug {
             self.decoration.debug = false;
@@ -748,6 +782,9 @@ pub struct Status {
     pub last_error: Option<String>,
     /// Where changes are saved, `null` when saving is disabled (`--no-save`).
     pub settings_file: Option<String>,
+    /// The folder read for the user's face decorations (`<config dir>/decorations`), `null` if
+    /// there is no config directory. It may not exist yet.
+    pub decorations_folder: Option<String>,
     /// How many apps are reading the virtual camera, `null` if the driver doesn't report it
     /// (then the camera stays on).
     pub readers: Option<u32>,
@@ -817,6 +854,8 @@ pub struct Shared {
     store: Option<Store>,
     /// Sticker images (built-in and the user's).
     pub stickers: Library,
+    /// The user's face decorations.
+    pub decorations: Library,
     /// Favorite background links.
     favorites: Mutex<Favorites>,
 }
@@ -828,10 +867,12 @@ impl Shared {
         mut status: Status,
         store: Option<Store>,
         stickers: Library,
+        decorations: Library,
     ) -> (Arc<Self>, crossbeam_channel::Receiver<DeviceRequest>) {
         status.settings_file = store
             .as_ref()
             .map(|s| s.settings_path().display().to_string());
+        status.decorations_folder = decorations.dir().map(|d| d.display().to_string());
         let (device_tx, device_rx) = crossbeam_channel::unbounded();
         let frame_size = (settings.output.width, settings.output.height);
         let favorites = store
@@ -857,6 +898,7 @@ impl Shared {
             preview_until_ms: AtomicU64::new(0),
             store,
             stickers,
+            decorations,
             favorites: Mutex::new(favorites),
         });
         (shared, device_rx)
@@ -1283,6 +1325,7 @@ pub(crate) mod tests {
             decoration: Some(DecorationPatch {
                 styles: styles.map(|l| l.iter().map(|s| s.to_string()).collect()),
                 debug,
+                ..Default::default()
             }),
             ..Default::default()
         };
@@ -1292,6 +1335,24 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(s.decoration.styles, ["crown", "sunglasses"]);
         assert!(s.decoration.active());
+        // Switched off, the choice is kept (and can change) but nothing is drawn.
+        let onoff = |enabled| SettingsPatch {
+            decoration: Some(DecorationPatch {
+                enabled: Some(enabled),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let s = s.patched(&onoff(false), ALL).unwrap();
+        assert!(!s.decoration.active() && s.decoration.worn().next().is_none());
+        let s = s.patched(&p(Some(&["mustache"]), None), ALL).unwrap();
+        assert!(!s.decoration.active());
+        assert_eq!(s.decoration.styles, ["mustache"]);
+        let s = s.patched(&onoff(true), ALL).unwrap();
+        assert!(s.decoration.worn().eq(["mustache"].iter()));
+        let s = s
+            .patched(&p(Some(&["crown", "sunglasses"]), None), ALL)
+            .unwrap();
         let s = s.patched(&p(None, Some(true)), ALL).unwrap();
         assert!(s.decoration.debug);
         assert_eq!(s.decoration.styles.len(), 2, "untouched");
@@ -1485,6 +1546,7 @@ pub(crate) mod tests {
             decoration: DecorationSettings {
                 styles: vec!["crown".into()],
                 debug: true,
+                ..Default::default()
             },
             live_background: Some(LiveBackground {
                 url: "https://x/a.jpg".into(),
@@ -1513,7 +1575,7 @@ pub(crate) mod tests {
         let eff = off.clone().effective();
         assert_eq!(eff.mode, Mode::Passthrough);
         assert!(!eff.stickers.enabled);
-        assert!(eff.decoration.styles.is_empty() && !eff.decoration.debug);
+        assert!(!eff.decoration.active() && eff.decoration.styles.len() == 1);
         assert_eq!(eff.live_background, None);
         // And refused.
         let refused = |p: SettingsPatch| {
@@ -1564,6 +1626,7 @@ pub(crate) mod tests {
             decoration: DecorationSettings {
                 styles: vec!["crown".into()],
                 debug: true,
+                ..Default::default()
             },
             ..base()
         };
@@ -1603,6 +1666,7 @@ pub(crate) mod tests {
             None,
             Status::default(),
             None,
+            Library::new(None),
             Library::new(None),
         );
         let g = shared.generation();

@@ -66,3 +66,8 @@ dialog.flags.images-dialog { width: min(680px, calc(100vw - 32px)); }
 .image-add-tile:hover, .image-add-tile:focus-visible, .image-grid.dropping .image-add-tile {
   border-color: var(--accent); color: var(--accent);
 }
+
+/* The decoration manager: where the user's decorations go */
+.image-item .deco-place { width: 100%; min-width: 0; font: inherit; font-size: 12px; }
+.image-item .deco-slider { display: grid; justify-items: stretch; gap: 2px; cursor: default; font-size: 11px; color: var(--muted); }
+.image-item .deco-slider input { width: 100%; margin: 0; accent-color: var(--accent); }

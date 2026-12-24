@@ -50,7 +50,7 @@
     <section class="card" id="effects-card" aria-labelledby="effects-title">
       <div class="card-head">
         <h2 id="effects-title">Effects</h2>
-        <label class="switch" title="Settings you rarely change: the cat's options, the face detector's debug view">
+        <label class="switch" title="Settings you rarely change: the images of the stickers and the decorations, the face detector's debug view">
           <input type="checkbox" id="effects-advanced"> Advanced
         </label>
       </div>
@@ -71,11 +71,13 @@
     </div>
 
     <div class="field" id="deco-field">
-      <div class="label" id="deco-label">Face decoration</div>
-      <div class="segmented deco" role="group" aria-labelledby="deco-label" id="deco">
+      <div class="label" id="deco-label">Face decoration <button type="button" class="icon-btn advanced" id="deco-manage" title="Manage the decorations: switch them on or off, add your own, place or delete them" aria-label="Manage the decorations" aria-haspopup="dialog"> <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <circle cx="12" cy="12" r="3"/> <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/> </svg> </button></div>
+      <div class="segmented" role="group" aria-labelledby="deco-label" id="deco-on">
         <button type="button" data-value="off">Off</button>
+        <button type="button" data-value="on">On</button>
       </div>
-      <p class="hint help" data-help="deco-label">Pick one or several: drawn on every face in the picture, following it as you move and tilt your head.</p>
+      <div class="segmented deco" role="group" aria-label="Decorations chosen" id="deco"></div>
+      <p class="hint help" data-help="deco-label">Pick one or several: drawn on every face in the picture, following it as you move and tilt your head. "Off" hides them without forgetting your choice, so you can pick them first and switch them on when you're ready.</p>
       <p class="hint" id="deco-hint"></p>
       <label class="check advanced" id="deco-debug-row"><input type="checkbox" id="deco-debug"> Show what the face detector finds (debug)</label>
       <p class="hint advanced" id="deco-debug-hint" hidden>Box: white · eyes: <b style="color:#ff2828">right</b>,
@@ -306,6 +308,20 @@
     <button type="button" class="btn-quiet" id="image-manager-all">Switch them all on</button>
     <span style="flex:1"></span>
     <button type="button" class="btn" id="image-manager-close">Close</button>
+  </div>
+</dialog>
+
+<dialog class="flags images-dialog" id="deco-manager" aria-labelledby="deco-manager-title">
+  <h2 id="deco-manager-title">Face decorations</h2>
+  <p class="hint" style="margin:0 0 4px">Decorations switched off are hidden from the choice and never drawn; switch them back on at any time. Add your own images (a transparent background works best), then choose where they go on the face, their size and height.</p>
+  <ul class="image-grid" id="deco-manager-list" aria-labelledby="deco-manager-title"></ul>
+  <input type="file" id="deco-file" class="sr-only" tabindex="-1" aria-hidden="true" multiple
+         accept="image/svg+xml,image/png,image/jpeg,image/webp,image/gif,.svg">
+  <p class="hint" id="deco-manager-folder" hidden></p>
+  <div class="actions">
+    <button type="button" class="btn-quiet" id="deco-manager-all">Switch them all on</button>
+    <span style="flex:1"></span>
+    <button type="button" class="btn" id="deco-manager-close">Close</button>
   </div>
 </dialog>
 

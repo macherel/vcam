@@ -280,11 +280,7 @@ impl Library {
     /// The file of a user image, if `id` is a valid image file name (the file may not exist).
     pub fn custom_path(&self, id: &str) -> Option<PathBuf> {
         let dir = self.dir.as_ref()?;
-        let valid_name = !id.is_empty()
-            && id.len() <= 255
-            && !id.starts_with('.')
-            && !id.contains(['/', '\\', '\0']);
-        (valid_name && extension(id).is_some()).then(|| dir.join(id))
+        is_image_file_name(id).then(|| dir.join(id))
     }
 
     /// Whether `id` names a built-in image or an existing user image.
@@ -713,6 +709,16 @@ fn animation_frames(
         }
         _ => None,
     })
+}
+
+/// Whether `id` can be the file name of a user image: a plain file name (no folder) with a
+/// supported extension.
+pub fn is_image_file_name(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 255
+        && !id.starts_with('.')
+        && !id.contains(['/', '\\', '\0'])
+        && extension(id).is_some()
 }
 
 /// The lowercase extension of a supported image file name.

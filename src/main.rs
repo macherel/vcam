@@ -603,7 +603,9 @@ fn main() -> Result<()> {
     if let Some(d) = &config_dir {
         stickers::migrate_folder(d);
     }
-    let library = stickers::Library::new(config_dir.map(|d| d.join(stickers::FOLDER)));
+    let library = stickers::Library::new(config_dir.as_ref().map(|d| d.join(stickers::FOLDER)));
+    let decoration_library =
+        stickers::Library::new(config_dir.map(|d| d.join(decorations::FOLDER)));
     let sticker_settings = match (saved.stickers.clone(), saved.overlay.clone()) {
         (Some(s), _) => s,
         (None, Some(old)) => {
@@ -671,7 +673,14 @@ fn main() -> Result<()> {
             st.image = image;
         }
     }
-    let (shared, device_rx) = Shared::new(settings, background, status, store, library.clone());
+    let (shared, device_rx) = Shared::new(
+        settings,
+        background,
+        status,
+        store,
+        library.clone(),
+        decoration_library.clone(),
+    );
     live::spawn(shared.clone());
     if !args.no_http {
         api::serve(args.http, shared.clone())?;
@@ -686,7 +695,8 @@ fn main() -> Result<()> {
     };
 
     // Face decorations: the face model runs on the same ONNX Runtime as segmentation.
-    let decorator = decorations::Decorator::new(env.clone(), assets::find(FACE_MODEL));
+    let decorator =
+        decorations::Decorator::new(env.clone(), assets::find(FACE_MODEL), decoration_library);
     let face_detection = decorator.available();
     shared.update_status(|st| st.face_detection = face_detection);
     let mut engine = Engine {

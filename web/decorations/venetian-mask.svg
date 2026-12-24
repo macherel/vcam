@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 442 170">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam, with the sunglasses' geometry: x is the distance round
+       a frame curved with a radius of 2.5 eye distances (100 units per eye distance); the
+       bridge is at x=221, the eye line at y=110. The hinges are at x=221±106.16; the temples
+       run from there 100 units back to the ears (x=221±206.16).
+       Feathers rise from its right side. -->
+  <defs>
+    <linearGradient id="velvet" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7e3fb8"/>
+      <stop offset="1" stop-color="#3b155e"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff0a0"/>
+      <stop offset="1" stop-color="#c98f00"/>
+    </linearGradient>
+  </defs>
+  <g stroke="#2a3d10" stroke-width="2">
+    <path d="M 314 86 C 330 50 350 20 372 4 C 372 34 352 66 314 86 Z" fill="#2e9e6a"/>
+    <path d="M 318 90 C 346 66 380 48 412 42 C 400 66 362 84 318 90 Z" fill="#1d6fb8"/>
+    <path d="M 306 84 C 304 50 312 22 330 2 C 338 34 330 62 306 84 Z" fill="#d4a017"/>
+  </g>
+  <g fill="none" stroke="#3b155e" stroke-width="5" stroke-linecap="round">
+    <path d="M 110 104 L 14.8 112 Q 8 114 4.8 124"/><path d="M 332 104 L 427.2 112 Q 434 114 437.2 124"/>
+  </g>
+  <path fill="url(#velvet)" fill-rule="evenodd" stroke="url(#gold)" stroke-width="5" stroke-linejoin="round"
+        d="M 221 92 C 250 76 300 70 344 76 C 336 92 340 112 330 128 C 312 152 270 152 221 134 C 172 152 130 152 112 128 C 102 112 106 92 98 76 C 142 70 192 76 221 92 Z
+           M 143 112 C 150 98 194 98 199 112 C 192 126 150 126 143 112 Z
+           M 243 112 C 248 98 292 98 299 112 C 292 126 250 126 243 112 Z"/>
+  <g fill="url(#gold)" stroke="#8a6200" stroke-width="1.5">
+    <path d="M 221 98 L 228 110 L 221 122 L 214 110 Z"/>
+    <circle cx="120" cy="92" r="4"/><circle cx="322" cy="92" r="4"/>
+    <circle cx="170" cy="136" r="3.5"/><circle cx="272" cy="136" r="3.5"/>
+  </g>
+</svg>

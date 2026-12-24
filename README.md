@@ -386,10 +386,20 @@ versions (a single maneki-neko under `overlay`) become one sticker.
 
 ## Face decorations
 
-vcam can draw decorations on your face that follow it: cat ears, a party hat, a crown, a
-Santa hat, sunglasses, a Santa beard and a mustache. Click them under "Face decoration" in the web UI. Each click puts one
+vcam can draw decorations on your face that follow it, 32 of them:
+
+- on your head: cat ears, bunny ears, reindeer antlers, a party hat, a wizard hat, a top hat,
+  a crown, a flower crown, a Santa hat, a pirate hat, a hard hat, a halo, a headband, and hearts
+  going round your head;
+- on your eyes and forehead: blush, sunglasses, round glasses, heart glasses, 3D glasses, an eye
+  patch, a superhero mask, a Venetian mask, a bindi and a third eye;
+- on your chin and under your nose: a Santa beard, a goatee, a mustache, a handlebar mustache,
+  cat whiskers, a clown nose, a pig snout, and snow falling around you.
+
+Click them under "Face decoration" in the web UI. Each click puts one
 on or takes it off, so you can wear several at once (a crown with sunglasses and a mustache).
-"Off" takes them all off. They're sized to your face, follow it when you move closer or
+"Off" hides them without forgetting which ones you chose, and "On" brings them back:
+you can pick them while they're off and switch them on when you're ready. They're sized to your face, follow it when you move closer or
 further away, and turn when you tilt your head. The beard and the mustache also follow your head tilting
 back or forward, and they all follow your head turning left or right: the
 ears, crown, mustache and beard are drawn unwrapped around the head, like a label
@@ -416,10 +426,28 @@ left), the nose tip (blue), the mouth (yellow) and the ears (magenta: right, cya
 and left are the person's: their right eye is on the left of the picture. It works with or
 without decorations.
 
+**Your own decorations.** With "Advanced" on, the gear beside "Face decoration" opens the
+decoration manager, as for the sticker images: untick a decoration to switch it off (it's no
+longer offered, nor drawn, and comes back when ticked again), and add your own images (SVG, PNG,
+JPEG, WebP or GIF; a transparent background works best) with "+" or by dropping them there. For
+each of yours, choose where it goes: on the head (its bottom edge just above the eyebrows, kept
+over the middle of the head like the pointed hats), over the eyes (centred between them), under
+the nose or round the chin (its top edge at the mouth); then its size and height. They're drawn
+flat, sized to the face and turned with its tilt, in the same order as the built-in ones
+(headwear first). The files are kept in `~/.config/vcam/decorations/` (or the `decorations`
+folder of `--config-dir`), where you can also copy them; an animation shows its first frame.
+
 The artwork is original vector art in [web/decorations/](web/decorations/), also served at
 `/decorations/<id>.svg`. API: `GET /api/decorations` lists them, and `PATCH /api/config` with
-`{"decoration": {"styles": ["crown", "sunglasses"], "debug": false}}` sets the ones worn (`[]`
-for none). `GET /api/status` shows `faces` (found in the last frame) and `face_ms`.
+`{"decoration": {"enabled": true, "styles": ["crown", "sunglasses"], "debug": false}}` sets the
+ones chosen (`[]` for none) and whether they're shown (`enabled`, which keeps the choice when
+false). `"disabled": ["santa-hat"]` switches decorations off, and
+`"custom": {"my-hat.png": {"place": "head", "size": 2.4, "shift": 0}}` places one of yours
+(`place`: `head`, `eyes`, `nose` or `chin`; `size`: its width in distances between the eyes,
+0.3 to 8, `null` for the place's default; `shift`: down, or up if negative, -3 to 3).
+`POST /api/decorations?name=my-hat.png` (the file as the body) adds one of yours and
+`DELETE /api/decorations/my-hat.png` deletes it. `GET /api/status` shows `faces` (found in the
+last frame), `face_ms` and `decorations_folder`.
 
 ## Features
 
@@ -459,7 +487,8 @@ While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
   resolution;
 - the stickers: on/off, each one's image (or the tags a random one picks among), waving, and its
   position and size, which you set by dragging it in the preview; the images' tags;
-- the face decorations (several at once) and the face detector's debug view.
+- the face decorations: on/off (keeping the ones chosen), which ones (several at once), those
+  switched off, your own and where they go, and the face detector's debug view.
 
 ![The web UI: the preview with two stickers on a beach background, the Background panel in Image mode, and the Effects panel](docs/screenshots/web-ui.png)
 
@@ -505,7 +534,8 @@ The same server provides a REST API, documented with OpenAPI:
 | `GET /api/background` / `DELETE` | Thumbnail of the background / remove it |
 | `GET /api/preview` | JPEG snapshot of the current output |
 | `GET /api/devices` | Cameras (formats, sizes, frame rates) and virtual camera outputs |
-| `GET /api/decorations` | Face decorations, to use in `decoration.styles` |
+| `GET /api/decorations` | Face decorations (built-in, then yours), to use in `decoration.styles` |
+| `POST /api/decorations?name=…` / `DELETE /api/decorations/{id}` | Add one of your decorations (the file as the body) / delete it |
 | `DELETE /api/features` | Switch every feature back to its default (see [Features](#features)) |
 | `GET /api/openapi.json` | OpenAPI 3.1 document |
 | `GET /docs` | Swagger UI, to read the docs and try requests |

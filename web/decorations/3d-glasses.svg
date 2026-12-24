@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 442 100">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original artwork for vcam, with the sunglasses' geometry: x is the distance round
+       a frame curved with a radius of 2.5 eye distances (100 units per eye distance); the
+       bridge is at x=221, the eye line at y=40. The hinges are at x=221±106.16; the temples
+       run from there 100 units back to the ears (x=221±206.16). -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke="#333" stroke-width="9">
+      <path d="M 116 26 L 14.8 44 Q 6.8 48 4.8 60"/><path d="M 326 26 L 427.2 44 Q 435.2 48 437.2 60"/>
+    </g>
+    <g stroke="#fafafa" stroke-width="5">
+      <path d="M 116 26 L 14.8 44 Q 6.8 48 4.8 60"/><path d="M 326 26 L 427.2 44 Q 435.2 48 437.2 60"/>
+    </g>
+  </g>
+  <path d="M 112 12 L 330 12 L 330 72 L 244 72 Q 221 50 198 72 L 112 72 Z" fill="#fafafa" stroke="#333" stroke-width="4" stroke-linejoin="round"/>
+  <rect x="126" y="21" width="80" height="42" rx="4" fill="#ff2a2a" fill-opacity="0.82" stroke="#333" stroke-width="2"/>
+  <rect x="236" y="21" width="80" height="42" rx="4" fill="#12c8f0" fill-opacity="0.82" stroke="#333" stroke-width="2"/>
+  <path d="M 132 27 L 156 27 L 140 50 Z M 242 27 L 266 27 L 250 50 Z" fill="#fff" opacity="0.3"/>
+</svg>
