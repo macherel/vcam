@@ -283,8 +283,9 @@ The page has no right-click menu.
 
 ## Stickers
 
-Stickers are images placed in the picture: the twelve built-in maneki-nekos (beckoning lucky
-cats) and your own images, as many as you like at once. Turn them on under "Stickers" in the web
+Stickers are images placed in the picture: the 30 built-in images (twelve maneki-nekos, beckoning
+lucky cats, and eighteen objects: plants, things for the desk, toys, seasonal ones...) and your
+own images, as many as you like at once. Turn them on under "Stickers" in the web
 UI and add some with "+" (after On/Off), which opens the new sticker's settings. Each one is then
 handled in the preview: drag
 it to move it, or drag its corner handle to resize it (arrow keys, Shift+arrows to resize, also
@@ -297,8 +298,8 @@ when the resolution changes.
 A sticker's settings choose what it shows, "One image" (picked in the list of images) or "Random
 image" (see below), and set its size and "Beckoning paw" (the cat's paw waves).
 
-The built-in images are original vector art in [web/nekos/](web/nekos/), rendered with resvg at
-the current size:
+The built-in images are original vector art in [web/nekos/](web/nekos/) (the cats) and
+[web/stickers/](web/stickers/) (the objects), rendered with resvg at the current size. The cats:
 
 | Image | Look |
 |---|---|
@@ -314,6 +315,29 @@ the current size:
 | `spooky` | Stitched, striped cat with big round eyes and curly ears |
 | `watercolor` | Soft watercolour washes under an ink sketch |
 | `steampunk` | Bronze cat with goggles, a copper bracer and brass gears |
+
+The objects, each with its own tag (they don't beckon):
+
+| Image | Look | Tag |
+|---|---|---|
+| `monstera` | Monstera with split leaves in a terracotta pot | `plant` |
+| `cactus` | Smiling cactus in flower, in a striped pot | `plant` |
+| `bonsai` | Little tree in a shallow tray | `plant` |
+| `mug` | Steaming mug of coffee with a heart | `desk` |
+| `books` | A stack of books with an apple on top | `desk` |
+| `globe` | Desk globe on a brass stand (invented landmasses) | `desk` |
+| `lava-lamp` | Purple lava lamp with orange wax | `retro` |
+| `radio` | Retro transistor radio | `retro` |
+| `rubber-duck` | Yellow rubber duck | `fun` |
+| `rocket` | Toy rocket taking off | `fun` |
+| `robot` | Tin toy robot | `fun` |
+| `christmas-tree` | Small decorated Christmas tree with a present | `seasonal` |
+| `snowman` | Snowman with a carrot nose, a top hat and a scarf | `seasonal` |
+| `jack-o-lantern` | Carved pumpkin lit by a candle, for Halloween | `seasonal` |
+| `easter-eggs` | Painted Easter eggs in a basket | `seasonal` |
+| `heart-balloon` | Heart-shaped balloon on a string, for Valentine's Day | `seasonal` |
+| `sandcastle` | Sandcastle with a flag and a seashell, for summer | `seasonal` |
+| `fireworks` | Fireworks bursting in three colours, for New Year | `seasonal` |
 
 Choosing an image also turns the stickers on. Each image's artwork is served at
 `/stickers/<image>.svg`.
@@ -337,7 +361,7 @@ UI shows them in the meantime.
 "Stickers" title opens the list of every image. Type a tag in an image's "+ tag" field and press
 Enter to add it; the existing tags it doesn't have yet are suggested below the field, filtered as
 you type (click one, or reach them with the Down arrow); "×" on a tag removes it. The built-in cats start
-with the `maneki-neko` tag. Untick an image to switch it off: it's hidden from the menu and never
+with the `maneki-neko` tag, the objects with theirs (see above). Untick an image to switch it off: it's hidden from the menu and never
 picked at random, nor offered in a sticker's settings (at least one stays on); "Switch them all
 on" puts them all back.
 

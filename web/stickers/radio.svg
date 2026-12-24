@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 210" width="250" height="210">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original sticker artwork for vcam: a retro radio. -->
+  <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <!-- antenna and handle -->
+    <path d="M176 66 L222 8" fill="none" stroke="#8a8f99" stroke-width="5"/>
+    <circle cx="222" cy="8" r="5" fill="#8a8f99"/>
+    <path d="M70 66 V48 Q70 36 82 36 H168 Q180 36 180 48 V66" fill="none" stroke-width="8"/>
+    <!-- body -->
+    <rect x="14" y="62" width="222" height="136" rx="22" fill="#2fa39a"/>
+    <rect x="14" y="62" width="222" height="22" rx="10" fill="#f2f0ea"/>
+    <!-- speaker -->
+    <circle cx="84" cy="136" r="44" fill="#f2f0ea"/>
+    <g fill="#3b2a20" stroke="none">
+      <circle cx="70" cy="122" r="4"/><circle cx="84" cy="122" r="4"/><circle cx="98" cy="122" r="4"/>
+      <circle cx="63" cy="136" r="4"/><circle cx="77" cy="136" r="4"/><circle cx="91" cy="136" r="4"/><circle cx="105" cy="136" r="4"/>
+      <circle cx="70" cy="150" r="4"/><circle cx="84" cy="150" r="4"/><circle cx="98" cy="150" r="4"/>
+      <circle cx="84" cy="108" r="4"/><circle cx="84" cy="164" r="4"/>
+    </g>
+    <!-- dial and knobs -->
+    <rect x="144" y="104" width="76" height="34" rx="6" fill="#f2c230"/>
+    <path d="M152 112 v6 M162 112 v4 M172 112 v6 M182 112 v4 M192 112 v6 M202 112 v4 M212 112 v6" fill="none" stroke-width="2"/>
+    <path d="M186 108 V134" fill="none" stroke="#d33a2c" stroke-width="3"/>
+    <circle cx="160" cy="166" r="14" fill="#f2f0ea"/>
+    <circle cx="204" cy="166" r="14" fill="#f2f0ea"/>
+    <path d="M160 156 v8 M204 156 v8" fill="none" stroke-width="3"/>
+    <!-- feet -->
+    <path d="M44 198 v8 M206 198 v8" fill="none" stroke-width="8"/>
+  </g>
+</svg>

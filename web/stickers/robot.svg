@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 250" width="210" height="250">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original sticker artwork for vcam: a tin toy robot. -->
+  <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <!-- antenna -->
+    <path d="M105 40 V14" fill="none"/>
+    <circle cx="105" cy="12" r="8" fill="#ff5a4e"/>
+    <!-- arms -->
+    <path d="M44 118 C22 120 16 150 22 170" fill="none" stroke-width="14"/>
+    <path d="M44 118 C22 120 16 150 22 170" fill="none" stroke="#8a8f99" stroke-width="7"/>
+    <path d="M166 118 C188 120 194 150 188 170" fill="none" stroke-width="14"/>
+    <path d="M166 118 C188 120 194 150 188 170" fill="none" stroke="#8a8f99" stroke-width="7"/>
+    <path d="M12 172 a10 10 0 0 0 20 0 M178 172 a10 10 0 0 0 20 0" fill="none" stroke-width="5"/>
+    <!-- legs -->
+    <rect x="66" y="196" width="26" height="36" fill="#8a8f99"/>
+    <rect x="118" y="196" width="26" height="36" fill="#8a8f99"/>
+    <rect x="56" y="228" width="44" height="16" rx="6" fill="#5b616b"/>
+    <rect x="110" y="228" width="44" height="16" rx="6" fill="#5b616b"/>
+    <!-- body -->
+    <rect x="42" y="104" width="126" height="96" rx="12" fill="#5ab4e5"/>
+    <rect x="66" y="122" width="78" height="44" rx="6" fill="#f2f0ea"/>
+    <circle cx="84" cy="144" r="8" fill="#ff5a4e"/>
+    <circle cx="106" cy="144" r="8" fill="#f2c230"/>
+    <circle cx="128" cy="144" r="8" fill="#4caf50"/>
+    <path d="M70 182 H140" fill="none" stroke-width="3"/>
+    <!-- head -->
+    <rect x="56" y="40" width="98" height="66" rx="14" fill="#8a8f99"/>
+    <rect x="68" y="54" width="74" height="30" rx="12" fill="#2a3340"/>
+    <circle cx="90" cy="69" r="7" fill="#7ff0ff" stroke="none"/>
+    <circle cx="120" cy="69" r="7" fill="#7ff0ff" stroke="none"/>
+    <path d="M92 94 H118" fill="none" stroke-width="3"/>
+    <path d="M56 66 H46 M154 66 H164" fill="none" stroke-width="8"/>
+  </g>
+</svg>

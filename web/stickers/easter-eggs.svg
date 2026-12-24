@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 220" width="240" height="220">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original sticker artwork for vcam: painted Easter eggs in a basket. -->
+  <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <!-- handle -->
+    <path d="M40 120 C40 30 200 30 200 120" fill="none" stroke="#a8743f" stroke-width="10"/>
+    <path d="M40 120 C40 30 200 30 200 120" fill="none" stroke="#c99257" stroke-width="4"/>
+    <!-- eggs -->
+    <g>
+      <ellipse cx="78" cy="96" rx="26" ry="34" fill="#ff9ec4"/>
+      <path d="M54 92 l8 -8 l8 8 l8 -8 l8 8 l8 -8 l6 6" fill="none" stroke="#fff" stroke-width="4"/>
+      <path d="M54 108 H102" fill="none" stroke="#d6588e" stroke-width="4"/>
+    </g>
+    <g>
+      <ellipse cx="162" cy="98" rx="25" ry="33" fill="#8fd3f4"/>
+      <circle cx="152" cy="86" r="5" fill="#fff" stroke="none"/>
+      <circle cx="170" cy="96" r="5" fill="#fff" stroke="none"/>
+      <circle cx="156" cy="110" r="5" fill="#fff" stroke="none"/>
+      <circle cx="172" cy="116" r="4" fill="#fff" stroke="none"/>
+    </g>
+    <g>
+      <ellipse cx="120" cy="90" rx="28" ry="38" fill="#ffe066"/>
+      <path d="M94 80 Q120 70 146 80 M93 98 Q120 88 147 98" fill="none" stroke="#7ac46c" stroke-width="5"/>
+    </g>
+    <!-- grass and basket -->
+    <path d="M30 128 l10 -16 l8 16 l10 -18 l8 18 l10 -14 l8 14 l10 -18 l8 18 l10 -14 l8 14 l10 -18 l8 18 l10 -14 l8 14 l10 -16 l8 16 l10 -18 l8 18 l10 -14 l6 14 Z" fill="#7ac46c"/>
+    <path d="M24 126 H216 L196 210 H44 Z" fill="#c99257"/>
+    <path d="M30 148 H210 M36 170 H204 M40 190 H200" fill="none" stroke="#a8743f" stroke-width="4"/>
+    <path d="M70 128 V208 M110 128 V210 M150 128 V210 M190 128 V200" fill="none" stroke="#a8743f" stroke-width="3"/>
+    <rect x="18" y="120" width="204" height="14" rx="6" fill="#b9824a"/>
+  </g>
+</svg>

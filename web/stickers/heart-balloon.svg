@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-24 0 218 250" width="218" height="250">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original sticker artwork for vcam: a heart-shaped balloon on a string. -->
+  <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <g>
+      <g>
+        <!-- string -->
+        <path d="M85 150 C70 180 100 205 82 240 C76 252 86 262 85 272" fill="none" stroke-width="2.5"/>
+        <!-- balloon -->
+        <path d="M85 146 C40 116 4 86 14 50 C22 20 64 14 85 46 C106 14 148 20 156 50 C166 86 130 116 85 146 Z" fill="#e8344e"/>
+        <path d="M78 146 L85 140 L92 146 L88 154 H82 Z" fill="#c0263c" stroke-width="3"/>
+        <path d="M34 52 q6 -18 24 -18" fill="none" stroke="#fff" stroke-width="6" opacity="0.7"/>
+        <circle cx="30" cy="70" r="4" fill="#fff" stroke="none" opacity="0.7"/>
+      </g>
+    </g>
+  </g>
+</svg>

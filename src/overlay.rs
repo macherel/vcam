@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Bruno Macherel
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Stickers: images (the built-in maneki-nekos, or the user's own) placed in the scene behind
+//! Stickers: images (the built-in ones, or the user's own) placed in the scene behind
 //! the person.
 //!
 //! Each sticker's artwork (see [`crate::stickers`]) is rendered at the current size into a small
@@ -426,8 +426,9 @@ impl Layer {
 /// The sprite size for artwork of `aspect` (width / height) at height `h`, at most `max_w` wide.
 fn sprite_size(aspect: f32, h: usize, max_w: usize) -> (usize, usize) {
     let w = (((h as f32 * aspect) as usize).max(2) & !1).min(max_w.max(2));
-    // Too wide for the frame: shrink the height to keep the proportions.
-    let h = if (h as f32 * aspect) as usize > w {
+    // Too wide for the frame: shrink the height to keep the proportions (not when the width was
+    // only rounded down to an even number).
+    let h = if (h as f32 * aspect) as usize > max_w.max(2) {
         ((w as f32 / aspect) as usize).max(1)
     } else {
         h
@@ -701,10 +702,24 @@ mod tests {
     }
 
     #[test]
-    fn every_builtin_image_renders_and_waves() {
+    fn every_builtin_image_renders_and_the_cats_wave() {
         let lib = Library::new(None);
         for image in lib.list(&BTreeMap::new()).images {
             let sprites = render(&lib, &key(&image.id, 100)).unwrap();
+            if !image.waves {
+                // The other objects: one still sprite, with the artwork's proportions.
+                assert_eq!(sprites.len(), 1, "{}", image.id);
+                let s = &sprites[0];
+                assert_eq!(s.h, 100, "{}", image.id);
+                assert_eq!(
+                    s.w,
+                    ((100.0 * image.aspect) as usize).max(2) & !1,
+                    "{}",
+                    image.id
+                );
+                assert!(s.a.iter().any(|&a| a > 0), "{} draws something", image.id);
+                continue;
+            }
             assert_eq!(sprites.len(), WAVE_FRAMES, "{}", image.id);
             let (rest, mid) = (&sprites[0], &sprites[WAVE_FRAMES / 2]);
             assert_eq!((rest.w, rest.h), (92, 100));

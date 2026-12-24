@@ -26,7 +26,7 @@ const FLAGS = [
   ["blur", "Background blur", "The Blur mode."],
   ["background_image", "Background image", "The Image mode: an image, animation or video behind you."],
   ["background_links", "Backgrounds from a link", "Downloaded once or updated at regular intervals, and favorite links. Needs the background image."],
-  ["stickers", "Stickers", "Images in the background: the maneki-nekos and your own."],
+  ["stickers", "Stickers", "Images in the background: maneki-nekos, plants, objects and your own."],
   ["face_decorations", "Face decorations", "Sunglasses, hats, a beard… following each face."],
   ["face_debug", "Face decoration debug", "Shows what the face detector finds. Needs the face decorations."],
   ["model_choice", "Model choice", "Choosing between RVM and MediaPipe. Switched off, the model in use is kept."],

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 250" width="210" height="250">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original sticker artwork for vcam: a small decorated Christmas tree with a present. -->
+  <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <!-- trunk and pot -->
+    <rect x="92" y="196" width="22" height="20" fill="#8a5a3b"/>
+    <path d="M70 212 H136 L130 246 H76 Z" fill="#d33a2c"/>
+    <!-- three tiers -->
+    <path d="M103 100 L180 200 Q103 214 26 200 Z" fill="#2f8f4a"/>
+    <path d="M103 62 L162 146 Q103 158 44 146 Z" fill="#3aa356"/>
+    <path d="M103 26 L144 94 Q103 104 62 94 Z" fill="#4ab866"/>
+    <!-- garland -->
+    <path d="M70 90 Q106 104 138 84 M52 140 Q104 160 156 134 M38 192 Q104 212 170 186"
+          fill="none" stroke="#f2c230" stroke-width="4"/>
+    <!-- baubles -->
+    <circle cx="86" cy="118" r="8" fill="#e8453a"/>
+    <circle cx="130" cy="112" r="8" fill="#5ab4e5"/>
+    <circle cx="70" cy="172" r="8" fill="#f2c230"/>
+    <circle cx="112" cy="176" r="8" fill="#e8453a"/>
+    <circle cx="150" cy="168" r="8" fill="#b07ae0"/>
+    <circle cx="104" cy="70" r="7" fill="#5ab4e5"/>
+    <!-- star -->
+    <path d="M103 2 L110 18 L127 19 L114 30 L118 46 L103 37 L88 46 L92 30 L79 19 L96 18 Z" fill="#ffd23f"/>
+    <!-- present -->
+    <rect x="146" y="206" width="52" height="40" rx="3" fill="#5ab4e5"/>
+    <path d="M172 206 V246" fill="none" stroke="#f2f0ea" stroke-width="8"/>
+    <path d="M172 206 C160 188 150 196 160 204 Z M172 206 C184 188 194 196 184 204 Z" fill="#f2f0ea" stroke-width="3"/>
+  </g>
+</svg>

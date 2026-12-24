@@ -1,7 +1,8 @@
 // Copyright (C) 2026 Bruno Macherel
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Sticker images: the built-in maneki-nekos, plus the user's own images in
+//! Sticker images: the built-in ones (maneki-nekos, plants, desk objects, toys...), plus the
+//! user's own images in
 //! `<config dir>/stickers/`.
 //!
 //! An image is named by an id: the built-in names (`classic`, `kuro`...) or the file name of an
@@ -9,7 +10,8 @@
 //! GIF, WebP and PNG (APNG) play in a loop. The folder is read again each time images are listed,
 //! so files can be added, replaced or removed while vcam runs.
 //!
-//! Images carry tags (the built-in cats start with [`DEFAULT_TAG`]), kept in the settings; a
+//! Images carry tags (the built-in cats start with [`DEFAULT_TAG`], the other built-in images
+//! with their own), kept in the settings; a
 //! random sticker is picked among the images with one of its tags.
 //!
 //! The paw beckons when the artwork is an SVG with the same "paw rig" as the built-in cats: a
@@ -25,37 +27,204 @@ use utoipa::ToSchema;
 
 use crate::persist::OwnerOnly;
 
-/// The built-in images (maneki-nekos): id, display name, artwork. All original art in
-/// `web/nekos/`.
-const BUILTIN: [(&str, &str, &str); 12] = [
-    (
+/// A built-in image: original vector art in `web/nekos/` (the maneki-nekos) or `web/stickers/`.
+struct Builtin {
+    id: &'static str,
+    /// Display name (English: the web UI translates it).
+    name: &'static str,
+    svg: &'static str,
+    /// Its tags until they're changed in the settings.
+    tags: &'static [&'static str],
+}
+
+const fn b(
+    id: &'static str,
+    name: &'static str,
+    svg: &'static str,
+    tags: &'static [&'static str],
+) -> Builtin {
+    Builtin {
+        id,
+        name,
+        svg,
+        tags,
+    }
+}
+
+const CAT: &[&str] = &[DEFAULT_TAG];
+const PLANT: &[&str] = &["plant"];
+const DESK: &[&str] = &["desk"];
+const RETRO: &[&str] = &["retro"];
+const FUN: &[&str] = &["fun"];
+const SEASONAL: &[&str] = &["seasonal"];
+
+/// The built-in images, in their default order: the maneki-nekos (with the paw rig, so they
+/// beckon), then the other objects.
+const BUILTIN: [Builtin; 30] = [
+    b(
         "classic",
         "Classic",
         include_str!("../web/nekos/classic.svg"),
+        CAT,
     ),
-    ("kuro", "Kuro", include_str!("../web/nekos/kuro.svg")),
-    ("kin", "Kin", include_str!("../web/nekos/kin.svg")),
-    ("sakura", "Sakura", include_str!("../web/nekos/sakura.svg")),
-    ("chibi", "Chibi", include_str!("../web/nekos/chibi.svg")),
-    ("neon", "Neon", include_str!("../web/nekos/neon.svg")),
-    ("pixel", "Pixel", include_str!("../web/nekos/pixel.svg")),
-    ("ukiyo", "Ukiyo-e", include_str!("../web/nekos/ukiyo.svg")),
-    ("cyber", "Cyber", include_str!("../web/nekos/cyber.svg")),
-    ("spooky", "Spooky", include_str!("../web/nekos/spooky.svg")),
-    (
+    b("kuro", "Kuro", include_str!("../web/nekos/kuro.svg"), CAT),
+    b("kin", "Kin", include_str!("../web/nekos/kin.svg"), CAT),
+    b(
+        "sakura",
+        "Sakura",
+        include_str!("../web/nekos/sakura.svg"),
+        CAT,
+    ),
+    b(
+        "chibi",
+        "Chibi",
+        include_str!("../web/nekos/chibi.svg"),
+        CAT,
+    ),
+    b("neon", "Neon", include_str!("../web/nekos/neon.svg"), CAT),
+    b(
+        "pixel",
+        "Pixel",
+        include_str!("../web/nekos/pixel.svg"),
+        CAT,
+    ),
+    b(
+        "ukiyo",
+        "Ukiyo-e",
+        include_str!("../web/nekos/ukiyo.svg"),
+        CAT,
+    ),
+    b(
+        "cyber",
+        "Cyber",
+        include_str!("../web/nekos/cyber.svg"),
+        CAT,
+    ),
+    b(
+        "spooky",
+        "Spooky",
+        include_str!("../web/nekos/spooky.svg"),
+        CAT,
+    ),
+    b(
         "watercolor",
         "Watercolor",
         include_str!("../web/nekos/watercolor.svg"),
+        CAT,
     ),
-    (
+    b(
         "steampunk",
         "Steampunk",
         include_str!("../web/nekos/steampunk.svg"),
+        CAT,
+    ),
+    b(
+        "monstera",
+        "Monstera",
+        include_str!("../web/stickers/monstera.svg"),
+        PLANT,
+    ),
+    b(
+        "cactus",
+        "Cactus",
+        include_str!("../web/stickers/cactus.svg"),
+        PLANT,
+    ),
+    b(
+        "bonsai",
+        "Bonsai",
+        include_str!("../web/stickers/bonsai.svg"),
+        PLANT,
+    ),
+    b("mug", "Mug", include_str!("../web/stickers/mug.svg"), DESK),
+    b(
+        "books",
+        "Books",
+        include_str!("../web/stickers/books.svg"),
+        DESK,
+    ),
+    b(
+        "globe",
+        "Globe",
+        include_str!("../web/stickers/globe.svg"),
+        DESK,
+    ),
+    b(
+        "lava-lamp",
+        "Lava lamp",
+        include_str!("../web/stickers/lava-lamp.svg"),
+        RETRO,
+    ),
+    b(
+        "radio",
+        "Radio",
+        include_str!("../web/stickers/radio.svg"),
+        RETRO,
+    ),
+    b(
+        "rubber-duck",
+        "Rubber duck",
+        include_str!("../web/stickers/rubber-duck.svg"),
+        FUN,
+    ),
+    b(
+        "rocket",
+        "Rocket",
+        include_str!("../web/stickers/rocket.svg"),
+        FUN,
+    ),
+    b(
+        "robot",
+        "Robot",
+        include_str!("../web/stickers/robot.svg"),
+        FUN,
+    ),
+    b(
+        "christmas-tree",
+        "Christmas tree",
+        include_str!("../web/stickers/christmas-tree.svg"),
+        SEASONAL,
+    ),
+    b(
+        "snowman",
+        "Snowman",
+        include_str!("../web/stickers/snowman.svg"),
+        SEASONAL,
+    ),
+    b(
+        "jack-o-lantern",
+        "Jack-o'-lantern",
+        include_str!("../web/stickers/jack-o-lantern.svg"),
+        SEASONAL,
+    ),
+    b(
+        "easter-eggs",
+        "Easter eggs",
+        include_str!("../web/stickers/easter-eggs.svg"),
+        SEASONAL,
+    ),
+    b(
+        "heart-balloon",
+        "Heart balloon",
+        include_str!("../web/stickers/heart-balloon.svg"),
+        SEASONAL,
+    ),
+    b(
+        "sandcastle",
+        "Sandcastle",
+        include_str!("../web/stickers/sandcastle.svg"),
+        SEASONAL,
+    ),
+    b(
+        "fireworks",
+        "Fireworks",
+        include_str!("../web/stickers/fireworks.svg"),
+        SEASONAL,
     ),
 ];
 
 pub const DEFAULT_IMAGE: &str = "classic";
-/// The tag the built-in images have until their tags are changed.
+/// The maneki-nekos' tag until their tags are changed, and the one a random sticker starts with.
 pub const DEFAULT_TAG: &str = "maneki-neko";
 /// Name of the user's folder inside the config directory.
 pub const FOLDER: &str = "stickers";
@@ -73,18 +242,29 @@ const MAX_FRAMES: usize = 300;
 const MAX_ANIMATION_BYTES: usize = 256 * 1024 * 1024;
 const EXTENSIONS: [&str; 6] = ["svg", "png", "jpg", "jpeg", "webp", "gif"];
 
+fn builtin(id: &str) -> Option<&'static Builtin> {
+    BUILTIN.iter().find(|b| b.id == id)
+}
+
 /// The SVG of a built-in image.
 pub fn builtin_svg(id: &str) -> Option<&'static str> {
-    BUILTIN.iter().find(|b| b.0 == id).map(|b| b.2)
+    builtin(id).map(|b| b.svg)
+}
+
+/// The shape of each built-in image (in [`BUILTIN`]'s order), read from its SVG once.
+fn builtin_shapes() -> &'static [Shape] {
+    static SHAPES: std::sync::OnceLock<Vec<Shape>> = std::sync::OnceLock::new();
+    SHAPES.get_or_init(|| BUILTIN.iter().map(|b| svg_shape(b.svg, None)).collect())
 }
 
 /// The tags of image `id`: those set in `tags` (the settings' `stickers.tags`), else the default
-/// ones ([`DEFAULT_TAG`] for the built-in images, none for the user's).
+/// ones (each built-in image's own, none for the user's).
 pub fn tags_of(id: &str, tags: &BTreeMap<String, Vec<String>>) -> Vec<String> {
     match tags.get(id) {
         Some(t) => t.clone(),
-        None if builtin_svg(id).is_some() => vec![DEFAULT_TAG.into()],
-        None => Vec::new(),
+        None => {
+            builtin(id).map_or_else(Vec::new, |b| b.tags.iter().map(|t| t.to_string()).collect())
+        }
     }
 }
 
@@ -253,6 +433,18 @@ fn paw_rig_at(svg: &str, id: usize) -> Option<PawRig> {
     })
 }
 
+/// The shape of SVG artwork: its aspect (1 if it can't be read) and whether it has a paw rig.
+fn svg_shape(svg: &str, dir: Option<&Path>) -> Shape {
+    let size = usvg::Tree::from_str(svg, &svg_options(dir))
+        .map(|t| t.size())
+        .ok();
+    Shape {
+        aspect: size.map_or(1.0, |s| s.width() / s.height()),
+        waves: find_paw_rig(svg).is_some(),
+        animated: false,
+    }
+}
+
 fn svg_options(dir: Option<&Path>) -> usvg::Options<'static> {
     usvg::Options {
         // Lets a user SVG reference images next to it.
@@ -351,12 +543,13 @@ impl Library {
     pub fn list(&self, tags: &BTreeMap<String, Vec<String>>) -> StickerLibrary {
         let mut images: Vec<StickerImage> = BUILTIN
             .iter()
-            .map(|(id, name, _)| StickerImage {
-                id: (*id).into(),
-                name: (*name).into(),
-                url: format!("/stickers/{id}.svg"),
-                aspect: 230.0 / 250.0,
-                waves: true,
+            .zip(builtin_shapes())
+            .map(|(b, shape)| StickerImage {
+                id: b.id.into(),
+                name: b.name.into(),
+                url: format!("/stickers/{}.svg", b.id),
+                aspect: shape.aspect,
+                waves: shape.waves,
                 animated: false,
                 custom: false,
                 tags: Vec::new(),
@@ -400,16 +593,10 @@ impl Library {
     fn shape(&self, art: &Art) -> Shape {
         let ratio = |img: &image::RgbaImage| img.width() as f32 / img.height() as f32;
         match art {
-            Art::Svg { text, paw } => {
-                let size = usvg::Tree::from_str(text, &svg_options(self.dir()))
-                    .map(|t| t.size())
-                    .ok();
-                Shape {
-                    aspect: size.map_or(1.0, |s| s.width() / s.height()),
-                    waves: paw.is_some(),
-                    animated: false,
-                }
-            }
+            Art::Svg { text, paw } => Shape {
+                waves: paw.is_some(),
+                ..svg_shape(text, self.dir())
+            },
             Art::Raster(img) => Shape {
                 aspect: ratio(img),
                 waves: false,
@@ -827,9 +1014,15 @@ pub(crate) mod tests {
         };
         let turned = art.svg_with_paw(12.5).unwrap();
         assert!(turned.contains(r#"<g id="paw" transform="rotate(12.50 80 10)">"#));
-        for (_, _, svg) in BUILTIN {
-            let rig = find_paw_rig(svg).expect("built-in images have the paw rig");
-            assert_eq!((rig.cx, rig.cy), (70.0, 168.0));
+        for b in &BUILTIN {
+            // The cats beckon; the other built-in images have no paw.
+            match find_paw_rig(b.svg) {
+                Some(rig) => {
+                    assert_eq!(b.tags, CAT, "{}", b.id);
+                    assert_eq!((rig.cx, rig.cy), (70.0, 168.0));
+                }
+                None => assert_ne!(b.tags, CAT, "{} has no paw rig", b.id),
+            }
         }
         assert!(find_paw_rig(r#"<svg><g id="paw"><rect/></g></svg>"#).is_none());
         assert!(find_paw_rig(r#"<svg><g id="paw" transform="rotate(5 1 2)"/></svg>"#).is_none());
@@ -867,6 +1060,24 @@ pub(crate) mod tests {
                 "spooky",
                 "watercolor",
                 "steampunk",
+                "monstera",
+                "cactus",
+                "bonsai",
+                "mug",
+                "books",
+                "globe",
+                "lava-lamp",
+                "radio",
+                "rubber-duck",
+                "rocket",
+                "robot",
+                "christmas-tree",
+                "snowman",
+                "jack-o-lantern",
+                "easter-eggs",
+                "heart-balloon",
+                "sandcastle",
+                "fireworks",
                 "blue cat.PNG",
                 "plain.svg",
                 "Rigged.svg"
@@ -884,6 +1095,9 @@ pub(crate) mod tests {
                 .starts_with("/stickers/custom/blue%20cat.PNG?v=")
         );
         assert!(get("classic").waves && !get("classic").custom);
+        assert!((get("classic").aspect - 230.0 / 250.0).abs() < 1e-6);
+        assert!(!get("radio").waves && !get("radio").custom);
+        assert!((get("radio").aspect - 250.0 / 210.0).abs() < 1e-6);
 
         assert!(lib.exists("kuro") && lib.exists("plain.svg"));
         assert!(!lib.exists("missing.png") && !lib.exists("../settings.json"));
@@ -912,11 +1126,23 @@ pub(crate) mod tests {
         assert_eq!(lib.remove("../settings.json"), Err(RemoveError::NotFound));
         assert!(Library::new(None).add("a.png", png(2, 2)).is_err());
 
-        // No folder: only the built-ins, with the default tag.
+        // No folder: only the built-ins, with their default tags.
         let list = Library::new(None).list(&BTreeMap::new());
         assert_eq!(list.images.len(), BUILTIN.len());
-        assert!(list.images.iter().all(|i| i.tags == [DEFAULT_TAG]));
-        assert_eq!(list.tags, [DEFAULT_TAG]);
+        assert!(list.images[..12].iter().all(|i| i.tags == [DEFAULT_TAG]));
+        assert_eq!(list.images[12].tags, ["plant"]);
+        assert_eq!(
+            list.tags,
+            ["desk", "fun", DEFAULT_TAG, "plant", "retro", "seasonal"]
+        );
+        // Every built-in image's artwork can be drawn.
+        for b in &BUILTIN {
+            assert!(
+                usvg::Tree::from_str(b.svg, &svg_options(None)).is_ok(),
+                "{}",
+                b.id
+            );
+        }
     }
 
     #[test]
@@ -933,8 +1159,21 @@ pub(crate) mod tests {
         assert_eq!(tags_of("dog.png", &tags), ["animal"]);
         assert_eq!(tags_of("hat.png", &tags), Vec::<String>::new());
         assert_eq!(tags_of("classic", &tags), [DEFAULT_TAG]);
+        assert_eq!(tags_of("robot", &tags), ["fun"]);
         let list = lib.list(&tags);
-        assert_eq!(list.tags, ["animal", "black", DEFAULT_TAG]);
+        assert_eq!(
+            list.tags,
+            [
+                "animal",
+                "black",
+                "desk",
+                "fun",
+                DEFAULT_TAG,
+                "plant",
+                "retro",
+                "seasonal"
+            ]
+        );
 
         // Only images with one of the tags, never the current one.
         for _ in 0..20 {

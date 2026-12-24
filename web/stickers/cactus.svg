@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 250" width="180" height="250">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original sticker artwork for vcam: a flowering cactus in a striped pot. -->
+  <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <!-- arms -->
+    <path d="M62 140 H40 Q26 140 26 124 V86 Q26 72 38 72 Q50 72 50 86 V116 H62 Z" fill="#6cbf6a"/>
+    <path d="M118 120 H140 Q154 120 154 104 V70 Q154 56 142 56 Q130 56 130 70 V96 H118 Z" fill="#6cbf6a"/>
+    <!-- trunk -->
+    <path d="M60 176 V62 Q60 30 90 30 Q120 30 120 62 V176 Z" fill="#7ccf78"/>
+    <path d="M80 50 V170 M100 50 V170" fill="none" stroke="#4f9a4c" stroke-width="3"/>
+    <!-- spines -->
+    <path d="M70 70 l-6 -4 M70 104 l-6 -4 M70 138 l-6 -4 M110 84 l6 -4 M110 118 l6 -4 M110 152 l6 -4 M90 86 v-6 M90 122 v-6 M36 96 l-6 -2 M144 80 l6 -2"
+          fill="none" stroke-width="2.5"/>
+    <!-- flower -->
+    <g fill="#ff7aa8">
+      <ellipse cx="90" cy="20" rx="8" ry="13"/>
+      <ellipse cx="90" cy="20" rx="8" ry="13" transform="rotate(60 90 28)"/>
+      <ellipse cx="90" cy="20" rx="8" ry="13" transform="rotate(-60 90 28)"/>
+    </g>
+    <circle cx="90" cy="28" r="6" fill="#f2c230"/>
+    <!-- face -->
+    <path d="M76 96 q5 -6 10 0 M94 96 q5 -6 10 0" fill="none" stroke-width="3.5"/>
+    <path d="M84 108 q6 6 12 0" fill="none" stroke-width="3"/>
+    <ellipse cx="72" cy="106" rx="6" ry="4" fill="#f6a5b4" stroke="none"/>
+    <ellipse cx="108" cy="106" rx="6" ry="4" fill="#f6a5b4" stroke="none"/>
+    <!-- pot -->
+    <path d="M40 186 H140 L130 246 H50 Z" fill="#f2f0ea"/>
+    <path d="M44 206 H136 M47 226 H133" fill="none" stroke="#3a7bd5" stroke-width="6"/>
+    <rect x="34" y="172" width="112" height="20" rx="6" fill="#3a7bd5"/>
+  </g>
+</svg>

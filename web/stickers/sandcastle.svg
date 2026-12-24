@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 220" width="250" height="220">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original sticker artwork for vcam: a sandcastle with a flag and a seashell. -->
+  <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <!-- flag -->
+    <path d="M125 62 V10" fill="none" stroke-width="3"/>
+    <g>
+      <path d="M125 12 L160 20 L125 32 Z" fill="#e8453a"/>
+    </g>
+    <!-- sand -->
+    <path d="M6 214 Q20 190 60 192 H190 Q230 190 244 214 Z" fill="#f2cf86"/>
+    <!-- towers -->
+    <path d="M36 196 V110 H50 V100 H62 V110 H74 V100 H86 V110 H96 V196 Z" fill="#f6d993"/>
+    <path d="M154 196 V110 H164 V100 H176 V110 H188 V100 H200 V110 H214 V196 Z" fill="#f6d993"/>
+    <path d="M92 196 V72 H102 V62 H114 V72 H136 V62 H148 V72 H158 V196 Z" fill="#fbe3a6"/>
+    <!-- door and windows -->
+    <path d="M110 196 V162 Q125 146 140 162 V196 Z" fill="#a87a3c"/>
+    <path d="M118 104 Q125 94 132 104 V118 H118 Z" fill="#a87a3c" stroke-width="3"/>
+    <rect x="58" y="134" width="14" height="18" rx="7" fill="#a87a3c" stroke-width="3"/>
+    <rect x="178" y="134" width="14" height="18" rx="7" fill="#a87a3c" stroke-width="3"/>
+    <path d="M44 176 h10 M78 166 h8 M164 178 h10 M198 162 h8 M100 134 h8 M142 140 h8" fill="none" stroke="#d9b56a" stroke-width="3"/>
+    <!-- seashell -->
+    <path d="M196 210 Q200 186 220 184 Q240 186 242 210 Z" fill="#ffb3a7" stroke-width="3"/>
+    <path d="M219 186 V208 M206 192 L212 208 M232 192 L226 208" fill="none" stroke-width="2.5"/>
+  </g>
+</svg>

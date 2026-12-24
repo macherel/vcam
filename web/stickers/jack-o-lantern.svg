@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 210" width="230" height="210">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original sticker artwork for vcam: a jack-o'-lantern, a carved pumpkin lit by a candle. -->
+  <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <g>
+      <!-- stem and vine -->
+      <path d="M108 44 Q104 22 118 10 L128 16 Q118 28 122 44 Z" fill="#6b8f3a"/>
+      <path d="M124 30 q20 -14 32 0 q-8 10 -18 4" fill="none" stroke="#4f7a2c" stroke-width="3"/>
+      <!-- pumpkin, rib by rib -->
+      <ellipse cx="62" cy="128" rx="50" ry="72" fill="#f08a24"/>
+      <ellipse cx="168" cy="128" rx="50" ry="72" fill="#f08a24"/>
+      <ellipse cx="90" cy="126" rx="48" ry="78" fill="#f59a34"/>
+      <ellipse cx="140" cy="126" rx="48" ry="78" fill="#f59a34"/>
+      <ellipse cx="115" cy="124" rx="44" ry="80" fill="#ffab45"/>
+      <!-- carved face: dark, then the candlelight -->
+      <g fill="#5a2a10">
+        <path d="M66 104 L86 78 L100 106 Z"/>
+        <path d="M130 106 L144 78 L164 104 Z"/>
+        <path d="M108 124 L115 112 L122 124 Z"/>
+        <path d="M58 140 Q115 196 172 140 L156 148 L148 136 L136 152 L126 140 L115 156 L104 140 L94 152 L82 136 L74 148 Z"/>
+      </g>
+      <g opacity="1" fill="#ffc83a" stroke="none">
+        <path d="M74 100 L86 84 L94 102 Z"/>
+        <path d="M136 102 L144 84 L156 100 Z"/>
+        <path d="M66 146 Q115 186 164 146 L156 150 L148 142 L136 156 L126 146 L115 160 L104 146 L94 156 L82 142 L74 150 Z"/>
+      </g>
+    </g>
+  </g>
+</svg>

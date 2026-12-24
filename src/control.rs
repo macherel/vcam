@@ -219,7 +219,7 @@ pub struct Features {
     /// Backgrounds downloaded from a link, updated at regular intervals, and favorite links.
     /// Needs `background_image`.
     pub background_links: bool,
-    /// Stickers: images placed in the picture (the maneki-nekos and the user's own).
+    /// Stickers: images placed in the picture (the built-in ones and the user's own).
     #[serde(alias = "maneki_neko")]
     pub stickers: bool,
     /// Decorations following the faces (and finding them).

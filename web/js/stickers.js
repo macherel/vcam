@@ -10,27 +10,45 @@ import { placeStickerBoxes, stickerDrag } from "./sticker-boxes.js";
 import { renderImageManager } from "./image-library.js";
 
 // --- stickers: images in the background, each dragged in the preview -------------------------
-const BUILTIN_NAMES = {
-  classic: "Classic", kuro: "Kuro", kin: "Kin", sakura: "Sakura", chibi: "Chibi", neon: "Neon",
-  pixel: "Pixel", ukiyo: "Ukiyo-e", cyber: "Cyber", spooky: "Spooky", watercolor: "Watercolor",
-  steampunk: "Steampunk",
-};
-export const BUILTIN_DESCRIPTIONS = {
-  classic: "white calico", kuro: "black cat, gold lines", kin: "all gold",
-  sakura: "pink, cherry blossom", chibi: "round, big eyes", neon: "glowing outlines",
-  pixel: "8-bit pixel art", ukiyo: "vintage woodblock print", cyber: "chrome cyborg, visor",
-  spooky: "stitched, striped, big eyes", watercolor: "soft paint washes",
-  steampunk: "goggles, brass gears",
-};
+// The built-in images until /api/stickers answers: [id, name, description, tag, aspect]. The
+// maneki-nekos beckon; the other objects don't.
+const BUILTINS = [
+  ["classic", "Classic", "white calico"], ["kuro", "Kuro", "black cat, gold lines"],
+  ["kin", "Kin", "all gold"], ["sakura", "Sakura", "pink, cherry blossom"],
+  ["chibi", "Chibi", "round, big eyes"], ["neon", "Neon", "glowing outlines"],
+  ["pixel", "Pixel", "8-bit pixel art"], ["ukiyo", "Ukiyo-e", "vintage woodblock print"],
+  ["cyber", "Cyber", "chrome cyborg, visor"], ["spooky", "Spooky", "stitched, striped, big eyes"],
+  ["watercolor", "Watercolor", "soft paint washes"], ["steampunk", "Steampunk", "goggles, brass gears"],
+].map(([id, name, desc]) => [id, name, desc, "maneki-neko", 230 / 250]).concat([
+  ["monstera", "Monstera", "potted plant with split leaves", "plant", 220 / 250],
+  ["cactus", "Cactus", "smiling cactus in flower", "plant", 180 / 250],
+  ["bonsai", "Bonsai", "little tree in a tray", "plant", 250 / 220],
+  ["mug", "Mug", "steaming coffee", "desk", 210 / 240],
+  ["books", "Books", "a stack of books and an apple", "desk", 240 / 220],
+  ["globe", "Globe", "desk globe on a brass stand", "desk", 200 / 250],
+  ["lava-lamp", "Lava lamp", "purple, orange wax", "retro", 140 / 250],
+  ["radio", "Radio", "retro transistor radio", "retro", 250 / 210],
+  ["rubber-duck", "Rubber duck", "yellow bath duck", "fun", 230 / 210],
+  ["rocket", "Rocket", "toy rocket taking off", "fun", 170 / 250],
+  ["robot", "Robot", "tin toy robot", "fun", 210 / 250],
+  ["christmas-tree", "Christmas tree", "baubles, star and a present", "seasonal", 210 / 250],
+  ["snowman", "Snowman", "carrot nose and top hat", "seasonal", 210 / 250],
+  ["jack-o-lantern", "Jack-o'-lantern", "carved, lit by a candle", "seasonal", 230 / 210],
+  ["easter-eggs", "Easter eggs", "painted eggs in a basket", "seasonal", 240 / 220],
+  ["heart-balloon", "Heart balloon", "red heart on a string", "seasonal", 218 / 250],
+  ["sandcastle", "Sandcastle", "towers, a flag and a shell", "seasonal", 250 / 220],
+  ["fireworks", "Fireworks", "bursts of colour", "seasonal", 230 / 230],
+]);
+export const BUILTIN_DESCRIPTIONS = Object.fromEntries(BUILTINS.map(([id, , desc]) => [id, desc]));
 export const DEFAULT_TAG = "maneki-neko";
-// Images from /api/stickers: the built-in cats, then the images in the user's folder.
+// Images from /api/stickers: the built-in ones, then the images in the user's folder.
 export let library = {
   folder: null,
-  images: Object.keys(BUILTIN_NAMES).map((id) => ({
-    id, name: tr(BUILTIN_NAMES[id]), url: `/stickers/${id}.svg`, aspect: 230 / 250, waves: true,
-    animated: false, custom: false, tags: [DEFAULT_TAG],
+  images: BUILTINS.map(([id, name, , tag, aspect]) => ({
+    id, name: tr(name), url: `/stickers/${id}.svg`, aspect, waves: tag === DEFAULT_TAG,
+    animated: false, custom: false, tags: [tag],
   })),
-  tags: [DEFAULT_TAG],
+  tags: [...new Set(BUILTINS.map((b) => b[3]))].sort(),
 };
 export const setLibrary = (l) => { library = l; };
 export const imageInfo = (id) => library.images.find((n) => n.id === id);

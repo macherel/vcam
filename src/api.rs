@@ -522,7 +522,7 @@ async fn delete_decoration(
     Json(shared.settings()).into_response()
 }
 
-/// Sticker images: the built-in maneki-nekos, then the image files in the user's folder
+/// Sticker images: the built-in ones (maneki-nekos, then objects), then the image files in the user's folder
 /// (`<config dir>/stickers`: SVG, PNG, JPEG, WebP or GIF), read again on every call, with their
 /// tags. Use an `id` as a sticker's `image` in `PATCH /api/config`.
 #[utoipa::path(
@@ -2157,10 +2157,17 @@ mod tests {
         let (st, body) = call(&app, get()).await;
         assert_eq!(st, StatusCode::OK);
         let lib: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(lib["images"].as_array().unwrap().len(), 12);
+        let all_tags = |extra: &[&str]| {
+            let mut t = vec!["desk", "fun", "maneki-neko", "plant", "retro", "seasonal"];
+            t.extend(extra);
+            t.sort();
+            serde_json::json!(t)
+        };
+        assert_eq!(lib["images"].as_array().unwrap().len(), 30);
         assert_eq!(lib["images"][1]["id"], "kuro");
         assert_eq!(lib["images"][1]["tags"], serde_json::json!(["maneki-neko"]));
-        assert_eq!(lib["tags"], serde_json::json!(["maneki-neko"]));
+        assert_eq!(lib["images"][12]["tags"], serde_json::json!(["plant"]));
+        assert_eq!(lib["tags"], all_tags(&[]));
         // Tags changed through the configuration show up in the list.
         let (st, _) = call(
             &app,
@@ -2173,7 +2180,7 @@ mod tests {
             lib["images"][1]["tags"],
             serde_json::json!(["black", "maneki-neko"])
         );
-        assert_eq!(lib["tags"], serde_json::json!(["black", "maneki-neko"]));
+        assert_eq!(lib["tags"], all_tags(&["black"]));
         // Two stickers, one random; an unknown image is refused.
         let two = r#"{"stickers": {"enabled": true, "items": [
             {"id": 1, "x": 0.1, "y": 0.1, "size": 0.3, "wave": true, "image": "kin"},
@@ -2221,8 +2228,8 @@ mod tests {
         assert_eq!(call(&app, add("zebra.png")).await.0, StatusCode::CREATED);
         assert_eq!(call(&app, add("apple.png")).await.0, StatusCode::CREATED);
         let list = ids(&call(&app, get()).await.1);
-        assert_eq!(list.len(), 14);
-        assert_eq!(list[12..], ["zebra.png", "apple.png"]);
+        assert_eq!(list.len(), 32);
+        assert_eq!(list[30..], ["zebra.png", "apple.png"]);
         // Reordered: the images named first, the others after them.
         let (st, _) = call(
             &app,
@@ -2232,7 +2239,7 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         let list = ids(&call(&app, get()).await.1);
         assert_eq!(list[..3], ["apple.png", "kuro", "classic"]);
-        assert_eq!(list.len(), 14);
+        assert_eq!(list.len(), 32);
         // The first image switched on replaces a deleted one; it leaves the order.
         let one = r#"{"stickers": {"items": [
             {"id": 1, "x": 0.1, "y": 0.1, "size": 0.3, "wave": true, "image": "zebra.png"}],

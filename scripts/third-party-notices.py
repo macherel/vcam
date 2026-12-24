@@ -50,8 +50,8 @@ MediaPipe BlazeFace, short range (models/blaze_face_short_range.onnx)
   https://huggingface.co/unity/inference-engine-blaze-face
   License: Apache-2.0 (text below, with the Rust crates)
 
-Maneki-neko artwork (web/nekos/*.svg) and face decorations (web/decorations/*.svg), embedded
-in the binary
+Sticker artwork (web/nekos/*.svg, web/stickers/*.svg) and face decorations
+(web/decorations/*.svg), embedded in the binary
   Original artwork made for vcam; same license as vcam (GPL-3.0-or-later).
 
 {RULE}

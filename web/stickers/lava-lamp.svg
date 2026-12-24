@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 250" width="140" height="250">
+  <!-- Copyright (C) 2026 Bruno Macherel
+       SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Original sticker artwork for vcam: a retro lava lamp. -->
+  <defs>
+    <clipPath id="glass"><path d="M50 52 H90 L114 172 H26 Z"/></clipPath>
+  </defs>
+  <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <!-- cap -->
+    <path d="M54 52 L62 10 H78 L86 52 Z" fill="#8a8f99"/>
+    <!-- glass with wax blobs -->
+    <path d="M50 52 H90 L114 172 H26 Z" fill="#7b4fc9"/>
+    <g clip-path="url(#glass)" fill="#ff8a3d" stroke="none">
+      <ellipse cx="72" cy="80" rx="11" ry="15"/>
+      <ellipse cx="58" cy="122" rx="14" ry="11"/>
+      <ellipse cx="86" cy="140" rx="10" ry="8"/>
+      <path d="M20 172 Q50 150 70 162 Q92 150 120 172 Z"/>
+      <ellipse cx="80" cy="104" rx="6" ry="7"/>
+    </g>
+    <path d="M50 52 H90 L114 172 H26 Z" fill="none"/>
+    <path d="M56 64 L42 150" fill="none" stroke="#fff" stroke-width="4" opacity="0.4"/>
+    <!-- base -->
+    <path d="M26 172 H114 L94 208 L118 246 H22 L46 208 Z" fill="#8a8f99"/>
+    <path d="M46 208 H94" fill="none" stroke-width="3"/>
+  </g>
+</svg>
