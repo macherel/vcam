@@ -726,10 +726,12 @@ fn main() -> Result<()> {
         background: shared.background(),
         seen_generation: shared.generation(),
         stats: Stats::default(),
-        overlay: overlay::Overlay::new(library),
+        overlay: overlay::Overlay::new(library.clone()),
         decorator,
         bg_scratch: Vec::new(),
         last_bg_frame: None,
+        draft: None,
+        draft_look: Look::new(library, w, h),
     };
     if let Some((seg, path)) = initial {
         engine.activate(seg, path)?;
@@ -944,6 +946,90 @@ struct Engine {
     /// The background frame shown last (image mode), held while a newly set animated
     /// background starts up so the blur doesn't flash in between.
     last_bg_frame: Option<Arc<Vec<u8>>>,
+    /// Changes being prepared (settings in effect, background): rendered for the preview only.
+    draft: Option<(Settings, Option<Arc<Background>>)>,
+    draft_look: Look,
+}
+
+/// What rendering a draft needs besides the live rendering's.
+struct Look {
+    library: stickers::Library,
+    overlay: overlay::Overlay,
+    /// Used when the draft's blur differs from the live one (or there is none live).
+    blur: Box<Blur>,
+    scratch: Vec<u8>,
+    last_bg_frame: Option<Arc<Vec<u8>>>,
+    /// The draft's output frame (YUYV), for the preview.
+    out: Vec<u8>,
+}
+
+impl Look {
+    fn new(library: stickers::Library, w: u32, h: u32) -> Self {
+        Self {
+            overlay: overlay::Overlay::new(library.clone()),
+            library,
+            blur: Box::new(Blur::new(w, h, 1)),
+            scratch: Vec::new(),
+            last_bg_frame: None,
+            out: vec![0; (w * h * 2) as usize],
+        }
+    }
+}
+
+/// One way of showing the scene, live or a draft's.
+struct Scene<'a> {
+    settings: &'a Settings,
+    background: Option<&'a Arc<Background>>,
+    overlay: &'a mut overlay::Overlay,
+    /// Reused buffer: the new background with the stickers drawn in.
+    scratch: &'a mut Vec<u8>,
+    last_bg_frame: &'a mut Option<Arc<Vec<u8>>>,
+}
+
+/// Composites `rgb` (`w x h`) into `out` (YUYV) as `scene` shows it. `seg`: the person's mask and
+/// the real background behind it, blurred (`None`: no background effect).
+fn render_scene(
+    scene: Scene,
+    rgb: &[u8],
+    seg: Option<(&[u8], &[u8])>,
+    w: u32,
+    h: u32,
+    out: &mut [u8],
+) {
+    let Some((mask, real_bg)) = seg.filter(|_| scene.settings.mode != Mode::Passthrough) else {
+        effects::composite_to_yuyv(rgb, None, out);
+        // No segmentation, so nothing to hide behind: the stickers go on top.
+        scene.overlay.draw(out, w, h, &scene.settings.stickers);
+        return;
+    };
+    // The background's current frame (animations advance on their own thread). Until a new
+    // animation or video has produced its first frame, the previous background stays up; blur
+    // only stands in when there is none.
+    let bg_frame = match (&scene.settings.mode, scene.background) {
+        (Mode::Image, Some(b)) => b
+            .frame()
+            .or_else(|| scene.last_bg_frame.clone())
+            .filter(|f| f.len() == real_bg.len()),
+        _ => None,
+    };
+    scene.last_bg_frame.clone_from(&bg_frame);
+    let mut bg = bg_frame.as_deref().map_or(real_bg, |f| &f[..]);
+    // The stickers live in the scene: draw them into (a copy of) the new background, so the
+    // person is composited in front of them. `real_bg` stays sticker-free: it's the estimate of
+    // what is really behind the person, used for the soft edges.
+    let ov = &scene.settings.stickers;
+    if ov.enabled {
+        scene.scratch.clear();
+        scene.scratch.extend_from_slice(bg);
+        scene.overlay.draw_rgb(scene.scratch, w, h, ov);
+        bg = scene.scratch;
+    }
+    let layers = effects::Layers {
+        bg,
+        mask,
+        real_bg: Some(real_bg),
+    };
+    effects::composite_to_yuyv(rgb, Some(&layers), out);
 }
 
 impl Engine {
@@ -961,20 +1047,49 @@ impl Engine {
         }
         let mut t0 = Instant::now();
 
-        let segmenting = self.settings.mode != Mode::Passthrough && self.active.is_some();
+        // A draft is rendered too while the preview is watched, and shown there.
+        let preview = self.shared.preview_wanted();
+        let live_seg = self.settings.mode != Mode::Passthrough;
+        let draft_seg = preview
+            && self
+                .draft
+                .as_ref()
+                .is_some_and(|d| d.0.mode != Mode::Passthrough);
+        let segmenting = (live_seg || draft_seg) && self.active.is_some();
+        if !segmenting {
+            self.drain()?;
+        }
+        let draft = self.draft.as_ref().filter(|_| preview);
+        let (w, h) = (self.width, self.height);
+        let live = Scene {
+            settings: &self.settings,
+            background: self.background.as_ref(),
+            overlay: &mut self.overlay,
+            scratch: &mut self.bg_scratch,
+            last_bg_frame: &mut self.last_bg_frame,
+        };
+        let look = &mut self.draft_look;
+        let draft_scene = draft.map(|(s, bg)| Scene {
+            settings: s,
+            background: bg.as_ref(),
+            overlay: &mut look.overlay,
+            scratch: &mut look.scratch,
+            last_bg_frame: &mut look.last_bg_frame,
+        });
+        look.out.resize((w * h * 2) as usize, 0);
         // The frame to output now. With segmentation it is the *previous* camera frame, whose
         // mask was computed on the segmentation thread while this thread was busy.
         let out_frame = if !segmenting {
-            self.drain()?;
             let Some(sink) = &mut self.sink else {
-                self.recycle(frame);
+                if let Some(c) = &self.capture {
+                    let _ = c.pool.send(frame.rgb);
+                }
                 return Ok(true);
             };
-            let out = sink.next_frame()?;
-            effects::composite_to_yuyv(&frame.rgb, None, out);
-            // No segmentation, so nothing to hide behind: the stickers go on top.
-            let (w, h, ov) = (self.width, self.height, &self.settings.stickers);
-            self.overlay.draw(out, w, h, ov);
+            render_scene(live, &frame.rgb, None, w, h, sink.next_frame()?);
+            if let Some(scene) = draft_scene {
+                render_scene(scene, &frame.rgb, None, w, h, &mut look.out);
+            }
             frame
         } else {
             let a = self.active.as_mut().unwrap();
@@ -992,54 +1107,66 @@ impl Engine {
             // Start segmenting the new frame, then composite the previous one meanwhile.
             a.thread.tx.send(SegJob { frame, raw })?;
             let Some(sink) = &mut self.sink else {
-                self.recycle(prev);
+                if let Some(c) = &self.capture {
+                    let _ = c.pool.send(prev.rgb);
+                }
                 return Ok(true);
             };
-            let real_bg = self.blur.render(&prev.rgb, mask, prev.width, prev.height)?;
-            // The background's current frame (animations advance on their own thread). Until a
-            // new animation or video has produced its first frame, the previous background stays
-            // up; blur only stands in when there is none.
-            let bg_frame = match (&self.settings.mode, &self.background) {
-                (Mode::Image, Some(b)) => b
-                    .frame()
-                    .or_else(|| self.last_bg_frame.clone())
-                    .filter(|f| f.len() == real_bg.len()),
-                _ => None,
+            let (pw, ph) = (prev.width, prev.height);
+            let live_bg = match live_seg {
+                true => Some(self.blur.render(&prev.rgb, mask, pw, ph)?),
+                false => None,
             };
-            self.last_bg_frame = bg_frame.clone();
-            let mut bg = bg_frame.as_deref().map_or(real_bg, |f| &f[..]);
-            // The stickers live in the scene: draw them into (a copy of) the new background, so
-            // the person is composited in front of them. `real_bg` stays sticker-free: it's the
-            // estimate of what is really behind the person, used for the soft edges.
-            let ov = &self.settings.stickers;
-            if ov.enabled {
-                self.bg_scratch.clear();
-                self.bg_scratch.extend_from_slice(bg);
-                self.overlay
-                    .draw_rgb(&mut self.bg_scratch, prev.width, prev.height, ov);
-                bg = &self.bg_scratch;
+            render_scene(
+                live,
+                &prev.rgb,
+                live_bg.map(|b| (mask, b)),
+                w,
+                h,
+                sink.next_frame()?,
+            );
+            if let Some(scene) = draft_scene {
+                let radius = scene.settings.blur_radius;
+                let draft_bg = match draft_seg {
+                    false => None,
+                    true if live_bg.is_some() && radius == self.settings.blur_radius => live_bg,
+                    true => {
+                        look.blur.set_radius(radius as usize);
+                        Some(look.blur.render(&prev.rgb, mask, pw, ph)?)
+                    }
+                };
+                render_scene(
+                    scene,
+                    &prev.rgb,
+                    draft_bg.map(|b| (mask, b)),
+                    w,
+                    h,
+                    &mut look.out,
+                );
             }
-            let layers = effects::Layers {
-                bg,
-                mask,
-                real_bg: Some(real_bg),
-            };
-            effects::composite_to_yuyv(&prev.rgb, Some(&layers), sink.next_frame()?);
             self.stats.seg += time;
             prev
         };
         let sink = self.sink.as_mut().expect("checked above");
         let deco = &self.settings.decoration;
-        if deco.active() {
-            let (w, h) = (self.width, self.height);
-            self.decorator
-                .draw(&out_frame.rgb, w, h, sink.next_frame()?, deco);
+        let draft_deco = draft.map(|d| &d.0.decoration).filter(|d| d.active());
+        if deco.active() || draft_deco.is_some() {
+            self.decorator.detect(&out_frame.rgb, w, h);
             self.stats.face += self.decorator.detect_time;
             self.stats.faces = Some(self.decorator.faces as u32);
         }
-        if self.shared.preview_wanted() {
-            self.shared
-                .publish_preview(self.width, self.height, sink.next_frame()?);
+        if deco.active() {
+            self.decorator.paint(sink.next_frame()?, w, h, deco);
+        }
+        if let Some(d) = draft_deco {
+            self.decorator.paint(&mut self.draft_look.out, w, h, d);
+        }
+        if preview {
+            let shown = match draft {
+                Some(_) => &self.draft_look.out[..],
+                None => sink.next_frame()?,
+            };
+            self.shared.publish_preview(w, h, shown);
         }
         let more = sink.submit()?;
         self.recycle(out_frame);
@@ -1339,6 +1466,15 @@ impl Engine {
                 .ok()
         });
         self.shared.set_frame_size(w, h, bg);
+        if let Some(old) = self.shared.draft_own_background() {
+            let new = old
+                .refit(w, h, fps)
+                .inspect_err(|e| log::warn!("re-fitting the draft's background failed: {e}"))
+                .ok();
+            self.shared.set_draft_refitted(&old, new);
+        }
+        let library = self.draft_look.library.clone();
+        self.draft_look = Look::new(library, w, h);
         self.background = self.shared.background();
         self.update_playback();
         self.stats = Stats::default();
@@ -1354,6 +1490,13 @@ impl Engine {
         self.seen_generation = generation;
         let old = std::mem::replace(&mut self.settings, self.shared.settings().effective());
         self.background = self.shared.background();
+        let draft = self.shared.draft_view();
+        if draft.is_none() && self.draft.is_some() {
+            // Done preparing: let go of the draft's sprites and buffers.
+            let library = self.draft_look.library.clone();
+            self.draft_look = Look::new(library, self.width, self.height);
+        }
+        self.draft = draft.map(|(s, bg)| (s.effective(), bg));
         self.update_playback();
         let s = &self.settings;
         if s.mode != old.mode {
@@ -1398,8 +1541,20 @@ impl Engine {
     /// Animated backgrounds only play while they are shown (and video backgrounds' ffmpeg only
     /// runs then): in image mode, while the camera is on.
     fn update_playback(&self) {
+        let on = self.capture.is_some();
+        let draft = self
+            .draft
+            .as_ref()
+            .filter(|d| d.0.mode == Mode::Image)
+            .and_then(|d| d.1.as_ref());
+        let same = |a: &Arc<Background>| draft.is_some_and(|d| Arc::ptr_eq(a, d));
         if let Some(bg) = &self.background {
-            bg.set_playing(self.settings.mode == Mode::Image && self.capture.is_some());
+            bg.set_playing(on && (self.settings.mode == Mode::Image || same(bg)));
+        }
+        if let Some(d) = draft
+            && !self.background.as_ref().is_some_and(|b| Arc::ptr_eq(b, d))
+        {
+            d.set_playing(on);
         }
     }
 

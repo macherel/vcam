@@ -4,7 +4,7 @@
 // The stickers' boxes in the preview: move, resize, set up, remove.
 
 import { tr } from "./i18n.js";
-import { $, config, patch, preview, render } from "./core.js";
+import { $, config, configPath, patch, preview, render } from "./core.js";
 import { aspectOf, imageInfo, removeSticker, selectSticker, selectedSticker, stickerOf } from "./stickers.js";
 import { configuring, openStickerConfig, showStickerAngle } from "./sticker-settings.js";
 
@@ -89,7 +89,7 @@ export function sendSticker(st, final) {
   clearTimeout(stickerSendTimer);
   if (final) { patch(changes); return; }
   stickerSendTimer = setTimeout(() => {
-    fetch("/api/config", { method: "PATCH", body: JSON.stringify(changes), headers: { "content-type": "application/json" } });
+    fetch("/api" + configPath(), { method: "PATCH", body: JSON.stringify(changes), headers: { "content-type": "application/json" } });
   }, 120);
 }
 

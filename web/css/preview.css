@@ -29,3 +29,15 @@
   z-index: 1; pointer-events: none; text-align: center; padding: 0 16px;
   font-size: 14px; background: color-mix(in srgb, var(--surface) 70%, transparent);
 }
+
+/* Preparing changes: the preview shows the draft, not what video apps receive. */
+.head-tools { display: flex; align-items: center; gap: 16px; }
+.draft-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin: -4px 0 12px; padding: 8px 12px; border-radius: 8px; font-size: 13px;
+  border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+.draft-bar[hidden] { display: none; }
+.draft-actions { display: flex; align-items: center; gap: 14px; }
+.draft-actions .btn { padding: 5px 14px; font-size: 13px; }
+#preview-card.preparing .preview { outline: 3px solid var(--warn); outline-offset: -3px; }

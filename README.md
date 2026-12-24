@@ -562,6 +562,16 @@ The page also shows a live preview of what video apps receive and, if switched o
 [Features](#features)), the camera details, fps and timings. Changes apply to the next frame. A model switch loads the new model in the background
 while the current one keeps running, so the video doesn't freeze.
 
+**Preparing changes.** To set things up during a call without anyone seeing it, click **Prepare**
+above the preview. Until you click **Apply** or **Discard** in the bar that appears, what you
+change goes to a draft: the preview (framed in orange) shows it, while video apps keep receiving
+the current image. **Apply** sends the whole draft to the virtual camera at once and saves it;
+**Discard** throws it away. A draft covers the background (mode, blur strength, image, animation,
+video or link), the stickers placed (their images, positions, sizes, tilt and mirroring) and the
+face decorations worn. The rest (devices, model, features, language, the image and decoration
+libraries) always applies at once. The draft is kept in memory only: it's gone when vcam
+restarts. Rendering it costs a second composition of each frame, only while the preview is open.
+
 The same server provides a REST API, documented with OpenAPI:
 
 | Endpoint | |
@@ -582,6 +592,10 @@ The same server provides a REST API, documented with OpenAPI:
 | `GET /api/decorations` | Face decorations (built-in, then yours), to use in `decoration.styles` |
 | `POST /api/decorations?name=…` / `DELETE /api/decorations/{id}` | Add one of your decorations (the file as the body) / delete it |
 | `DELETE /api/features` | Switch every feature back to its default (see [Features](#features)) |
+| `POST /api/draft` / `GET` | Start preparing changes (see above) / read the draft (404 when none) |
+| `PATCH /api/draft` | Change the draft, as `PATCH /api/config` (what a draft doesn't cover applies live) |
+| `POST /api/draft/apply` / `DELETE /api/draft` | Apply the draft / throw it away |
+| `…/api/background…?draft=true` | `PUT`, `PUT …/url`, `GET` and `DELETE` on the draft's background |
 | `GET /api/openapi.json` | OpenAPI 3.1 document |
 | `GET /docs` | Swagger UI, to read the docs and try requests |
 

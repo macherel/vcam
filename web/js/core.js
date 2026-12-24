@@ -45,13 +45,36 @@ export function toast(msg) {
 /// app.js's refresh()).
 export let changesSent = 0;
 
+/// Whether changes are being prepared (a draft, on the server): then `config` is the draft, the
+/// changes go to it, and the preview shows it, while the virtual camera keeps the live settings.
+export let preparing = false;
+export const setPreparing = (p) => { preparing = p; };
+/// Where the settings shown are read and changed.
+export const configPath = () => (preparing ? "/draft" : "/config");
+/// For the background requests: the draft's background, while preparing.
+export const draftQuery = (sep = "?") => (preparing ? `${sep}draft=true` : "");
+
+/// Reads the settings shown: the draft's while there is one (another window may have applied or
+/// started it), else the live ones.
+export async function readConfig() {
+  const draft = await api("GET", "/draft").catch(() => null);
+  preparing = !!draft;
+  return draft || api("GET", "/config");
+}
+
+/// Takes the settings a request answered with: the live ones, which aren't the ones shown while
+/// preparing (then the draft is read again).
+export async function adoptConfig(live) {
+  config = preparing ? await readConfig() : live;
+}
+
 export async function patch(changes) {
   changesSent++;
   try {
-    config = await api("PATCH", "/config", JSON.stringify(changes), { "content-type": "application/json" });
+    config = await api("PATCH", configPath(), JSON.stringify(changes), { "content-type": "application/json" });
   } catch (e) {
     toast(e.message);
-    config = await api("GET", "/config").catch(() => config);
+    config = await readConfig().catch(() => config);
   }
   render();
 }

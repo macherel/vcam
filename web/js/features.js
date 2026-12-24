@@ -4,7 +4,7 @@
 // Feature flags, behind the Konami code.
 
 import { tr } from "./i18n.js";
-import { $, api, config, patch, render, setConfig, toast } from "./core.js";
+import { $, adoptConfig, api, config, patch, render, toast } from "./core.js";
 
 /// Shows only what the switched-on features use.
 export function renderFeatures() {
@@ -63,7 +63,7 @@ function renderFlags() {
 }
 
 $("flags-reset").addEventListener("click", async () => {
-  try { setConfig(await api("DELETE", "/features")); } catch (e) { toast(e.message); }
+  try { await adoptConfig(await api("DELETE", "/features")); } catch (e) { toast(e.message); }
   render();
 });
 $("flags-close").addEventListener("click", () => $("flags").close());

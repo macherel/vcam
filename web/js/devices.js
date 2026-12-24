@@ -4,7 +4,7 @@
 // The Devices card.
 
 import { tr, trn } from "./i18n.js";
-import { $, api, config, render, setConfig, status, toast } from "./core.js";
+import { $, adoptConfig, api, config, render, status, toast } from "./core.js";
 
 // --- devices --------------------------------------------------------------------------------
 let devices = { cameras: [], outputs: [] };
@@ -195,7 +195,7 @@ $("dev-apply").addEventListener("click", async () => {
   btn.disabled = true;
   btn.textContent = tr("Applying…");
   try {
-    setConfig(await api("PATCH", "/config", JSON.stringify(devForm), { "content-type": "application/json" }));
+    await adoptConfig(await api("PATCH", "/config", JSON.stringify(devForm), { "content-type": "application/json" }));
     devForm = null;
     toast(tr("Devices updated"));
   } catch (e) {

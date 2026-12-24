@@ -5,7 +5,7 @@
 // adding your own, where they go on the face, deleting them.
 
 import { tr } from "./i18n.js";
-import { $, api, config, patch, setConfig, status, toast } from "./core.js";
+import { $, adoptConfig, api, config, patch, status, toast } from "./core.js";
 import { decorationName, decorations, loadDecorations } from "./decorations.js";
 
 const manager = { dialog: $("deco-manager"), list: $("deco-manager-list") };
@@ -227,7 +227,7 @@ async function remove(id) {
   if (!d || !d.custom || !confirm(tr("Delete \"{name}\"? The file {file} is removed from {folder}.",
     { name: d.name, file: id, folder: status.decorations_folder }))) return;
   try {
-    setConfig(await api("DELETE", `/decorations/${encodeURIComponent(id)}`));
+    await adoptConfig(await api("DELETE", `/decorations/${encodeURIComponent(id)}`));
     toast(tr("Deleted {name}", { name: d.name }));
   } catch (e) {
     toast(e.message);

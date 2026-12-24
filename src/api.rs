@@ -31,9 +31,9 @@ use crate::capture::{
     CameraDevice, CameraFormat, CameraSize, DeviceList, InputFormat, OutputDevice,
 };
 use crate::control::{
-    CameraPatch, CameraSettings, CameraStatus, DecorationPatch, Features, FeaturesPatch, Mode,
-    ModelChoice, ModelStatus, OutputPatch, OutputSettings, OutputStatus, PatchError, Settings,
-    SettingsPatch, Shared, Status, StickerPatch, StickersPatch,
+    CameraPatch, CameraSettings, CameraStatus, DecorationPatch, DraftBackground, Features,
+    FeaturesPatch, Mode, ModelChoice, ModelStatus, OutputPatch, OutputSettings, OutputStatus,
+    PatchError, Settings, SettingsPatch, Shared, Status, StickerPatch, StickersPatch,
 };
 use crate::decorations::{self, DecorationInfo, DecorationSettings, Place, Placement};
 use crate::favorites::{Arrangement, Favorite, FavoriteFolder, FavoriteNode, Favorites};
@@ -87,6 +87,7 @@ const WEB_FILES: &[(&str, &str)] = &[
         include_str!("../web/js/decoration-library.js"),
     ),
     ("js/devices.js", include_str!("../web/js/devices.js")),
+    ("js/draft.js", include_str!("../web/js/draft.js")),
     ("js/favorites.js", include_str!("../web/js/favorites.js")),
     ("js/features.js", include_str!("../web/js/features.js")),
     ("js/i18n.js", include_str!("../web/js/i18n.js")),
@@ -144,7 +145,12 @@ const WEB_FILES: &[(&str, &str)] = &[
         get_decorations,
         add_decoration,
         delete_decoration,
-        reset_features
+        reset_features,
+        get_draft,
+        start_draft,
+        patch_draft,
+        discard_draft,
+        apply_draft
     ),
     components(schemas(
         Settings,
@@ -193,7 +199,9 @@ const WEB_FILES: &[(&str, &str)] = &[
     )),
     tags(
         (name = "config", description = "Runtime configuration"),
-        (name = "status", description = "Instance information and live preview")
+        (name = "status", description = "Instance information and live preview"),
+        (name = "draft", description = "Preparing changes: seen in the preview, not in the virtual \
+                                        camera until applied")
     )
 )]
 pub struct ApiDoc;
@@ -299,7 +307,15 @@ pub fn router(shared: Arc<Shared>) -> Router {
             "/decorations/{id}",
             axum::routing::delete(delete_decoration),
         )
-        .route("/features", axum::routing::delete(reset_features));
+        .route("/features", axum::routing::delete(reset_features))
+        .route(
+            "/draft",
+            get(get_draft)
+                .post(start_draft)
+                .patch(patch_draft)
+                .delete(discard_draft),
+        )
+        .route("/draft/apply", axum::routing::post(apply_draft));
     Router::new()
         .route("/", get(|| async { Html(index_html()) }))
         .route("/css/{*path}", get(web_file))
@@ -797,8 +813,17 @@ async fn patch_config(
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e.body_text()),
     };
-    // Device changes are applied by the video loop first (with rollback on failure); the rest of
-    // the patch is committed only if that worked.
+    if let Err((status, m)) = check_names(&shared, &patch).await {
+        return error(status, m);
+    }
+    match apply_live(&shared, &patch).await {
+        Ok(s) => Json(s).into_response(),
+        Err((status, m)) => error(status, m),
+    }
+}
+
+/// Refuses a patch naming sticker images or decorations that don't exist.
+async fn check_names(shared: &Arc<Shared>, patch: &SettingsPatch) -> Result<(), Failure> {
     if let Some(p) = &patch.stickers {
         let images = p
             .items
@@ -820,12 +845,12 @@ async fn patch_config(
                 .map_or("the config directory's stickers folder".into(), |d| {
                     d.display().to_string()
                 });
-            return error(
+            return Err((
                 StatusCode::CONFLICT,
                 format!(
                     "no sticker image named {image:?} (built-in images, or image files in {folder})"
                 ),
-            );
+            ));
         }
     }
     if let Some(styles) = patch.decoration.as_ref().and_then(|d| d.styles.clone()) {
@@ -836,31 +861,34 @@ async fn patch_config(
         .await
         .unwrap_or_default();
         if let Some(id) = missing.filter(|id| decorations::valid_id(id)) {
-            return error(
+            return Err((
                 StatusCode::CONFLICT,
                 format!("no decoration named {id:?} (see GET /api/decorations)"),
-            );
+            ));
         }
     }
+    Ok(())
+}
+
+/// Applies a patch to the live settings. Device changes are applied by the video loop first (with
+/// rollback on failure); the rest of the patch is committed only if that worked.
+async fn apply_live(shared: &Arc<Shared>, patch: &SettingsPatch) -> Result<Settings, Failure> {
     let _guard = shared.device_lock.lock().await;
     let current = shared.settings();
-    let wanted = match current.patched(&patch, &shared.available_models) {
+    let wanted = match current.patched(patch, &shared.available_models) {
         Ok(s) => s,
-        Err(e) => return patch_error(e),
+        Err(e) => return Err(patch_failure(e)),
     };
     if current.devices_differ(&wanted) {
         let sh = shared.clone();
         let (camera, output) = (wanted.camera.clone(), wanted.output.clone());
         match tokio::task::spawn_blocking(move || sh.request_devices(camera, output)).await {
             Ok(Ok(())) => {}
-            Ok(Err(m)) => return error(StatusCode::CONFLICT, m),
-            Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+            Ok(Err(m)) => return Err((StatusCode::CONFLICT, m)),
+            Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
         }
     }
-    match shared.update_settings(&patch) {
-        Ok(s) => Json(s).into_response(),
-        Err(e) => patch_error(e),
-    }
+    shared.update_settings(patch).map_err(patch_failure)
 }
 
 /// Switches every feature back to its default: all on but the face decorations. Their settings
@@ -879,6 +907,172 @@ async fn reset_features(State(shared): State<Arc<Shared>>) -> Response {
     match shared.update_settings(&patch) {
         Ok(s) => Json(s).into_response(),
         Err(e) => patch_error(e),
+    }
+}
+
+/// Query of the background requests: which background they are about.
+#[derive(Default, Deserialize, utoipa::IntoParams)]
+struct DraftQuery {
+    /// The draft's (see `POST /api/draft`) rather than the live one.
+    #[serde(default)]
+    draft: bool,
+}
+
+/// The changes being prepared: the settings as they will be once applied.
+#[utoipa::path(
+    get,
+    path = "/api/draft",
+    tag = "draft",
+    responses(
+        (status = 200, description = "The draft", body = Settings),
+        (status = 404, description = "No changes are being prepared", body = ApiError)
+    )
+)]
+async fn get_draft(State(shared): State<Arc<Shared>>) -> Response {
+    match shared.draft() {
+        Some(s) => Json(s).into_response(),
+        None => error(StatusCode::NOT_FOUND, "no changes are being prepared"),
+    }
+}
+
+/// Starts preparing changes (if not already): from now on `GET /api/preview` shows the draft,
+/// while the virtual camera keeps showing the live settings. Change the draft with
+/// `PATCH /api/draft` and the background requests with `?draft=true`, then apply it with
+/// `POST /api/draft/apply` or throw it away with `DELETE /api/draft`. It is kept in memory only.
+#[utoipa::path(
+    post,
+    path = "/api/draft",
+    tag = "draft",
+    responses((status = 200, description = "The draft", body = Settings))
+)]
+async fn start_draft(State(shared): State<Arc<Shared>>) -> Json<Settings> {
+    Json(shared.start_draft())
+}
+
+/// Changes the draft, as `PATCH /api/config` changes the live settings. Only the background mode
+/// and blur, the stickers placed (`stickers.enabled`, `items`, `update`) and the decorations worn
+/// (`decoration.enabled`, `styles`) are prepared; the rest of the patch (devices, model,
+/// features, language, the sticker and decoration libraries...) applies live at once.
+#[utoipa::path(
+    patch,
+    path = "/api/draft",
+    tag = "draft",
+    request_body(
+        content = SettingsPatch,
+        example = json!({"mode": "image", "stickers": {"enabled": true}})
+    ),
+    responses(
+        (status = 200, description = "The updated draft", body = Settings),
+        (status = 400, description = "Invalid value or unknown field", body = ApiError),
+        (status = 409, description = "No changes are being prepared, or a valid value that \
+                                      can't be used now (as for `PATCH /api/config`)",
+         body = ApiError)
+    )
+)]
+async fn patch_draft(
+    State(shared): State<Arc<Shared>>,
+    body: Result<Json<SettingsPatch>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Json(patch) = match body {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e.body_text()),
+    };
+    if let Err((status, m)) = check_names(&shared, &patch).await {
+        return error(status, m);
+    }
+    let (draft, live) = patch.split_draft();
+    // Check the draft's part before the live part changes anything.
+    let Some(current) = shared.draft() else {
+        return error(
+            StatusCode::CONFLICT,
+            "no changes are being prepared: start with POST /api/draft",
+        );
+    };
+    if let Err(e) = current.patched(&draft, &shared.available_models) {
+        return patch_error(e);
+    }
+    if let Err((status, m)) = apply_live(&shared, &live).await {
+        return error(status, m);
+    }
+    match shared.update_draft(&draft) {
+        Ok(s) => Json(s).into_response(),
+        Err(e) => patch_error(e),
+    }
+}
+
+/// Throws the draft away: the preview shows the live settings again.
+#[utoipa::path(
+    delete,
+    path = "/api/draft",
+    tag = "draft",
+    responses((status = 200, description = "The live configuration", body = Settings))
+)]
+async fn discard_draft(State(shared): State<Arc<Shared>>) -> Json<Settings> {
+    shared.discard_draft();
+    Json(shared.settings())
+}
+
+/// Applies the draft: the virtual camera shows it from the next frame, and it is saved as the
+/// live settings are. The draft is then gone.
+#[utoipa::path(
+    post,
+    path = "/api/draft/apply",
+    tag = "draft",
+    responses(
+        (status = 200, description = "The live configuration", body = Settings),
+        (status = 409, description = "No changes are being prepared", body = ApiError)
+    )
+)]
+async fn apply_draft(State(shared): State<Arc<Shared>>) -> Response {
+    let result = tokio::task::spawn_blocking(move || {
+        let bg = match shared.draft_background() {
+            Some(b) => Some(ready_for_live(&shared, b)?),
+            None => None,
+        };
+        shared.apply_draft(bg).map_err(patch_failure)
+    })
+    .await;
+    match result {
+        Ok(Ok(s)) => Json(s).into_response(),
+        Ok(Err((status, m))) => error(status, m),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// The draft's background, ready to be used live: a video moved into the config directory (so it
+/// is also what gets restored at the next start).
+fn ready_for_live(shared: &Shared, b: DraftBackground) -> Result<DraftBackground, Failure> {
+    let internal = |m: String| (StatusCode::INTERNAL_SERVER_ERROR, m);
+    if let Some(img) = &b.image
+        && let background::Source::Video(file) = &img.source
+        && file.temporary
+        && let Some(store) = shared.store()
+    {
+        let path = store
+            .install_background(&file.path)
+            .map_err(|e| internal(format!("{e:#}")))?;
+        let (w, h) = shared.frame_size();
+        let fps = shared.settings().camera.fps;
+        let file = Arc::new(VideoFile {
+            path,
+            temporary: false,
+        });
+        let bg = Background::from_video(file, w, h, fps).map_err(internal)?;
+        return Ok(DraftBackground {
+            image: Some(Arc::new(bg)),
+            live: b.live,
+        });
+    }
+    Ok(b)
+}
+
+/// A request's failure: its status and message.
+type Failure = (StatusCode, String);
+
+fn patch_failure(e: PatchError) -> Failure {
+    match e {
+        PatchError::Invalid(m) => (StatusCode::BAD_REQUEST, m),
+        PatchError::Conflict(m) => (StatusCode::CONFLICT, m),
     }
 }
 
@@ -911,6 +1105,7 @@ async fn get_devices() -> Response {
     put,
     path = "/api/background",
     tag = "config",
+    params(DraftQuery),
     request_body(
         description = "The image, animation or video file (max 300 MB)",
         content(
@@ -931,7 +1126,11 @@ async fn get_devices() -> Response {
         (status = 415, description = "A video, but ffmpeg is not installed", body = ApiError)
     )
 )]
-async fn put_background(State(shared): State<Arc<Shared>>, body: Bytes) -> Response {
+async fn put_background(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Query(q): axum::extract::Query<DraftQuery>,
+    body: Bytes,
+) -> Response {
     if let Some(off) = feature_off(&shared, |f| f.background_image, "background image") {
         return off;
     }
@@ -942,7 +1141,8 @@ async fn put_background(State(shared): State<Arc<Shared>>, body: Bytes) -> Respo
         );
     }
     // Decoding, resizing and saving the file are blocking work.
-    let result = tokio::task::spawn_blocking(move || set_background(&shared, &body, None)).await;
+    let result =
+        tokio::task::spawn_blocking(move || set_background(&shared, &body, None, q.draft)).await;
     match result {
         Ok(Ok(settings)) => Json(settings).into_response(),
         Ok(Err((status, m))) => error(status, m),
@@ -950,17 +1150,33 @@ async fn put_background(State(shared): State<Arc<Shared>>, body: Bytes) -> Respo
     }
 }
 
-/// Sets the background from a file's bytes. `live`: the link it is refreshed from (images only).
+/// Sets the background (the draft's, if `draft`) from a file's bytes. `live`: the link it is
+/// refreshed from (images only).
 fn set_background(
     shared: &Shared,
     body: &[u8],
     live: Option<(LiveBackground, LiveStatus)>,
+    draft: bool,
 ) -> Result<Settings, (StatusCode, String)> {
+    let to_draft = |bg, live| {
+        shared
+            .set_draft_background(Some(bg), live)
+            .map_err(patch_failure)
+    };
+    if draft && shared.draft().is_none() {
+        return Err((
+            StatusCode::CONFLICT,
+            "no changes are being prepared: start with POST /api/draft".into(),
+        ));
+    }
     let bad = |m: String| (StatusCode::BAD_REQUEST, m);
     let internal = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     let (w, h) = shared.frame_size();
     if background::looks_like_image(body) {
         let bg = Background::from_image_bytes(Arc::new(body.to_vec()), w, h).map_err(bad)?;
+        if draft {
+            return to_draft(bg, live);
+        }
         return Ok(shared.set_background(Some(bg), Some(body), live));
     }
     if live.is_some() {
@@ -997,7 +1213,12 @@ fn set_background(
         path: upload.clone(),
         temporary: true, // deleted if anything below fails
     });
-    Background::from_video(uploaded.clone(), w, h, fps).map_err(bad)?;
+    let probe = Background::from_video(uploaded.clone(), w, h, fps).map_err(bad)?;
+    if draft {
+        // Moved into place once applied.
+        return to_draft(probe, None);
+    }
+    drop(probe);
     let file = match shared.store() {
         Some(store) => {
             let path = store
@@ -1039,6 +1260,7 @@ pub struct BackgroundUrl {
     put,
     path = "/api/background/url",
     tag = "config",
+    params(DraftQuery),
     request_body = BackgroundUrl,
     responses(
         (status = 200, description = "Background stored; the updated configuration", body = Settings),
@@ -1051,13 +1273,16 @@ pub struct BackgroundUrl {
 )]
 async fn put_background_url(
     State(shared): State<Arc<Shared>>,
+    axum::extract::Query(q): axum::extract::Query<DraftQuery>,
     Json(req): Json<BackgroundUrl>,
 ) -> Response {
     if let Some(off) = feature_off(&shared, Features::links, "background links") {
         return off;
     }
-    let result =
-        tokio::task::spawn_blocking(move || background_from_url(&shared, req, live::now())).await;
+    let result = tokio::task::spawn_blocking(move || {
+        background_from_url(&shared, req, live::now(), q.draft)
+    })
+    .await;
     match result {
         Ok(Ok(settings)) => Json(settings).into_response(),
         Ok(Err((status, m))) => error(status, m),
@@ -1069,6 +1294,7 @@ fn background_from_url(
     shared: &Shared,
     req: BackgroundUrl,
     now: i64,
+    draft: bool,
 ) -> Result<Settings, (StatusCode, String)> {
     let live = LiveBackground {
         url: req.url.trim().to_string(),
@@ -1097,7 +1323,7 @@ fn background_from_url(
         };
         (live, status)
     });
-    set_background(shared, &fetched.bytes, refreshed)
+    set_background(shared, &fetched.bytes, refreshed, draft)
 }
 
 /// Query of `GET /api/background/locate`.
@@ -1343,14 +1569,22 @@ async fn delete_favorite(
     get,
     path = "/api/background",
     tag = "config",
+    params(DraftQuery),
     responses(
         (status = 200, description = "JPEG thumbnail (max 320 px)", content_type = "image/jpeg",
          body = Vec<u8>),
         (status = 404, description = "No background image set", body = ApiError)
     )
 )]
-async fn get_background(State(shared): State<Arc<Shared>>) -> Response {
-    match shared.background() {
+async fn get_background(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Query(q): axum::extract::Query<DraftQuery>,
+) -> Response {
+    let bg = match shared.draft_background().filter(|_| q.draft) {
+        Some(own) => own.image,
+        None => shared.background(),
+    };
+    match bg {
         Some(bg) => jpeg_response(bg.thumbnail_jpeg.clone()),
         None => error(StatusCode::NOT_FOUND, "no background image set"),
     }
@@ -1361,9 +1595,24 @@ async fn get_background(State(shared): State<Arc<Shared>>) -> Response {
     delete,
     path = "/api/background",
     tag = "config",
-    responses((status = 200, description = "The updated configuration", body = Settings))
+    params(DraftQuery),
+    responses(
+        (status = 200, description = "The updated configuration (the draft's, with `draft`)",
+         body = Settings),
+        (status = 409, description = "`draft`, but no changes are being prepared",
+         body = ApiError)
+    )
 )]
-async fn delete_background(State(shared): State<Arc<Shared>>) -> Response {
+async fn delete_background(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Query(q): axum::extract::Query<DraftQuery>,
+) -> Response {
+    if q.draft {
+        return match shared.set_draft_background(None, None) {
+            Ok(s) => Json(s).into_response(),
+            Err(e) => patch_error(e),
+        };
+    }
     match tokio::task::spawn_blocking(move || shared.set_background(None, None, None)).await {
         Ok(settings) => Json(settings).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -1749,6 +1998,126 @@ mod tests {
                 .unwrap()
                 .contains("\"mode\":\"blur\"")
         );
+    }
+
+    #[tokio::test]
+    async fn drafts_are_applied_or_thrown_away() {
+        let shared = shared();
+        let app = router(shared.clone());
+        let json = |b: Vec<u8>| serde_json::from_slice::<serde_json::Value>(&b).unwrap();
+        let req = |method: &str, uri: &str, body: &str| {
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+        // Nothing to change or apply before starting.
+        assert_eq!(
+            call(&app, req("GET", "/api/draft", "")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let (st, _) = call(
+            &app,
+            req("PATCH", "/api/draft", r#"{"mode": "passthrough"}"#),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(
+            call(&app, req("POST", "/api/draft/apply", "")).await.0,
+            StatusCode::CONFLICT
+        );
+
+        let (st, _) = call(&app, req("POST", "/api/draft", "")).await;
+        assert_eq!(st, StatusCode::OK);
+        // What a draft prepares stays in it; the rest applies at once, and shows in it too.
+        let changes = r#"{"mode": "passthrough", "blur_radius": 20, "language": "de",
+            "stickers": {"enabled": true, "items": [{"id": 1, "image": "classic", "x": 0.2,
+            "y": 0.3, "size": 0.2, "wave": true, "angle": 10}], "order": ["robot"]},
+            "decoration": {"enabled": true, "styles": ["blush"], "disabled": ["clown-nose"]}}"#;
+        let (st, body) = call(&app, req("PATCH", "/api/draft", changes)).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let draft = json(body);
+        assert_eq!(draft["mode"], "passthrough");
+        assert_eq!(draft["blur_radius"], 20);
+        assert_eq!(draft["stickers"]["items"][0]["angle"], 10.0);
+        assert_eq!(draft["language"], "de");
+        let live = shared.settings();
+        assert_eq!(live.mode, Mode::Blur);
+        assert_ne!(live.blur_radius, 20);
+        assert_eq!(live.stickers.items[0].angle, 0.0); // the default sticker
+        assert!(live.decoration.styles.is_empty());
+        assert_eq!(live.language, crate::i18n::Language::De);
+        assert_eq!(live.stickers.order, ["robot"]);
+        assert_eq!(live.decoration.disabled, ["clown-nose"]);
+        // Live changes made meanwhile show in the draft, but for what it prepares.
+        call(&app, patch(r#"{"language": "fr", "blur_radius": 3}"#)).await;
+        let (_, body) = call(&app, req("GET", "/api/draft", "")).await;
+        let draft = json(body);
+        assert_eq!(draft["language"], "fr");
+        assert_eq!(draft["blur_radius"], 20);
+        // A draft's invalid change changes nothing, live included.
+        let bad = r#"{"mode": "image", "language": "en"}"#;
+        assert_eq!(
+            call(&app, req("PATCH", "/api/draft", bad)).await.0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(shared.settings().language, crate::i18n::Language::Fr);
+
+        // The draft's own background, seen only through `?draft=true` until applied.
+        let mut png = Vec::new();
+        image::RgbImage::from_pixel(16, 16, image::Rgb([10, 200, 30]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let put = Request::put("/api/background?draft=true")
+            .body(Body::from(png))
+            .unwrap();
+        let (st, body) = call(&app, put).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(json(body)["has_background_image"], true);
+        assert!(!shared.settings().has_background_image);
+        let thumb = |q: &str| {
+            Request::get(format!("/api/background{q}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(call(&app, thumb("")).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(call(&app, thumb("?draft=true")).await.0, StatusCode::OK);
+        let (st, _) = call(&app, req("PATCH", "/api/draft", r#"{"mode": "image"}"#)).await;
+        assert_eq!(st, StatusCode::OK);
+
+        let (st, body) = call(&app, req("POST", "/api/draft/apply", "")).await;
+        assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let live = shared.settings();
+        assert_eq!(live.mode, Mode::Image);
+        assert!(live.has_background_image && shared.background().is_some());
+        assert_eq!(live.blur_radius, 20);
+        assert_eq!(live.stickers.items[0].angle, 10.0);
+        assert_eq!(live.decoration.styles, ["blush"]);
+        assert_eq!(live.language, crate::i18n::Language::Fr);
+        assert_eq!(
+            call(&app, req("GET", "/api/draft", "")).await.0,
+            StatusCode::NOT_FOUND
+        );
+
+        // Thrown away: nothing changes live.
+        call(&app, req("POST", "/api/draft", "")).await;
+        let del = Request::delete("/api/background?draft=true")
+            .body(Body::empty())
+            .unwrap();
+        let (_, body) = call(&app, del).await;
+        assert_eq!(json(body)["mode"], "blur");
+        call(
+            &app,
+            req("PATCH", "/api/draft", r#"{"stickers": {"items": []}}"#),
+        )
+        .await;
+        let (st, body) = call(&app, req("DELETE", "/api/draft", "")).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(json(body)["mode"], "image");
+        assert!(shared.background().is_some());
+        assert_eq!(shared.settings().stickers.items[0].angle, 10.0);
     }
 
     #[tokio::test]

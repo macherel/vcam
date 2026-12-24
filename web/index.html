@@ -32,9 +32,20 @@
     <section class="card" id="preview-card" aria-labelledby="preview-title">
       <div class="card-head">
         <h2 id="preview-title">Preview</h2>
-        <label class="switch" title="When off, this page doesn't keep the camera on">
-          <input type="checkbox" id="preview-on" checked> Live preview
-        </label>
+        <div class="head-tools">
+          <button type="button" class="btn-quiet" id="draft-start"
+                  title="Prepare changes without video apps seeing them: the preview shows them, the virtual camera keeps the current image until you apply them">Prepare</button>
+          <label class="switch" title="When off, this page doesn't keep the camera on">
+            <input type="checkbox" id="preview-on" checked> Live preview
+          </label>
+        </div>
+      </div>
+      <div class="draft-bar" id="draft-bar" role="status" hidden>
+        <span>Preparing: your changes show in the preview only, not in video apps yet.</span>
+        <span class="draft-actions">
+          <button type="button" class="btn-quiet danger" id="draft-discard">Discard</button>
+          <button type="button" class="btn" id="draft-apply">Apply</button>
+        </span>
       </div>
       <div class="fold-body" id="preview-body">
       <div class="preview">

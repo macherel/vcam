@@ -299,6 +299,59 @@ try {
     check(!(await evaluate(`document.querySelector(".preview").classList.contains("dropping")`)), "the drop hint goes away");
   }
 
+  // 11. Preparing changes: the page changes the draft, the virtual camera keeps the live settings.
+  {
+    const draftOf = async () => (await fetch(base + "/api/draft")).status === 200 ? api("/api/draft") : null;
+    await api("/api/background", { method: "DELETE" });
+    await click("#mode button[data-value='blur']");
+    await sleep(500);
+    check(await evaluate(`document.getElementById("draft-bar").hidden`), "not preparing: no draft bar");
+    await click("#draft-start");
+    await sleep(500);
+    check(!(await evaluate(`document.getElementById("draft-bar").hidden`)) && (await draftOf()) !== null,
+      "Prepare starts a draft and shows its bar");
+    check(await evaluate(`document.getElementById("draft-start").hidden`), "Prepare hides while preparing");
+    await click("#mode button[data-value='passthrough']");
+    await sleep(500);
+    check((await draftOf())?.mode === "passthrough" && (await api("/api/config")).mode === "blur",
+      "a change while preparing goes to the draft only");
+    check(await evaluate(`document.querySelector("#mode button[data-value='passthrough']").getAttribute("aria-pressed") === "true"`),
+      "the page shows the draft");
+    await sleep(1500); // a refresh of the page must keep showing the draft
+    check(await evaluate(`document.querySelector("#mode button[data-value='passthrough']").getAttribute("aria-pressed") === "true"`),
+      "the page keeps showing the draft after refreshing");
+    await shot("preparing", "#preview-card");
+    await click("#draft-discard");
+    await sleep(500);
+    check((await draftOf()) === null && (await api("/api/config")).mode === "blur", "Discard throws the draft away");
+    check(await evaluate(`document.getElementById("draft-bar").hidden && document.querySelector("#mode button[data-value='blur']").getAttribute("aria-pressed") === "true"`),
+      "after Discard the page shows the live settings");
+
+    await click("#draft-start");
+    await sleep(500);
+    await click("#mode button[data-value='passthrough']");
+    await sleep(500);
+    // A background dropped while preparing is the draft's.
+    const img = join(profile, "drop-bg.png");
+    await evaluate(`document.querySelector(".preview").scrollIntoView({ block: "center" })`);
+    await sleep(100);
+    const r = await rect(".preview");
+    const at = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    const data = { items: [], files: [img], dragOperationsMask: 1 };
+    await send("Input.dispatchDragEvent", { type: "dragEnter", ...at, data });
+    await send("Input.dispatchDragEvent", { type: "dragOver", ...at, data });
+    await send("Input.dispatchDragEvent", { type: "drop", ...at, data });
+    await sleep(1500);
+    const d = await draftOf();
+    check(d?.has_background_image && d.mode === "image" && !(await api("/api/config")).has_background_image,
+      "a background dropped while preparing is the draft's only");
+    await click("#draft-apply");
+    await sleep(800);
+    const live = await api("/api/config");
+    check((await draftOf()) === null && live.mode === "image" && live.has_background_image, "Apply makes the draft live");
+    check(await evaluate(`document.getElementById("draft-bar").hidden`), "after Apply, no draft bar");
+  }
+
   check(consoleErrors.length === 0, `no JavaScript errors${consoleErrors.length ? ": " + consoleErrors.join("; ") : ""}`);
 } catch (e) {
   console.log("FAIL exception:", e.message);

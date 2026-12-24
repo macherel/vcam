@@ -1479,6 +1479,9 @@ pub struct Decorator {
     /// Faces found in the last frame, and how long finding them took.
     pub faces: usize,
     pub detect_time: Duration,
+    /// The faces found in the last frame, and where the decorations go on them.
+    found: Vec<Detection>,
+    poses: Vec<Pose>,
 }
 
 impl Decorator {
@@ -1498,6 +1501,8 @@ impl Decorator {
             start: Instant::now(),
             faces: 0,
             detect_time: Duration::ZERO,
+            found: Vec::new(),
+            poses: Vec::new(),
         }
     }
 
@@ -1507,11 +1512,39 @@ impl Decorator {
         self.env.is_some() && self.model.is_some() && !self.failed
     }
 
-    /// Finds the faces in `rgb` (a camera frame of `w x h`) once, and draws every decoration worn
-    /// on them into `yuyv`, the output made from that frame (and, with `debug`, what was
-    /// detected). Until the model and the artwork are loaded (on background threads), frames go
-    /// out undecorated.
-    pub fn draw(&mut self, rgb: &[u8], w: u32, h: u32, yuyv: &mut [u8], s: &DecorationSettings) {
+    /// Finds the faces in `rgb` (a camera frame of `w x h`), for [`Self::paint`]: once per frame,
+    /// however many outputs are made from it (the virtual camera's and a draft's preview).
+    pub fn detect(&mut self, rgb: &[u8], w: u32, h: u32) {
+        let Some(detector) = self.detector() else {
+            self.poses.clear();
+            self.found.clear();
+            return;
+        };
+        let t = Instant::now();
+        let faces = match detector.detect(rgb, w, h) {
+            Ok(f) => f,
+            Err(e) => {
+                // Skip this frame only; say it once, not 30 times a second.
+                if !self.detect_failed {
+                    log::error!("face detection failed: {e:#}");
+                    self.detect_failed = true;
+                }
+                self.faces = 0;
+                self.poses.clear();
+                self.found.clear();
+                return;
+            }
+        };
+        self.detect_failed = false;
+        self.detect_time = t.elapsed();
+        self.faces = faces.len();
+        self.poses = self.tracker.update(&faces, h, Instant::now());
+        self.found = faces;
+    }
+
+    /// Draws every decoration worn on the faces [`Self::detect`] found into `yuyv`, an output
+    /// made from that frame (and, with `debug`, what was detected).
+    pub fn paint(&mut self, yuyv: &mut [u8], w: u32, h: u32, s: &DecorationSettings) {
         // Headwear first, then the eyes, the chin, under the nose; built-in ones first.
         let mut worn: Vec<(Place, usize, &String, Fit)> = s
             .worn()
@@ -1525,28 +1558,7 @@ impl Decorator {
         for ((_, _, id, _), made) in worn.iter().zip(&made) {
             self.update_sprites(id, *made);
         }
-        let Some(detector) = self.detector() else {
-            return;
-        };
-        let t = Instant::now();
-        let faces = match detector.detect(rgb, w, h) {
-            Ok(f) => f,
-            Err(e) => {
-                // Skip this frame only; say it once, not 30 times a second.
-                if !self.detect_failed {
-                    log::error!("face detection failed: {e:#}");
-                    self.detect_failed = true;
-                }
-                self.faces = 0;
-                return;
-            }
-        };
-        self.detect_failed = false;
-        self.detect_time = t.elapsed();
-        self.faces = faces.len();
-        let now = Instant::now();
-        let poses = self.tracker.update(&faces, h, now);
-        let secs = now.duration_since(self.start).as_secs_f64();
+        let secs = Instant::now().duration_since(self.start).as_secs_f64();
         for ((_, _, id, fit), made) in worn.iter().zip(&made) {
             let Some((sprite_made, sprites)) = self.sprites.get(id.as_str()) else {
                 continue; // still being rendered
@@ -1555,12 +1567,12 @@ impl Decorator {
                 continue;
             }
             let phase = fit.motion.phase(secs);
-            for pose in &poses {
+            for pose in &self.poses {
                 draw_on_face(yuyv, w as usize, h as usize, sprites, fit, pose, phase);
             }
         }
         if s.debug {
-            for f in &faces {
+            for f in &self.found {
                 draw_markers(yuyv, w as usize, h as usize, f);
             }
         }
@@ -1570,6 +1582,8 @@ impl Decorator {
     pub fn reset(&mut self) {
         self.tracker.clear();
         self.faces = 0;
+        self.poses.clear();
+        self.found.clear();
     }
 
     /// The detector, once loaded. Starts loading it on first use.
@@ -2061,7 +2075,8 @@ mod tests {
             // Loading is asynchronous, and faces fade in: draw until settled.
             for _ in 0..200 {
                 crate::effects::composite_to_yuyv(img.as_raw(), None, &mut yuyv);
-                d.draw(img.as_raw(), w, h, &mut yuyv, &s);
+                d.detect(img.as_raw(), w, h);
+                d.paint(&mut yuyv, w, h, &s);
                 std::thread::sleep(Duration::from_millis(10));
             }
             println!("{}: {} faces, {:?}", b.id, d.faces, d.detect_time);

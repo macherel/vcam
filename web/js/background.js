@@ -4,7 +4,7 @@
 // The Background card: mode, blur, model; the image, by file, link or drop.
 
 import { lang, tr } from "./i18n.js";
-import { $, api, config, dragging, patch, render, setConfig, setDragging, setPressed, status, toast } from "./core.js";
+import { $, api, config, draftQuery, dragging, patch, render, setConfig, setDragging, setPressed, status, toast } from "./core.js";
 
 /// The Background card: mode, blur, model, matte, the image.
 export function renderBackground() {
@@ -61,10 +61,10 @@ export function renderBackground() {
   $("remove-bg").hidden = !config.has_background_image;
   // A live background's thumbnail changes with each new image.
   const ls = status && status.live_background;
-  const thumbKey = `${bgVersion}-${(ls && ls.slot) || ""}`;
+  const thumbKey = `${bgVersion}-${(ls && ls.slot) || ""}${draftQuery("-")}`;
   if (config.has_background_image && $("thumb").dataset.v !== thumbKey) {
     $("thumb").dataset.v = thumbKey;
-    $("thumb").src = `/api/background?v=${thumbKey}-${Date.now()}`;
+    $("thumb").src = `/api/background?v=${thumbKey}-${Date.now()}${draftQuery("&")}`;
   }
 }
 
@@ -161,7 +161,7 @@ async function upload(file, { locate = true } = {}) {
     return;
   }
   const ok = await setBackground(isVideo ? tr("Uploading and checking the video…") : tr("Uploading…"),
-    () => api("PUT", "/background", file, { "content-type": file.type || "application/octet-stream" }));
+    () => api("PUT", "/background" + draftQuery(), file, { "content-type": file.type || "application/octet-stream" }));
   if (ok && locate && config.features.background_image && config.features.background_links) {
     let path = "";
     try {
@@ -185,7 +185,7 @@ export async function useUrl(url, minutes, { keep = false } = {}) {
   }
   const body = minutes ? { url, refresh_minutes: minutes } : { url };
   const ok = await setBackground(/^https?:/i.test(url) ? tr("Downloading…") : tr("Reading…"),
-    () => api("PUT", "/background/url", JSON.stringify(body), { "content-type": "application/json" }));
+    () => api("PUT", "/background/url" + draftQuery(), JSON.stringify(body), { "content-type": "application/json" }));
   // A live link stays in the form (it's the current setting); a one-off one is done.
   if (ok && !minutes && !keep) $("bg-url").value = "";
   if (ok) { liveShown = null; $("bg-url").blur(); }
@@ -303,7 +303,7 @@ previewBox.addEventListener("drop", (e) => {
 });
 $("remove-bg").addEventListener("click", async () => {
   try {
-    setConfig(await api("DELETE", "/background"));
+    setConfig(await api("DELETE", "/background" + draftQuery()));
     render();
   } catch (e) { toast(e.message); }
 });

@@ -422,4 +422,9 @@ export default {
   "Title bar": "Titelleiste",
   "The bar at the top of this page, with the API docs link.": "Die Leiste oben auf dieser Seite, mit dem Link zur API-Doku.",
   "The Status panel: frame rate, timings, devices and model in use.": "Das Status-Feld: Bildrate, Zeiten, Geräte und aktives Modell.",
+  "Prepare": "Vorbereiten",
+  "Prepare changes without video apps seeing them: the preview shows them, the virtual camera keeps the current image until you apply them": "Änderungen vorbereiten, ohne dass Video-Apps sie sehen: Die Vorschau zeigt sie, die virtuelle Kamera behält das aktuelle Bild, bis Sie sie anwenden",
+  "Preparing: your changes show in the preview only, not in video apps yet.": "Vorbereitung: Ihre Änderungen erscheinen nur in der Vorschau, noch nicht in Video-Apps.",
+  "Discard": "Verwerfen",
+  "Changes applied: video apps see them now": "Änderungen angewendet: Video-Apps sehen sie jetzt",
 };

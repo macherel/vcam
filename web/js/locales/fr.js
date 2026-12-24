@@ -422,4 +422,9 @@ export default {
   "Title bar": "Barre de titre",
   "The bar at the top of this page, with the API docs link.": "La barre en haut de cette page, avec le lien vers la doc de l'API.",
   "The Status panel: frame rate, timings, devices and model in use.": "Le panneau État : fréquence d'images, durées, périphériques et modèle utilisés.",
+  "Prepare": "Préparer",
+  "Prepare changes without video apps seeing them: the preview shows them, the virtual camera keeps the current image until you apply them": "Préparer des changements sans que les applis de visio les voient : l'aperçu les montre, la caméra virtuelle garde l'image actuelle jusqu'à ce que vous les appliquiez",
+  "Preparing: your changes show in the preview only, not in video apps yet.": "Préparation : vos changements n'apparaissent que dans l'aperçu, pas encore dans les applis de visio.",
+  "Discard": "Annuler",
+  "Changes applied: video apps see them now": "Changements appliqués : les applis de visio les voient maintenant",
 };

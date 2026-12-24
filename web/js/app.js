@@ -3,7 +3,8 @@
 
 // Starting the page; fitting the app window.
 
-import { api, changesSent, dragging, render, setConfig, setRenderer, setStatus } from "./core.js";
+import { api, changesSent, dragging, readConfig, render, setConfig, setRenderer, setStatus } from "./core.js";
+import { renderDraft } from "./draft.js";
 import { followLanguage } from "./language.js";
 import { renderBackground, renderLive } from "./background.js";
 import { loadFavorites, renderFavorites } from "./favorites.js";
@@ -24,6 +25,7 @@ import { renderFeatures } from "./features.js";
 setRenderer(() => {
   followLanguage();
   renderFeatures();
+  renderDraft();
   renderBackground();
   renderStickers();
   renderDecoration();
@@ -39,7 +41,7 @@ async function refresh() {
     if (!dragging && !stickerDrag) {
       // A change made meanwhile answered with a newer configuration: keep it.
       const before = changesSent;
-      const read = await api("GET", "/config");
+      const read = await readConfig();
       if (changesSent === before) setConfig(read);
     }
   } catch {

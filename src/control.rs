@@ -368,6 +368,41 @@ pub struct SettingsPatch {
     pub language: Option<Language>,
 }
 
+impl SettingsPatch {
+    /// Splits the patch in two: what a draft prepares (see [`Settings::with_draft`]), and the
+    /// rest, which always applies at once.
+    pub fn split_draft(&self) -> (SettingsPatch, SettingsPatch) {
+        let mut live = self.clone();
+        let mut draft = SettingsPatch {
+            mode: live.mode.take(),
+            blur_radius: live.blur_radius.take(),
+            ..Default::default()
+        };
+        if let Some(st) = &mut live.stickers {
+            draft.stickers = Some(StickersPatch {
+                enabled: st.enabled.take(),
+                items: st.items.take(),
+                update: st.update.take(),
+                ..Default::default()
+            });
+            if st.disabled.is_none() && st.tags.is_none() && st.order.is_none() {
+                live.stickers = None;
+            }
+        }
+        if let Some(d) = &mut live.decoration {
+            draft.decoration = Some(DecorationPatch {
+                enabled: d.enabled.take(),
+                styles: d.styles.take(),
+                ..Default::default()
+            });
+            if d.disabled.is_none() && d.custom.is_none() && d.debug.is_none() {
+                live.decoration = None;
+            }
+        }
+        (draft, live)
+    }
+}
+
 /// Partial face decoration change.
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -722,6 +757,28 @@ impl Settings {
         Ok(s)
     }
 
+    /// These (live) settings with what a draft prepares taken from `draft`: the background mode
+    /// and blur, the stickers placed and the decorations worn, and, if `background`, the
+    /// background too. The rest (devices, model, features, the libraries...) is never prepared.
+    pub fn with_draft(&self, draft: &Settings, background: bool) -> Settings {
+        let mut s = self.clone();
+        s.mode = draft.mode;
+        s.blur_radius = draft.blur_radius;
+        s.stickers.enabled = draft.stickers.enabled;
+        s.stickers.items = draft.stickers.items.clone();
+        s.decoration.enabled = draft.decoration.enabled;
+        s.decoration.styles = draft.decoration.styles.clone();
+        if background {
+            s.has_background_image = draft.has_background_image;
+            s.background_kind = draft.background_kind;
+            s.live_background = draft.live_background.clone();
+        }
+        if s.mode == Mode::Image && !s.has_background_image {
+            s.mode = Mode::Blur; // the background went meanwhile
+        }
+        s
+    }
+
     /// The settings in effect: what the features switched off would do left out (the stored
     /// settings keep them for when they're switched back on).
     pub fn effective(mut self) -> Self {
@@ -845,6 +902,22 @@ pub struct ModelStatus {
     pub input_height: u32,
 }
 
+/// Changes being prepared: shown in the preview, not sent to the virtual camera until applied.
+/// Kept in memory only.
+pub struct Draft {
+    /// The live settings with the prepared changes (see [`Settings::with_draft`]).
+    pub settings: Settings,
+    /// `None`: the live background. Otherwise the one that replaces it (or `None` inside: none).
+    pub background: Option<DraftBackground>,
+}
+
+#[derive(Clone)]
+pub struct DraftBackground {
+    pub image: Option<Arc<Background>>,
+    /// The link it is refreshed from, once applied.
+    pub live: Option<(LiveBackground, LiveStatus)>,
+}
+
 /// State shared between the video loop and the API.
 pub struct Shared {
     pub start: Instant,
@@ -872,6 +945,8 @@ pub struct Shared {
     pub decorations: Library,
     /// Favorite background links.
     favorites: Mutex<Favorites>,
+    /// Changes being prepared. Locked after `settings` when both are.
+    draft: Mutex<Option<Draft>>,
 }
 
 impl Shared {
@@ -914,6 +989,7 @@ impl Shared {
             stickers,
             decorations,
             favorites: Mutex::new(favorites),
+            draft: Mutex::new(None),
         });
         (shared, device_rx)
     }
@@ -949,6 +1025,34 @@ impl Shared {
         self.generation.fetch_add(1, Ordering::AcqRel);
     }
 
+    /// The draft's own background, to re-fit it after an output size change (blocking work, so
+    /// done without holding the lock); then `set_draft_refitted`.
+    pub fn draft_own_background(&self) -> Option<Arc<Background>> {
+        let d = self.draft.lock().unwrap();
+        d.as_ref()?.background.as_ref()?.image.clone()
+    }
+
+    /// Puts in the draft's background re-fitted to the new size, if it is still `old`. `None`:
+    /// re-fitting failed, so the draft has no background anymore.
+    pub fn set_draft_refitted(&self, old: &Arc<Background>, new: Option<Background>) {
+        let mut d = self.draft.lock().unwrap();
+        let Some(d) = d.as_mut() else { return };
+        let Some(b) = d.background.as_mut() else {
+            return;
+        };
+        if b.image.as_ref().is_some_and(|i| Arc::ptr_eq(i, old)) {
+            if new.is_none() {
+                d.settings.has_background_image = false;
+                d.settings.background_kind = None;
+                if d.settings.mode == Mode::Image {
+                    d.settings.mode = Mode::Blur;
+                }
+            }
+            b.image = new.map(Arc::new);
+            self.generation.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
     /// Runs a save operation, reporting (not propagating) failures: a full disk shouldn't make
     /// the setting change itself fail.
     fn persist(&self, what: &str, f: impl FnOnce(&Store) -> anyhow::Result<()>) {
@@ -978,6 +1082,143 @@ impl Shared {
             self.generation.fetch_add(1, Ordering::AcqRel);
             // Under the lock, so concurrent changes are saved in order.
             self.persist("settings", |st| st.save_settings(&s));
+            self.mirror_draft(&s);
+        }
+        Ok(s.clone())
+    }
+
+    /// Passes a change of the live settings on to the draft, but for what it prepares.
+    fn mirror_draft(&self, live: &Settings) {
+        if let Some(d) = self.draft.lock().unwrap().as_mut() {
+            d.settings = live.with_draft(&d.settings, d.background.is_some());
+        }
+    }
+
+    /// The draft's settings, if changes are being prepared.
+    pub fn draft(&self) -> Option<Settings> {
+        let d = self.draft.lock().unwrap();
+        d.as_ref().map(|d| d.settings.clone())
+    }
+
+    /// What the video loop needs of the draft: its settings and its background (the live one,
+    /// unless it has its own).
+    pub fn draft_view(&self) -> Option<(Settings, Option<Arc<Background>>)> {
+        let d = self.draft.lock().unwrap();
+        let d = d.as_ref()?;
+        let bg = match &d.background {
+            Some(b) => b.image.clone(),
+            None => self.background(),
+        };
+        Some((d.settings.clone(), bg))
+    }
+
+    /// Starts preparing changes, from the live settings (if not already); returns the draft.
+    pub fn start_draft(&self) -> Settings {
+        let s = self.settings.lock().unwrap();
+        let mut d = self.draft.lock().unwrap();
+        let d = d.get_or_insert_with(|| {
+            self.generation.fetch_add(1, Ordering::AcqRel);
+            *self.preview.lock().unwrap() = None;
+            Draft {
+                settings: s.clone(),
+                background: None,
+            }
+        });
+        d.settings.clone()
+    }
+
+    /// Throws the draft away; returns whether there was one.
+    pub fn discard_draft(&self) -> bool {
+        let had = self.draft.lock().unwrap().take().is_some();
+        if had {
+            self.generation.fetch_add(1, Ordering::AcqRel);
+            *self.preview.lock().unwrap() = None;
+        }
+        had
+    }
+
+    fn no_draft() -> PatchError {
+        PatchError::Conflict("no changes are being prepared: start with POST /api/draft".into())
+    }
+
+    /// Validates and applies a partial update to the draft (only what it prepares: see
+    /// [`SettingsPatch::split_draft`]); returns the draft.
+    pub fn update_draft(&self, patch: &SettingsPatch) -> Result<Settings, PatchError> {
+        let mut d = self.draft.lock().unwrap();
+        let d = d.as_mut().ok_or_else(Self::no_draft)?;
+        let new = d.settings.patched(patch, &self.available_models)?;
+        if new != d.settings {
+            d.settings = new;
+            self.generation.fetch_add(1, Ordering::AcqRel);
+        }
+        Ok(d.settings.clone())
+    }
+
+    /// Sets or removes the draft's background; returns the draft.
+    pub fn set_draft_background(
+        &self,
+        bg: Option<Background>,
+        live: Option<(LiveBackground, LiveStatus)>,
+    ) -> Result<Settings, PatchError> {
+        let mut d = self.draft.lock().unwrap();
+        let d = d.as_mut().ok_or_else(Self::no_draft)?;
+        let s = &mut d.settings;
+        s.has_background_image = bg.is_some();
+        s.background_kind = bg.as_ref().map(|b| b.kind);
+        if bg.is_none() && s.mode == Mode::Image {
+            s.mode = Mode::Blur;
+        }
+        s.live_background = live.as_ref().map(|l| l.0.clone());
+        d.background = Some(DraftBackground {
+            image: bg.map(Arc::new),
+            live,
+        });
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        Ok(d.settings.clone())
+    }
+
+    /// The draft's background, if it has its own (`Some(None)`: removed), else `None`.
+    pub fn draft_background(&self) -> Option<DraftBackground> {
+        let d = self.draft.lock().unwrap();
+        d.as_ref()?.background.clone()
+    }
+
+    /// Makes the draft live, then forgets it. `background`: the draft's own background, as
+    /// [`Self::draft_background`] gave it, ready to be used live (a video moved into place);
+    /// ignored if the draft has none. Returns the live settings. Blocking: does file I/O.
+    pub fn apply_draft(&self, background: Option<DraftBackground>) -> Result<Settings, PatchError> {
+        let mut s = self.settings.lock().unwrap();
+        let draft = self
+            .draft
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or_else(Self::no_draft)?;
+        *self.preview.lock().unwrap() = None;
+        let own = draft.background.is_some();
+        let mut new = s.with_draft(&draft.settings, false);
+        if let (true, Some(bg)) = (own, background) {
+            // Its settings follow from the background, as when it is set live.
+            new.has_background_image = bg.image.is_some();
+            new.mode = draft.settings.mode;
+            *s = new;
+            let save = bg.image.as_ref().and_then(|b| match &b.source {
+                crate::background::Source::Bytes(bytes) => Some(bytes.clone()),
+                crate::background::Source::Video(_) => None,
+            });
+            return Ok(self.replace_background(
+                &mut s,
+                bg.image,
+                save.as_deref().map(|b| &b[..]),
+                bg.live,
+            ));
+        }
+        if new != *s {
+            *s = new;
+            self.generation.fetch_add(1, Ordering::AcqRel);
+            self.persist("settings", |st| st.save_settings(&s));
+        } else {
+            self.generation.fetch_add(1, Ordering::AcqRel); // the preview goes back to live
         }
         Ok(s.clone())
     }
@@ -1006,7 +1247,7 @@ impl Shared {
         live: Option<(LiveBackground, LiveStatus)>,
     ) -> Settings {
         let mut s = self.settings.lock().unwrap();
-        self.replace_background(&mut s, bg, save, live)
+        self.replace_background(&mut s, bg.map(Arc::new), save, live)
     }
 
     /// A new image downloaded for the live background `live`. Ignored if the background was
@@ -1020,14 +1261,19 @@ impl Shared {
     ) {
         let mut s = self.settings.lock().unwrap();
         if s.live_background.as_ref() == Some(live) {
-            self.replace_background(&mut s, Some(bg), Some(save), Some((live.clone(), status)));
+            self.replace_background(
+                &mut s,
+                Some(Arc::new(bg)),
+                Some(save),
+                Some((live.clone(), status)),
+            );
         }
     }
 
     fn replace_background(
         &self,
         s: &mut Settings,
-        bg: Option<Background>,
+        bg: Option<Arc<Background>>,
         save: Option<&[u8]>,
         live: Option<(LiveBackground, LiveStatus)>,
     ) -> Settings {
@@ -1040,12 +1286,13 @@ impl Shared {
         s.live_background = live;
         self.update_status(|st| st.live_background = live_status);
         let removed = bg.is_none();
-        *self.background.lock().unwrap() = bg.map(Arc::new);
+        *self.background.lock().unwrap() = bg;
         self.generation.fetch_add(1, Ordering::AcqRel);
         if removed || save.is_some() {
             self.persist("the background", |st| st.save_background(save));
         }
         self.persist("settings", |st| st.save_settings(s));
+        self.mirror_draft(s);
         s.clone()
     }
 

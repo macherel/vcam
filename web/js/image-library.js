@@ -4,7 +4,7 @@
 // The image library (the gear beside "Stickers"): adding, tags, on/off, order, deleting.
 
 import { tr } from "./i18n.js";
-import { $, api, config, patch, render, setConfig, toast } from "./core.js";
+import { $, adoptConfig, api, config, patch, render, toast } from "./core.js";
 import { BUILTIN_DESCRIPTIONS, disabledImages, imageInfo, library, loadLibrary, setLibrary } from "./stickers.js";
 
 // --- adding images: the file chooser and drops --------------------------------------------------
@@ -213,7 +213,7 @@ async function deleteImage(id) {
   const n = imageInfo(id);
   if (!n || !n.custom || !confirm(tr("Delete \"{name}\"? The file {file} is removed from {folder}.", { name: n.name, file: id, folder: library.folder }))) return;
   try {
-    setConfig(await api("DELETE", `/stickers/${encodeURIComponent(id)}`));
+    await adoptConfig(await api("DELETE", `/stickers/${encodeURIComponent(id)}`));
     toast(tr("Deleted {name}", { name: n.name }));
   } catch (e) {
     toast(e.message);
