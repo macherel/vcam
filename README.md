@@ -4,15 +4,15 @@ A virtual webcam for Linux and Windows 11 that reads your real camera, finds you
 and blurs or replaces the background. Any app (Zoom, Teams, Meet in Chrome or Firefox, OBS…) can
 pick it like a normal camera. On Windows, see [Windows](#windows).
 
-![A 15-second demo: the camera's picture, then the background blurred, replaced by a beach, with two maneki-neko stickers, and with sunglasses and a mustache that follow the face](docs/screenshots/demo.webp)
+![A 15-second demo: the camera's picture, then the background blurred, replaced by a beach, with fireworks and a maneki-neko sticker, and with sunglasses and a mustache that follow the face](docs/screenshots/demo.webp)
 
 | Camera | Blur | Background image |
 |---|---|---|
-| ![The camera's picture: a person on a sofa in a living room](docs/screenshots/camera.jpg) | ![The same picture with the room blurred](docs/screenshots/blur.jpg) | ![The same person in front of a beach](docs/screenshots/background-image.jpg) |
+| ![The camera's picture: a woman with headphones in her home office](docs/screenshots/camera.jpg) | ![The same picture with the room blurred](docs/screenshots/blur.jpg) | ![The same person in front of a beach](docs/screenshots/background-image.jpg) |
 
 | [Stickers](#stickers) | [Face decorations](#face-decorations) |
 |---|---|
-| ![Two maneki-neko stickers, one behind the person's shoulder](docs/screenshots/stickers.jpg) | ![A party hat, sunglasses and a mustache on the person's face](docs/screenshots/face-decorations.jpg) |
+| ![A fireworks sticker and a maneki-neko sticker, the cat behind the person's shoulder](docs/screenshots/stickers.jpg) | ![Sunglasses and a mustache on the person's face](docs/screenshots/face-decorations.jpg) |
 
 The person, the room and the beach are AI-generated pictures: they show no real person or place.
 
@@ -535,7 +535,7 @@ While vcam runs, open **http://127.0.0.1:8137/** to change settings live:
 - the face decorations: on/off (keeping the ones chosen), which ones (several at once), those
   switched off, your own and where they go, and the face detector's debug view.
 
-![The web UI: the preview with two stickers on a beach background, the Background panel in Image mode, and the Effects panel](docs/screenshots/web-ui.png)
+![The web UI: the preview with two stickers on a beach background, the Background panel in Image mode, and the Effects panel with the face decorations](docs/screenshots/web-ui.png)
 
 The page shows the settings you change often: the background mode and image, favorite links,
 the stickers and the face decorations. The **Background** panel sits next to the preview, the
