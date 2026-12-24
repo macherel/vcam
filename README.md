@@ -168,6 +168,10 @@ Not on Windows yet: the low-light frame rate setting, and camera controls on VCa
    [build a release archive](#building-a-release) and install it as described in
    [Install](#install).
 
+   While working on vcam, `cargo run --profile fast -- <options>` builds a binary as fast to run
+   that rebuilds in seconds after a change, where `--release` takes minutes (it optimizes the
+   whole program at once); it lands in `./target/fast/vcam`.
+
 ## Usage
 
 ```bash

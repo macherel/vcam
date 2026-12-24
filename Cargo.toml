@@ -36,6 +36,15 @@ codegen-units = 1
 panic = "abort"
 debug = "line-tables-only"
 
+# For working on vcam: as fast to run as release, but rebuilt in seconds after a change instead
+# of minutes (no LTO, parallel and incremental codegen). `cargo run --profile fast`, binary in
+# target/fast/. Release packages still use `--release`.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 
