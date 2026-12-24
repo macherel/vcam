@@ -10,8 +10,8 @@ import { placeStickerBoxes, stickerDrag } from "./sticker-boxes.js";
 import { renderImageManager } from "./image-library.js";
 
 // --- stickers: images in the background, each dragged in the preview -------------------------
-// The built-in images until /api/stickers answers: [id, name, description, tag, aspect]. The
-// maneki-nekos beckon; the other objects don't.
+// The built-in images until /api/stickers answers: [id, name, description, tag, aspect]. They
+// all move: the maneki-nekos beckon, the objects have their own animation.
 const BUILTINS = [
   ["classic", "Classic", "white calico"], ["kuro", "Kuro", "black cat, gold lines"],
   ["kin", "Kin", "all gold"], ["sakura", "Sakura", "pink, cherry blossom"],
@@ -28,9 +28,9 @@ const BUILTINS = [
   ["globe", "Globe", "desk globe on a brass stand", "desk", 200 / 250],
   ["lava-lamp", "Lava lamp", "purple, orange wax", "retro", 140 / 250],
   ["radio", "Radio", "retro transistor radio", "retro", 250 / 210],
-  ["rubber-duck", "Rubber duck", "yellow bath duck", "fun", 230 / 210],
+  ["rubber-duck", "Rubber duck", "yellow bath duck", "fun", 248 / 222],
   ["rocket", "Rocket", "toy rocket taking off", "fun", 170 / 250],
-  ["robot", "Robot", "tin toy robot", "fun", 210 / 250],
+  ["robot", "Robot", "tin toy robot", "fun", 228 / 250],
   ["christmas-tree", "Christmas tree", "baubles, star and a present", "seasonal", 210 / 250],
   ["snowman", "Snowman", "carrot nose and top hat", "seasonal", 210 / 250],
   ["jack-o-lantern", "Jack-o'-lantern", "carved, lit by a candle", "seasonal", 230 / 210],
@@ -45,7 +45,7 @@ export const DEFAULT_TAG = "maneki-neko";
 export let library = {
   folder: null,
   images: BUILTINS.map(([id, name, , tag, aspect]) => ({
-    id, name: tr(name), url: `/stickers/${id}.svg`, aspect, waves: tag === DEFAULT_TAG,
+    id, name: tr(name), url: `/stickers/${id}.svg`, aspect, waves: true,
     animated: false, custom: false, tags: [tag],
   })),
   tags: [...new Set(BUILTINS.map((b) => b[3]))].sort(),

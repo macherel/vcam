@@ -1,15 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 220" width="250" height="220">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 220" width="250" height="220" data-anim-seconds="3.2">
   <!-- Copyright (C) 2026 Bruno Macherel
        SPDX-License-Identifier: GPL-3.0-or-later -->
-  <!-- Original sticker artwork for vcam: a bonsai in a shallow tray. -->
+  <!-- Original sticker artwork for vcam: a bonsai in a shallow tray.
+       Animated (data-anim, see src/stickers.rs): the tree sways, its foliage breathes. -->
   <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
-    <!-- trunk and branches -->
-    <path d="M110 176 C104 150 130 136 118 112 C108 92 80 92 76 70 L86 68 C92 86 116 86 128 104 C138 90 160 86 176 70 L182 78 C166 92 146 100 136 118 C146 140 128 152 136 176 Z" fill="#8a5a3b"/>
-    <!-- foliage clouds -->
-    <path d="M30 72 C24 52 46 38 62 46 C70 28 100 30 106 48 C124 46 130 68 116 78 C104 90 42 92 30 72 Z" fill="#3f8f4a"/>
-    <path d="M146 64 C140 44 162 30 178 38 C188 22 220 26 222 46 C240 50 238 74 222 80 C204 90 156 86 146 64 Z" fill="#3f8f4a"/>
-    <path d="M86 28 C84 12 104 4 116 12 C126 0 152 6 150 22 C162 30 152 46 138 46 C120 50 92 46 86 28 Z" fill="#4ea85a"/>
-    <path d="M50 64 q14 -8 26 0 M170 56 q14 -8 26 0 M104 26 q14 -8 26 0" fill="none" stroke="#2f6e38" stroke-width="3"/>
+    <g data-anim="rotate -1.2 1.2 125 178" transform="">
+      <!-- trunk and branches -->
+      <path d="M110 176 C104 150 130 136 118 112 C108 92 80 92 76 70 L86 68 C92 86 116 86 128 104 C138 90 160 86 176 70 L182 78 C166 92 146 100 136 118 C146 140 128 152 136 176 Z" fill="#8a5a3b"/>
+      <!-- foliage clouds -->
+      <g data-anim="move 0 0 -2 -3" transform="">
+        <path d="M30 72 C24 52 46 38 62 46 C70 28 100 30 106 48 C124 46 130 68 116 78 C104 90 42 92 30 72 Z" fill="#3f8f4a"/>
+        <path d="M50 64 q14 -8 26 0" fill="none" stroke="#2f6e38" stroke-width="3"/>
+      </g>
+      <g data-anim="move 0 0 2 -3 @0.35" transform="">
+        <path d="M146 64 C140 44 162 30 178 38 C188 22 220 26 222 46 C240 50 238 74 222 80 C204 90 156 86 146 64 Z" fill="#3f8f4a"/>
+        <path d="M170 56 q14 -8 26 0" fill="none" stroke="#2f6e38" stroke-width="3"/>
+      </g>
+      <g data-anim="move 0 0 0 -4 @0.7" transform="">
+        <path d="M86 28 C84 12 104 4 116 12 C126 0 152 6 150 22 C162 30 152 46 138 46 C120 50 92 46 86 28 Z" fill="#4ea85a"/>
+        <path d="M104 26 q14 -8 26 0" fill="none" stroke="#2f6e38" stroke-width="3"/>
+      </g>
+    </g>
     <!-- moss and tray -->
     <path d="M70 180 Q125 164 180 180 Z" fill="#6cbf6a"/>
     <path d="M28 180 H222 L206 210 H44 Z" fill="#3a5a8c"/>

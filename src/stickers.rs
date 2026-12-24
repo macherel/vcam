@@ -333,7 +333,8 @@ pub struct StickerImage {
     pub url: String,
     /// Width / height of the artwork.
     pub aspect: f32,
-    /// Whether the paw can beckon (built-in images, and SVGs with the paw rig).
+    /// Whether it can move (`wave`): the built-in images, and SVGs with moving parts (see
+    /// [`Rig`]).
     pub waves: bool,
     /// Whether it's an animation (GIF, WebP or PNG), which plays in a loop.
     pub animated: bool,
@@ -360,7 +361,8 @@ pub struct StickerLibrary {
 pub enum Art {
     Svg {
         text: String,
-        paw: Option<PawRig>,
+        /// What moves, for an animated SVG (see [`Rig`]).
+        rig: Option<Rig>,
     },
     /// Straight (not premultiplied) RGBA.
     Raster(image::RgbaImage),
@@ -375,72 +377,291 @@ struct Shape {
     animated: bool,
 }
 
-/// Where the paw's rotation is written in an SVG, so frames can rotate it.
-pub struct PawRig {
-    /// Byte range of the `transform="..."` attribute to replace.
-    range: std::ops::Range<usize>,
-    cx: f32,
-    cy: f32,
+/// How a maneki-neko's paw beckons: frames per cycle, cycle length, and how far it swings
+/// (toward the face).
+const PAW_FRAMES: usize = 20;
+const PAW_SECONDS: f32 = 1.4;
+const PAW_DEGREES: f32 = 16.0;
+/// Limits for an SVG's animation: moving parts, frames, and cycle length.
+const MAX_PARTS: usize = 64;
+const MAX_RIG_FRAMES: usize = 32;
+const RIG_SECONDS: std::ops::RangeInclusive<f32> = 0.2..=10.0;
+const MAX_SPEED: u32 = 8;
+
+/// The moving parts of an animated SVG, played in a loop.
+///
+/// A part is an element with a `data-anim` attribute, whose `transform` (or `opacity`, for
+/// `fade`) attribute is rewritten in each frame:
+///
+/// - `rotate A1 A2 CX CY`: turned by A1 to A2 degrees (clockwise) around (CX, CY);
+/// - `move X1 Y1 X2 Y2`: moved by (X1, Y1) to (X2, Y2);
+/// - `scale S1 S2 CX CY`: scaled by S1 to S2 around (CX, CY);
+/// - `fade O1 O2`: opacity from O1 to O2.
+///
+/// Each value goes smoothly from the first to the second and back once per cycle; `@P` delays a
+/// part by P cycles (0 to 1), `xN` makes it go N times per cycle. `data-anim-seconds` on the
+/// root element sets the cycle's length (default 1.4 s). The maneki-nekos' rig, a group
+/// `<g id="paw" transform="rotate(0 X Y)">`, is also understood: the paw beckons.
+pub struct Rig {
+    parts: Vec<Part>,
+    /// One cycle, and how many frames it's drawn in.
+    pub seconds: f32,
+    pub frames: usize,
 }
 
-impl Art {
-    /// The SVG with the paw rotated by `degrees` (the text as is without a paw rig).
-    pub fn svg_with_paw(&self, degrees: f32) -> Option<String> {
-        let Art::Svg { text, paw } = self else {
-            return None;
-        };
-        Some(match paw {
-            Some(p) => format!(
-                "{}transform=\"rotate({degrees:.2} {} {})\"{}",
-                &text[..p.range.start],
-                p.cx,
-                p.cy,
-                &text[p.range.end..]
+struct Part {
+    /// Byte range of the attribute (`transform="..."` or `opacity="..."`) to rewrite.
+    range: std::ops::Range<usize>,
+    motion: Motion,
+    speed: u32,
+    phase: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Motion {
+    Rotate {
+        from: f32,
+        to: f32,
+        cx: f32,
+        cy: f32,
+    },
+    Move {
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+    },
+    Scale {
+        from: f32,
+        to: f32,
+        cx: f32,
+        cy: f32,
+    },
+    Fade {
+        from: f32,
+        to: f32,
+    },
+}
+
+impl Part {
+    /// The attribute at time `t` (0 to 1, the cycle's start to its end).
+    fn attribute(&self, t: f32) -> String {
+        // 0 at the start, 1 halfway, back to 0: smooth at both ends.
+        let k = (1.0 - ((self.speed as f32 * t + self.phase) * std::f32::consts::TAU).cos()) / 2.0;
+        let mix = |a: f32, b: f32| a + (b - a) * k;
+        match self.motion {
+            Motion::Rotate { from, to, cx, cy } => {
+                format!("transform=\"rotate({:.3} {cx} {cy})\"", mix(from, to))
+            }
+            Motion::Move { x1, y1, x2, y2 } => {
+                format!(
+                    "transform=\"translate({:.3} {:.3})\"",
+                    mix(x1, x2),
+                    mix(y1, y2)
+                )
+            }
+            Motion::Scale { from, to, cx, cy } => format!(
+                "transform=\"translate({cx} {cy}) scale({:.4}) translate({} {})\"",
+                mix(from, to),
+                -cx,
+                -cy
             ),
-            None => text.clone(),
-        })
+            Motion::Fade { from, to } => format!("opacity=\"{:.3}\"", mix(from, to)),
+        }
     }
 }
 
-/// Finds `<... id="paw" ... transform="rotate(0 X Y)" ...>` (the first such tag: `id="paw"` may
-/// also appear in comments).
-fn find_paw_rig(svg: &str) -> Option<PawRig> {
-    svg.match_indices(r#"id="paw""#)
-        .find_map(|(id, _)| paw_rig_at(svg, id))
+impl Rig {
+    /// The SVG `text` (the one the rig was found in) as drawn in frame `i` of [`Rig::frames`].
+    pub fn frame(&self, text: &str, i: usize) -> String {
+        let t = i as f32 / self.frames as f32;
+        let mut out = String::with_capacity(text.len() + 64 * self.parts.len());
+        let mut at = 0;
+        for p in &self.parts {
+            out.push_str(&text[at..p.range.start]);
+            out.push_str(&p.attribute(t));
+            at = p.range.end;
+        }
+        out.push_str(&text[at..]);
+        out
+    }
 }
 
-fn paw_rig_at(svg: &str, id: usize) -> Option<PawRig> {
-    let tag_start = svg[..id].rfind('<')?;
-    let tag_end = id + svg[id..].find('>')?;
-    let tag = &svg[tag_start..tag_end];
-    let attr = tag.find("transform=\"")?;
-    let value_start = attr + "transform=\"".len();
+/// Whether byte `pos` of `svg` is inside a comment.
+fn in_comment(svg: &str, pos: usize) -> bool {
+    let before = &svg[..pos];
+    before
+        .rfind("<!--")
+        .is_some_and(|open| before.rfind("-->").is_none_or(|close| close < open))
+}
+
+/// The tag around byte `pos`: its start and end (the `>`).
+fn tag_around(svg: &str, pos: usize) -> Option<(usize, usize)> {
+    let start = svg[..pos].rfind('<')?;
+    let end = pos + svg[pos..].find('>')?;
+    Some((start, end))
+}
+
+/// The byte range of attribute `name="..."` in `svg[start..end]` (a tag), and its value.
+fn attribute<'a>(
+    svg: &'a str,
+    start: usize,
+    end: usize,
+    name: &str,
+) -> Option<(std::ops::Range<usize>, &'a str)> {
+    let tag = &svg[start..end];
+    let key = format!("{name}=\"");
+    let at = tag.match_indices(&key).find_map(|(i, _)| {
+        // A whole attribute name, not the end of a longer one (`data-anim-transform`).
+        tag[..i].ends_with(|c: char| c.is_whitespace()).then_some(i)
+    })?;
+    let value_start = at + key.len();
     let value_len = tag[value_start..].find('"')?;
-    let value = tag[value_start..value_start + value_len].trim();
-    let args = value.strip_prefix("rotate(")?.strip_suffix(')')?;
-    let nums: Vec<f32> = args
-        .split(|c: char| c == ',' || c.is_whitespace())
+    Some((
+        start + at..start + value_start + value_len + 1,
+        &tag[value_start..value_start + value_len],
+    ))
+}
+
+/// The numbers in `s`, split by blanks or commas.
+fn numbers(s: &str) -> Option<Vec<f32>> {
+    s.split(|c: char| c == ',' || c.is_whitespace())
         .filter(|s| !s.is_empty())
-        .map(|s| s.parse().ok())
-        .collect::<Option<_>>()?;
-    let [angle, cx, cy] = nums[..] else {
-        return None;
+        .map(|s| s.parse::<f32>().ok().filter(|v| v.is_finite()))
+        .collect()
+}
+
+/// A `data-anim` value: the motion, speed and phase.
+fn parse_motion(spec: &str) -> Option<(Motion, u32, f32)> {
+    let mut words = spec.split_whitespace();
+    let kind = words.next()?;
+    let (mut nums, mut speed, mut phase) = (Vec::new(), 1, 0.0);
+    for w in words {
+        if let Some(p) = w.strip_prefix('@') {
+            phase = p.parse::<f32>().ok().filter(|p| (0.0..=1.0).contains(p))?;
+        } else if let Some(n) = w.strip_prefix('x') {
+            speed = n
+                .parse::<u32>()
+                .ok()
+                .filter(|n| (1..=MAX_SPEED).contains(n))?;
+        } else {
+            nums.push(w.parse::<f32>().ok().filter(|v| v.is_finite())?);
+        }
+    }
+    let motion = match (kind, &nums[..]) {
+        ("rotate", &[from, to, cx, cy]) => Motion::Rotate { from, to, cx, cy },
+        ("move", &[x1, y1, x2, y2]) => Motion::Move { x1, y1, x2, y2 },
+        ("scale", &[from, to, cx, cy]) if from >= 0.0 && to >= 0.0 => {
+            Motion::Scale { from, to, cx, cy }
+        }
+        ("fade", &[from, to]) if (0.0..=1.0).contains(&from) && (0.0..=1.0).contains(&to) => {
+            Motion::Fade { from, to }
+        }
+        _ => return None,
     };
-    (angle == 0.0).then(|| PawRig {
-        range: tag_start + attr..tag_start + value_start + value_len + 1,
-        cx,
-        cy,
+    Some((motion, speed, phase))
+}
+
+/// The moving parts of `svg`, if any (see [`Rig`]). Parts that can't be understood are skipped.
+fn find_rig(svg: &str) -> Option<Rig> {
+    let mut parts = Vec::new();
+    for (pos, _) in svg.match_indices("data-anim=\"") {
+        if parts.len() >= MAX_PARTS || in_comment(svg, pos) {
+            continue;
+        }
+        let Some((start, end)) = tag_around(svg, pos) else {
+            continue;
+        };
+        let Some((_, spec)) = attribute(svg, start, end, "data-anim") else {
+            continue;
+        };
+        let Some((motion, speed, phase)) = parse_motion(spec) else {
+            log::warn!("SVG sticker: ignoring data-anim=\"{spec}\" (not understood)");
+            continue;
+        };
+        let target = if matches!(motion, Motion::Fade { .. }) {
+            "opacity"
+        } else {
+            "transform"
+        };
+        match attribute(svg, start, end, target) {
+            Some((range, _)) => parts.push(Part {
+                range,
+                motion,
+                speed,
+                phase,
+            }),
+            None => log::warn!("SVG sticker: data-anim=\"{spec}\" needs a {target} attribute"),
+        }
+    }
+    // The maneki-nekos' paw.
+    if let Some(paw) = svg
+        .match_indices(r#"id="paw""#)
+        .find_map(|(id, _)| paw_at(svg, id))
+    {
+        parts.push(paw);
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    parts.sort_by_key(|p| p.range.start);
+    parts.dedup_by_key(|p| p.range.start);
+    let seconds = svg
+        .match_indices("data-anim-seconds=\"")
+        .find(|(pos, _)| !in_comment(svg, *pos))
+        .and_then(|(pos, _)| {
+            let (start, end) = tag_around(svg, pos)?;
+            let (_, v) = attribute(svg, start, end, "data-anim-seconds")?;
+            v.trim().parse::<f32>().ok()
+        })
+        .filter(|s| RIG_SECONDS.contains(s))
+        .unwrap_or(PAW_SECONDS);
+    let frames = ((seconds / PAW_SECONDS * PAW_FRAMES as f32).round() as usize)
+        .clamp(PAW_FRAMES, MAX_RIG_FRAMES);
+    Some(Rig {
+        parts,
+        seconds,
+        frames,
     })
 }
 
-/// The shape of SVG artwork: its aspect (1 if it can't be read) and whether it has a paw rig.
+/// The paw of `<... id="paw" ... transform="rotate(0 X Y)" ...>` at byte `id` (`id="paw"` may
+/// also appear in comments).
+fn paw_at(svg: &str, id: usize) -> Option<Part> {
+    if in_comment(svg, id) {
+        return None;
+    }
+    let (start, end) = tag_around(svg, id)?;
+    if attribute(svg, start, end, "data-anim").is_some() {
+        return None; // animated its own way
+    }
+    let (range, value) = attribute(svg, start, end, "transform")?;
+    let args = value.trim().strip_prefix("rotate(")?.strip_suffix(')')?;
+    let [angle, cx, cy] = numbers(args)?[..] else {
+        return None;
+    };
+    (angle == 0.0).then_some(Part {
+        range,
+        motion: Motion::Rotate {
+            from: 0.0,
+            to: PAW_DEGREES,
+            cx,
+            cy,
+        },
+        speed: 1,
+        phase: 0.0,
+    })
+}
+
+/// The shape of SVG artwork: its aspect (1 if it can't be read) and whether it's animated (see
+/// [`Rig`]).
 fn svg_shape(svg: &str, dir: Option<&Path>) -> Shape {
     let size = usvg::Tree::from_str(svg, &svg_options(dir))
         .map(|t| t.size())
         .ok();
     Shape {
         aspect: size.map_or(1.0, |s| s.width() / s.height()),
-        waves: find_paw_rig(svg).is_some(),
+        waves: find_rig(svg).is_some(),
         animated: false,
     }
 }
@@ -593,8 +814,8 @@ impl Library {
     fn shape(&self, art: &Art) -> Shape {
         let ratio = |img: &image::RgbaImage| img.width() as f32 / img.height() as f32;
         match art {
-            Art::Svg { text, paw } => Shape {
-                waves: paw.is_some(),
+            Art::Svg { text, rig } => Shape {
+                waves: rig.is_some(),
                 ..svg_shape(text, self.dir())
             },
             Art::Raster(img) => Shape {
@@ -655,7 +876,7 @@ impl Library {
         if let Some(svg) = builtin_svg(id) {
             return Ok(Art::Svg {
                 text: svg.into(),
-                paw: find_paw_rig(svg),
+                rig: find_rig(svg),
             });
         }
         let (bytes, svg) = self.read_custom(id)?;
@@ -688,8 +909,8 @@ impl Library {
             if tree.size().width() <= 0.0 || tree.size().height() <= 0.0 {
                 return Err("the SVG has no size".into());
             }
-            let paw = find_paw_rig(&text);
-            return Ok(Art::Svg { text, paw });
+            let rig = find_rig(&text);
+            return Ok(Art::Svg { text, rig });
         }
         let (format, _, _) = raster_size(&bytes)?;
         let bad = |e: image::ImageError| format!("not a supported image: {e}");
@@ -1006,26 +1227,105 @@ pub(crate) mod tests {
 
     #[test]
     fn paw_rig_is_found_and_rotated() {
-        let rig = find_paw_rig(RIGGED).unwrap();
-        assert_eq!((rig.cx, rig.cy), (80.0, 10.0));
-        let art = Art::Svg {
-            text: RIGGED.into(),
-            paw: Some(rig),
-        };
-        let turned = art.svg_with_paw(12.5).unwrap();
-        assert!(turned.contains(r#"<g id="paw" transform="rotate(12.50 80 10)">"#));
+        let rig = find_rig(RIGGED).unwrap();
+        assert_eq!((rig.frames, rig.seconds), (PAW_FRAMES, PAW_SECONDS));
+        assert_eq!(
+            rig.parts[0].motion,
+            Motion::Rotate {
+                from: 0.0,
+                to: PAW_DEGREES,
+                cx: 80.0,
+                cy: 10.0
+            }
+        );
+        assert!(
+            rig.frame(RIGGED, 0)
+                .contains(r#"<g id="paw" transform="rotate(0.000 80 10)">"#)
+        );
+        assert!(
+            rig.frame(RIGGED, PAW_FRAMES / 2)
+                .contains(r#"<g id="paw" transform="rotate(16.000 80 10)">"#)
+        );
         for b in &BUILTIN {
-            // The cats beckon; the other built-in images have no paw.
-            match find_paw_rig(b.svg) {
-                Some(rig) => {
-                    assert_eq!(b.tags, CAT, "{}", b.id);
-                    assert_eq!((rig.cx, rig.cy), (70.0, 168.0));
-                }
-                None => assert_ne!(b.tags, CAT, "{} has no paw rig", b.id),
+            // Every built-in image moves: the cats' paw beckons, the objects have their own.
+            let rig = find_rig(b.svg).unwrap_or_else(|| panic!("{} is animated", b.id));
+            let paw = rig.parts.iter().any(|p| {
+                p.motion
+                    == Motion::Rotate {
+                        from: 0.0,
+                        to: PAW_DEGREES,
+                        cx: 70.0,
+                        cy: 168.0,
+                    }
+            });
+            assert_eq!(paw, b.tags == CAT, "{}", b.id);
+            // Every frame can be drawn.
+            for i in [0, rig.frames / 3, rig.frames / 2] {
+                let svg = rig.frame(b.svg, i);
+                assert!(
+                    usvg::Tree::from_str(&svg, &svg_options(None)).is_ok(),
+                    "{}",
+                    b.id
+                );
             }
         }
-        assert!(find_paw_rig(r#"<svg><g id="paw"><rect/></g></svg>"#).is_none());
-        assert!(find_paw_rig(r#"<svg><g id="paw" transform="rotate(5 1 2)"/></svg>"#).is_none());
+        assert!(find_rig(r#"<svg><g id="paw"><rect/></g></svg>"#).is_none());
+        assert!(find_rig(r#"<svg><g id="paw" transform="rotate(5 1 2)"/></svg>"#).is_none());
+        assert!(
+            find_rig(r#"<svg><!-- <g id="paw" transform="rotate(0 1 2)"/> --></svg>"#).is_none()
+        );
+    }
+
+    #[test]
+    fn animated_parts() {
+        let svg = r#"<svg data-anim-seconds="2.24" width="10" height="10">
+  <!-- data-anim="move 0 0 1 1" in a comment is ignored -->
+  <g data-anim="rotate -5 5 3 4 @0.5" transform="rotate(0 3 4)"><rect/></g>
+  <g data-anim="move 0 0 2 -4 x2" transform=""><rect/></g>
+  <circle data-anim="fade 1 0.2" opacity="1" data-anim-transform="x"/>
+  <g data-anim="scale 1 1.5 5 5" transform="translate(0 0)"/>
+  <g data-anim="spin 1 2" transform=""/>
+  <g data-anim="fade 1 0.5"/>
+</svg>"#;
+        let rig = find_rig(svg).unwrap();
+        assert_eq!(
+            rig.parts.len(),
+            4,
+            "the unknown motion and the missing opacity are skipped"
+        );
+        // 1.6 times as long as the paw's cycle: 1.6 times the frames.
+        assert_eq!((rig.seconds, rig.frames), (2.24, 32));
+        let start = rig.frame(svg, 0);
+        assert!(
+            start.contains(r#"transform="rotate(5.000 3 4)""#),
+            "{start}"
+        ); // half a cycle late
+        assert!(start.contains(r#"transform="translate(0.000 0.000)""#));
+        assert!(start.contains(r#"opacity="1.000" data-anim-transform="x""#));
+        assert!(start.contains(r#"transform="translate(5 5) scale(1.0000) translate(-5 -5)""#));
+        let quarter = rig.frame(svg, rig.frames / 4);
+        // x2: halfway through its own cycle.
+        assert!(
+            quarter.contains(r#"transform="translate(2.000 -4.000)""#),
+            "{quarter}"
+        );
+        let half = rig.frame(svg, rig.frames / 2);
+        assert!(half.contains(r#"transform="rotate(-5.000 3 4)""#));
+        assert!(half.contains(r#"opacity="0.200""#));
+        assert!(half.contains(r#"scale(1.5000)"#));
+        assert_eq!(rig.frame(svg, rig.frames), start, "a loop");
+        // Out of range: the default cycle; nothing that moves: no rig.
+        assert_eq!(
+            find_rig(r#"<svg data-anim-seconds="99"><g data-anim="fade 0 1" opacity="0"/></svg>"#)
+                .unwrap()
+                .seconds,
+            PAW_SECONDS
+        );
+        assert!(find_rig(r#"<svg><rect/></svg>"#).is_none());
+        assert!(parse_motion("fade 0 2").is_none());
+        assert!(parse_motion("rotate 0 1 2 3 x0").is_none());
+        assert!(parse_motion("rotate 0 1 2 3 @2").is_none());
+        assert!(parse_motion("move 0 0 1").is_none());
     }
 
     #[test]
@@ -1096,7 +1396,7 @@ pub(crate) mod tests {
         );
         assert!(get("classic").waves && !get("classic").custom);
         assert!((get("classic").aspect - 230.0 / 250.0).abs() < 1e-6);
-        assert!(!get("radio").waves && !get("radio").custom);
+        assert!(get("radio").waves && !get("radio").custom);
         assert!((get("radio").aspect - 250.0 / 210.0).abs() < 1e-6);
 
         assert!(lib.exists("kuro") && lib.exists("plain.svg"));

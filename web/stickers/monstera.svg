@@ -1,22 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 250" width="220" height="250">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 250" width="220" height="250" data-anim-seconds="3">
   <!-- Copyright (C) 2026 Bruno Macherel
        SPDX-License-Identifier: GPL-3.0-or-later -->
-  <!-- Original sticker artwork for vcam: a monstera in a terracotta pot. -->
+  <!-- Original sticker artwork for vcam: a monstera in a terracotta pot.
+       Animated (data-anim, see src/stickers.rs): the plant sways, each leaf at its own pace. -->
   <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
-    <!-- stems -->
-    <path d="M110 180 Q96 130 58 96 M110 180 Q112 120 112 64 M110 180 Q130 132 168 104 M110 180 Q88 156 40 150 M110 180 Q140 160 184 160"
-          fill="none" stroke="#3f7a3a" stroke-width="5"/>
-    <!-- leaves, with the monstera's splits -->
-    <path d="M58 96 C20 92 6 52 30 26 C54 8 92 30 88 66 C86 84 74 96 58 96 Z" fill="#4caf50"/>
-    <path d="M58 96 L36 46 M44 66 L22 58 M50 80 L24 84 M52 68 L72 40 M56 84 L82 70" fill="none" stroke-width="3"/>
-    <path d="M112 64 C88 50 90 12 112 6 C136 0 150 34 132 56 C126 62 120 64 112 64 Z" fill="#5cbf5a"/>
-    <path d="M112 64 L114 16 M113 36 L96 26 M113 48 L96 50 M114 34 L132 22 M114 48 L136 44" fill="none" stroke-width="3"/>
-    <path d="M168 104 C160 70 186 40 208 56 C226 72 214 110 186 116 C178 118 172 112 168 104 Z" fill="#4caf50"/>
-    <path d="M168 104 L204 64 M182 88 L180 60 M176 98 L170 74 M188 92 L212 92 M180 102 L204 112" fill="none" stroke-width="3"/>
-    <path d="M40 150 C16 154 2 132 12 114 C24 96 52 108 58 128 C60 138 52 148 40 150 Z" fill="#5cbf5a"/>
-    <path d="M40 150 L18 118 M30 136 L12 132 M44 136 L46 116" fill="none" stroke-width="3"/>
-    <path d="M184 160 C200 166 218 152 214 134 C210 116 182 118 172 136 C168 146 174 156 184 160 Z" fill="#5cbf5a"/>
-    <path d="M184 160 L208 128 M194 148 L214 148 M188 146 L184 124" fill="none" stroke-width="3"/>
+    <g data-anim="rotate -1.5 1.5 110 182" transform="">
+      <!-- stems -->
+      <path d="M110 180 Q96 130 58 96 M110 180 Q112 120 112 64 M110 180 Q130 132 168 104 M110 180 Q88 156 40 150 M110 180 Q140 160 184 160"
+            fill="none" stroke="#3f7a3a" stroke-width="5"/>
+      <!-- leaves, with the monstera's splits -->
+      <g data-anim="rotate -5 4 58 96" transform="">
+        <path d="M58 96 C20 92 6 52 30 26 C54 8 92 30 88 66 C86 84 74 96 58 96 Z" fill="#4caf50"/>
+        <path d="M58 96 L36 46 M44 66 L22 58 M50 80 L24 84 M52 68 L72 40 M56 84 L82 70" fill="none" stroke-width="3"/>
+      </g>
+      <g data-anim="rotate -4 4 112 64 @0.3" transform="">
+        <path d="M112 64 C88 50 90 12 112 6 C136 0 150 34 132 56 C126 62 120 64 112 64 Z" fill="#5cbf5a"/>
+        <path d="M112 64 L114 16 M113 36 L96 26 M113 48 L96 50 M114 34 L132 22 M114 48 L136 44" fill="none" stroke-width="3"/>
+      </g>
+      <g data-anim="rotate 4 -5 168 104 @0.6" transform="">
+        <path d="M168 104 C160 70 186 40 208 56 C226 72 214 110 186 116 C178 118 172 112 168 104 Z" fill="#4caf50"/>
+        <path d="M168 104 L204 64 M182 88 L180 60 M176 98 L170 74 M188 92 L212 92 M180 102 L204 112" fill="none" stroke-width="3"/>
+      </g>
+      <g data-anim="rotate -6 3 40 150 @0.15" transform="">
+        <path d="M40 150 C16 154 2 132 12 114 C24 96 52 108 58 128 C60 138 52 148 40 150 Z" fill="#5cbf5a"/>
+        <path d="M40 150 L18 118 M30 136 L12 132 M44 136 L46 116" fill="none" stroke-width="3"/>
+      </g>
+      <g data-anim="rotate 5 -4 184 160 @0.45" transform="">
+        <path d="M184 160 C200 166 218 152 214 134 C210 116 182 118 172 136 C168 146 174 156 184 160 Z" fill="#5cbf5a"/>
+        <path d="M184 160 L208 128 M194 148 L214 148 M188 146 L184 124" fill="none" stroke-width="3"/>
+      </g>
+    </g>
     <!-- pot -->
     <path d="M62 186 H158 L148 246 H72 Z" fill="#d9774a"/>
     <rect x="54" y="174" width="112" height="22" rx="6" fill="#e58a5c"/>

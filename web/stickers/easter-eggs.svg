@@ -1,25 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 220" width="240" height="220">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 220" width="240" height="220" data-anim-seconds="2">
   <!-- Copyright (C) 2026 Bruno Macherel
        SPDX-License-Identifier: GPL-3.0-or-later -->
-  <!-- Original sticker artwork for vcam: painted Easter eggs in a basket. -->
+  <!-- Original sticker artwork for vcam: painted Easter eggs in a basket.
+       Animated (data-anim, see src/stickers.rs): the eggs wobble, each at its own pace. -->
   <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
     <!-- handle -->
     <path d="M40 120 C40 30 200 30 200 120" fill="none" stroke="#a8743f" stroke-width="10"/>
     <path d="M40 120 C40 30 200 30 200 120" fill="none" stroke="#c99257" stroke-width="4"/>
     <!-- eggs -->
-    <g>
+    <g data-anim="rotate -8 8 78 128" transform="">
       <ellipse cx="78" cy="96" rx="26" ry="34" fill="#ff9ec4"/>
       <path d="M54 92 l8 -8 l8 8 l8 -8 l8 8 l8 -8 l6 6" fill="none" stroke="#fff" stroke-width="4"/>
       <path d="M54 108 H102" fill="none" stroke="#d6588e" stroke-width="4"/>
     </g>
-    <g>
+    <g data-anim="rotate 6 -6 162 128 @0.4" transform="">
       <ellipse cx="162" cy="98" rx="25" ry="33" fill="#8fd3f4"/>
       <circle cx="152" cy="86" r="5" fill="#fff" stroke="none"/>
       <circle cx="170" cy="96" r="5" fill="#fff" stroke="none"/>
       <circle cx="156" cy="110" r="5" fill="#fff" stroke="none"/>
       <circle cx="172" cy="116" r="4" fill="#fff" stroke="none"/>
     </g>
-    <g>
+    <g data-anim="rotate -6 6 120 130 @0.7" transform="">
       <ellipse cx="120" cy="90" rx="28" ry="38" fill="#ffe066"/>
       <path d="M94 80 Q120 70 146 80 M93 98 Q120 88 147 98" fill="none" stroke="#7ac46c" stroke-width="5"/>
     </g>

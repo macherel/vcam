@@ -5,14 +5,13 @@
 //! the person.
 //!
 //! Each sticker's artwork (see [`crate::stickers`]) is rendered at the current size into a small
-//! cycle of frames (the paw at different angles, or an animation's frames) on a background
-//! thread. Per output frame the current sprite is blended into the new background (RGB, before
+//! cycle of frames (an animated SVG's moving parts, such as the cats' beckoning paw, or an
+//! animation's frames) on a background thread. Per output frame the current sprite is blended into the new background (RGB, before
 //! the person is composited over it, so the person passes in front of the stickers), or, when
 //! there is no segmentation (passthrough), straight into the YUYV output (premultiplied YUV,
 //! precomputed per sprite). Either costs a fraction of a millisecond per sticker.
 
 use std::collections::{BTreeMap, HashMap};
-use std::f32::consts::TAU;
 use std::time::{Duration, Instant, SystemTime};
 
 use crossbeam_channel::{Receiver, TryRecvError};
@@ -26,10 +25,6 @@ use utoipa::ToSchema;
 
 use crate::stickers::{self, Art, Library};
 
-/// Frames in one wave cycle, cycle length, and how far the paw swings (toward the face).
-const WAVE_FRAMES: usize = 20;
-const WAVE_SECONDS: f32 = 1.4;
-const WAVE_DEGREES: f32 = 16.0;
 /// How often a user image is checked for changes while it's shown.
 const RECHECK: Duration = Duration::from_secs(2);
 /// Most stickers at once.
@@ -51,8 +46,8 @@ pub struct Sticker {
     /// Height, as a fraction of the frame height.
     #[schema(minimum = 0.05, maximum = 1.0, example = 0.34)]
     pub size: f32,
-    /// Whether the paw beckons (or, for an animated image, whether the animation plays; off
-    /// shows its first frame).
+    /// Whether it moves: the cat's paw beckons, the other built-in images and animated SVGs move
+    /// their parts, an animated image plays (off: its first frame).
     pub wave: bool,
     /// The image shown: a built-in name or the file name of a user image (see
     /// `GET /api/stickers`). Empty for a random sticker that found no image to show.
@@ -353,7 +348,8 @@ impl Overlay {
         let n = layer.sprites.len();
         let animation: Duration = layer.sprites.iter().map(|sp| sp.delay).sum();
         let frame = if !animation.is_zero() && s.wave {
-            // An animation plays in a loop, at its own pace (`wave` off: its first frame only).
+            // An animation plays in a loop, at its own pace (`wave` off: its first frame only). An
+            // animated SVG's frames all last as long.
             let mut t = self.start.elapsed().as_millis() % animation.as_millis().max(1);
             let mut i = 0;
             while i + 1 < n && t >= layer.sprites[i].delay.as_millis() {
@@ -361,9 +357,6 @@ impl Overlay {
                 i += 1;
             }
             i
-        } else if s.wave && n > 1 {
-            let t = self.start.elapsed().as_secs_f32() / WAVE_SECONDS;
-            ((t.fract() * n as f32) as usize).min(n - 1)
         } else {
             0
         };
@@ -466,27 +459,33 @@ fn sprite_size(aspect: f32, h: usize, max_w: usize) -> (usize, usize) {
     (w, h)
 }
 
-/// Renders the sprites for `key`: one per wave frame when the artwork has a paw rig, one per frame
-/// of an animation, else one.
+/// Renders the sprites for `key`: one per frame of an animated SVG (see [`stickers::Rig`]) or of
+/// an animation, else one.
 fn render(library: &Library, key: &SpriteKey) -> Result<Vec<Sprite>, String> {
     let art = library.load(&key.image)?;
     match &art {
-        Art::Svg { paw, .. } => {
+        Art::Svg { text, rig } => {
             let opts = usvg::Options {
                 resources_dir: library.dir().map(std::path::Path::to_path_buf),
                 ..Default::default()
             };
-            let frames = if paw.is_some() { WAVE_FRAMES } else { 1 };
+            let (frames, delay) = rig.as_ref().map_or((1, Duration::ZERO), |r| {
+                (
+                    r.frames,
+                    Duration::from_secs_f32(r.seconds / r.frames as f32),
+                )
+            });
             (0..frames)
                 .map(|i| {
-                    // Smooth back-and-forth: 0 at rest, WAVE_DEGREES at the bottom of the beckon.
-                    let phase = i as f32 / frames as f32;
-                    let angle = WAVE_DEGREES * (1.0 - (phase * TAU).cos()) / 2.0;
-                    let svg = art.svg_with_paw(angle).expect("an SVG");
-                    let tree = usvg::Tree::from_str(&svg, &opts).map_err(|e| e.to_string())?;
+                    let svg = rig.as_ref().map(|r| r.frame(text, i));
+                    let tree = usvg::Tree::from_str(svg.as_deref().unwrap_or(text), &opts)
+                        .map_err(|e| e.to_string())?;
                     let size = tree.size();
                     let (w, h) = sprite_size(size.width() / size.height(), key.h, key.max_w);
-                    Ok(finish(&rasterize(&tree, w, h), w, h, key))
+                    Ok(Sprite {
+                        delay,
+                        ..finish(&rasterize(&tree, w, h), w, h, key)
+                    })
                 })
                 .collect()
         }
@@ -955,35 +954,45 @@ mod tests {
     }
 
     #[test]
-    fn every_builtin_image_renders_and_the_cats_wave() {
+    fn every_builtin_image_renders_and_moves() {
         let lib = Library::new(None);
         for image in lib.list(&BTreeMap::new()).images {
+            assert!(image.waves, "{} moves", image.id);
             let sprites = render(&lib, &key(&image.id, 100)).unwrap();
-            if !image.waves {
-                // The other objects: one still sprite, with the artwork's proportions.
-                assert_eq!(sprites.len(), 1, "{}", image.id);
-                let s = &sprites[0];
-                assert_eq!(s.h, 100, "{}", image.id);
-                assert_eq!(
-                    s.w,
-                    ((100.0 * image.aspect) as usize).max(2) & !1,
-                    "{}",
-                    image.id
-                );
-                assert!(s.a.iter().any(|&a| a > 0), "{} draws something", image.id);
-                continue;
-            }
-            assert_eq!(sprites.len(), WAVE_FRAMES, "{}", image.id);
-            let (rest, mid) = (&sprites[0], &sprites[WAVE_FRAMES / 2]);
-            assert_eq!((rest.w, rest.h), (92, 100));
+            let n = sprites.len();
+            assert!(n >= 20, "{}: {n} frames", image.id);
+            let rest = &sprites[0];
+            // The artwork's proportions; the frames last as long, a cycle of 0.2 to 10 s.
+            assert_eq!(rest.h, 100, "{}", image.id);
+            assert_eq!(
+                rest.w,
+                ((100.0 * image.aspect) as usize).max(2) & !1,
+                "{}",
+                image.id
+            );
+            let cycle: Duration = sprites.iter().map(|s| s.delay).sum();
+            assert!(sprites.iter().all(|s| s.delay == rest.delay));
+            assert!(
+                (0.19..=10.0).contains(&cycle.as_secs_f32()),
+                "{}: {cycle:?}",
+                image.id
+            );
             assert!(
                 rest.a.iter().any(|&a| a > 0),
                 "{} draws something",
                 image.id
             );
             // Colours, not just alpha: an opaque image (the ukiyo-e print) has a fixed alpha.
-            assert_ne!(rest.rgba, mid.rgba, "{}: the paw moves", image.id);
+            assert!(
+                sprites.iter().any(|s| s.rgba != rest.rgba),
+                "{}: something moves",
+                image.id
+            );
         }
+        // The cats beckon at their usual pace: 20 frames in 1.4 s.
+        let cat = render(&lib, &key("classic", 100)).unwrap();
+        assert_eq!(cat.len(), 20);
+        assert_eq!(cat[0].delay, Duration::from_millis(70));
     }
 
     #[test]
@@ -1009,9 +1018,9 @@ mod tests {
         );
 
         let svg = render(&lib, &key("rig.svg", 50)).unwrap();
-        assert_eq!(svg.len(), WAVE_FRAMES, "an SVG with the paw rig waves");
+        assert_eq!(svg.len(), 20, "an SVG with the paw rig waves");
         assert_eq!((svg[0].w, svg[0].h), (100, 50));
-        assert_ne!(svg[0].a, svg[WAVE_FRAMES / 2].a);
+        assert_ne!(svg[0].a, svg[10].a);
 
         // Wider than the frame: the height shrinks to keep the proportions.
         let narrow = SpriteKey {

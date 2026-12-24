@@ -1,23 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 250" width="200" height="250">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 250" width="200" height="250" data-anim-seconds="4">
   <!-- Copyright (C) 2026 Bruno Macherel
        SPDX-License-Identifier: GPL-3.0-or-later -->
   <!-- Original sticker artwork for vcam: a desk globe on a brass stand.
-       The landmasses are invented shapes, not a real map. -->
+       The landmasses are invented shapes, not a real map.
+       Animated (data-anim, see src/stickers.rs): the globe turns one way, then the other. -->
   <defs>
     <clipPath id="sphere"><circle cx="100" cy="104" r="76"/></clipPath>
   </defs>
   <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
     <!-- stand -->
     <path d="M100 186 V218" fill="none" stroke="#c9952e" stroke-width="10"/>
-    <path d="M100 186 V218" fill="none" stroke-width="0"/>
     <path d="M52 238 Q100 206 148 238 Z" fill="#c9952e"/>
     <rect x="40" y="234" width="120" height="12" rx="5" fill="#a87a22"/>
     <!-- sphere -->
     <circle cx="100" cy="104" r="76" fill="#5ab4e5"/>
-    <g clip-path="url(#sphere)" fill="#7ccf78" stroke-width="3">
-      <path d="M40 60 C56 40 86 46 92 64 C98 82 78 88 82 106 C86 124 66 136 54 122 C42 108 50 92 38 82 C30 74 34 66 40 60 Z"/>
-      <path d="M118 46 C140 36 170 50 166 72 C162 88 140 80 132 96 C126 110 110 104 112 88 C114 74 104 54 118 46 Z"/>
-      <path d="M120 128 C138 120 160 132 156 150 C152 166 128 170 120 156 C114 146 110 134 120 128 Z"/>
+    <g clip-path="url(#sphere)">
+      <g data-anim="move -22 0 22 0" transform="" fill="#7ccf78" stroke-width="3">
+        <path d="M40 60 C56 40 86 46 92 64 C98 82 78 88 82 106 C86 124 66 136 54 122 C42 108 50 92 38 82 C30 74 34 66 40 60 Z"/>
+        <path d="M118 46 C140 36 170 50 166 72 C162 88 140 80 132 96 C126 110 110 104 112 88 C114 74 104 54 118 46 Z"/>
+        <path d="M120 128 C138 120 160 132 156 150 C152 166 128 170 120 156 C114 146 110 134 120 128 Z"/>
+        <path d="M-20 100 C-6 90 14 96 16 112 C18 128 0 136 -10 126 C-20 118 -30 108 -20 100 Z"/>
+        <path d="M200 66 C214 58 232 70 226 84 C220 98 204 96 198 86 C194 78 192 70 200 66 Z"/>
+      </g>
     </g>
     <path d="M28 104 Q100 124 172 104 M44 64 Q100 80 156 64" fill="none" stroke="#3a8cc0" stroke-width="2" opacity="0.7"/>
     <circle cx="100" cy="104" r="76" fill="none"/>

@@ -1,7 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 250" width="210" height="250">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 250" width="210" height="250" data-anim-seconds="2">
   <!-- Copyright (C) 2026 Bruno Macherel
        SPDX-License-Identifier: GPL-3.0-or-later -->
-  <!-- Original sticker artwork for vcam: a small decorated Christmas tree with a present. -->
+  <!-- Original sticker artwork for vcam: a small decorated Christmas tree with a present.
+       Animated (data-anim, see src/stickers.rs): the baubles twinkle, the star shines. -->
   <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
     <!-- trunk and pot -->
     <rect x="92" y="196" width="22" height="20" fill="#8a5a3b"/>
@@ -13,15 +14,25 @@
     <!-- garland -->
     <path d="M70 90 Q106 104 138 84 M52 140 Q104 160 156 134 M38 192 Q104 212 170 186"
           fill="none" stroke="#f2c230" stroke-width="4"/>
-    <!-- baubles -->
+    <!-- baubles, each with a twinkle -->
     <circle cx="86" cy="118" r="8" fill="#e8453a"/>
     <circle cx="130" cy="112" r="8" fill="#5ab4e5"/>
     <circle cx="70" cy="172" r="8" fill="#f2c230"/>
     <circle cx="112" cy="176" r="8" fill="#e8453a"/>
     <circle cx="150" cy="168" r="8" fill="#b07ae0"/>
     <circle cx="104" cy="70" r="7" fill="#5ab4e5"/>
+    <g fill="#fffbe0" stroke="none">
+      <circle data-anim="fade 0 0.95" opacity="0" cx="86" cy="118" r="5"/>
+      <circle data-anim="fade 0 0.95 @0.5" opacity="0" cx="130" cy="112" r="5"/>
+      <circle data-anim="fade 0 0.95 @0.2" opacity="0" cx="70" cy="172" r="5"/>
+      <circle data-anim="fade 0 0.95 @0.7" opacity="0" cx="112" cy="176" r="5"/>
+      <circle data-anim="fade 0 0.95 @0.35" opacity="0" cx="150" cy="168" r="5"/>
+      <circle data-anim="fade 0 0.95 @0.85" opacity="0" cx="104" cy="70" r="4"/>
+    </g>
     <!-- star -->
-    <path d="M103 2 L110 18 L127 19 L114 30 L118 46 L103 37 L88 46 L92 30 L79 19 L96 18 Z" fill="#ffd23f"/>
+    <g data-anim="scale 0.92 1.12 103 25 x2" transform="">
+      <path data-anim="rotate -8 8 103 25" transform="" d="M103 2 L110 18 L127 19 L114 30 L118 46 L103 37 L88 46 L92 30 L79 19 L96 18 Z" fill="#ffd23f"/>
+    </g>
     <!-- present -->
     <rect x="146" y="206" width="52" height="40" rx="3" fill="#5ab4e5"/>
     <path d="M172 206 V246" fill="none" stroke="#f2f0ea" stroke-width="8"/>

@@ -1,10 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-24 0 218 250" width="218" height="250">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-24 0 218 250" width="218" height="250" data-anim-seconds="3">
   <!-- Copyright (C) 2026 Bruno Macherel
        SPDX-License-Identifier: GPL-3.0-or-later -->
-  <!-- Original sticker artwork for vcam: a heart-shaped balloon on a string. -->
+  <!-- Original sticker artwork for vcam: a heart-shaped balloon on a string.
+       Animated (data-anim, see src/stickers.rs): it floats and sways on its string. -->
   <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
-    <g>
-      <g>
+    <g data-anim="rotate -7 7 85 262" transform="">
+      <g data-anim="move 0 0 0 -8 x2" transform="">
         <!-- string -->
         <path d="M85 150 C70 180 100 205 82 240 C76 252 86 262 85 272" fill="none" stroke-width="2.5"/>
         <!-- balloon -->

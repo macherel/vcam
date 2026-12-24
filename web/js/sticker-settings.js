@@ -144,10 +144,10 @@ export function renderStickerConfig() {
   }
   $("sticker-wave").checked = st.wave;
   $("sticker-wave").disabled = !!art && !art.waves && !art.animated && !st.random;
-  $("sticker-wave-label").textContent = art && art.animated ? tr("Play the animation") : tr("Beckoning paw");
+  $("sticker-wave-label").textContent = art && art.animated ? tr("Play the animation") : tr("Animation");
   $("sticker-wave").parentElement.title = !art || art.waves ? ""
     : art.animated ? tr("Unticked: only the first frame is shown")
-    : tr("Only the built-in cats and SVGs with a paw rig can beckon");
+    : tr("Only the built-in images and SVGs with moving parts can move");
   if (!dragging) $("sticker-size").value = st.size;
   $("sticker-size-value").textContent = tr("{n}% of the height", { n: Math.round($("sticker-size").value * 100) });
   showStickerAngle(st);

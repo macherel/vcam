@@ -1,11 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 220" width="250" height="220">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 220" width="250" height="220" data-anim-seconds="1.6">
   <!-- Copyright (C) 2026 Bruno Macherel
        SPDX-License-Identifier: GPL-3.0-or-later -->
-  <!-- Original sticker artwork for vcam: a sandcastle with a flag and a seashell. -->
+  <!-- Original sticker artwork for vcam: a sandcastle with a flag and a seashell.
+       Animated (data-anim, see src/stickers.rs): the flag flaps in the wind. -->
   <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
     <!-- flag -->
     <path d="M125 62 V10" fill="none" stroke-width="3"/>
-    <g>
+    <g data-anim="rotate 4 -10 125 12" transform="">
       <path d="M125 12 L160 20 L125 32 Z" fill="#e8453a"/>
     </g>
     <!-- sand -->

@@ -1,7 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 250" width="140" height="250">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 250" width="140" height="250" data-anim-seconds="4">
   <!-- Copyright (C) 2026 Bruno Macherel
        SPDX-License-Identifier: GPL-3.0-or-later -->
-  <!-- Original sticker artwork for vcam: a retro lava lamp. -->
+  <!-- Original sticker artwork for vcam: a retro lava lamp.
+       Animated (data-anim, see src/stickers.rs): the wax blobs rise and sink. -->
   <defs>
     <clipPath id="glass"><path d="M50 52 H90 L114 172 H26 Z"/></clipPath>
   </defs>
@@ -10,12 +11,14 @@
     <path d="M54 52 L62 10 H78 L86 52 Z" fill="#8a8f99"/>
     <!-- glass with wax blobs -->
     <path d="M50 52 H90 L114 172 H26 Z" fill="#7b4fc9"/>
-    <g clip-path="url(#glass)" fill="#ff8a3d" stroke="none">
-      <ellipse cx="72" cy="80" rx="11" ry="15"/>
-      <ellipse cx="58" cy="122" rx="14" ry="11"/>
-      <ellipse cx="86" cy="140" rx="10" ry="8"/>
-      <path d="M20 172 Q50 150 70 162 Q92 150 120 172 Z"/>
-      <ellipse cx="80" cy="104" rx="6" ry="7"/>
+    <g clip-path="url(#glass)">
+      <g fill="#ff8a3d" stroke="none">
+        <ellipse data-anim="move 0 50 2 -6" transform="" cx="72" cy="80" rx="11" ry="15"/>
+        <ellipse data-anim="move -4 -40 2 20 @0.3" transform="" cx="58" cy="122" rx="14" ry="11"/>
+        <ellipse data-anim="move 0 0 -6 -60 @0.6" transform="" cx="86" cy="140" rx="10" ry="8"/>
+        <ellipse data-anim="move 0 50 4 -30 @0.8" transform="" cx="80" cy="104" rx="6" ry="7"/>
+        <path data-anim="scale 1 1.08 70 172 @0.2" transform="" d="M20 172 Q50 150 70 162 Q92 150 120 172 Z"/>
+      </g>
     </g>
     <path d="M50 52 H90 L114 172 H26 Z" fill="none"/>
     <path d="M56 64 L42 150" fill="none" stroke="#fff" stroke-width="4" opacity="0.4"/>

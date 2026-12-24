@@ -1,14 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 250" width="210" height="250">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 250" width="210" height="250" data-anim-seconds="2.4">
   <!-- Copyright (C) 2026 Bruno Macherel
        SPDX-License-Identifier: GPL-3.0-or-later -->
-  <!-- Original sticker artwork for vcam: a snowman with a top hat and a scarf. -->
+  <!-- Original sticker artwork for vcam: a snowman with a top hat and a scarf.
+       Animated (data-anim, see src/stickers.rs): he waves, his scarf flutters, snow falls. -->
   <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
     <!-- snow on the ground -->
     <ellipse cx="105" cy="236" rx="90" ry="12" fill="#f4f8fc"/>
-    <g>
+    <g data-anim="rotate -2 2 105 236" transform="">
       <!-- arms -->
       <path d="M68 128 L28 108 M40 114 L30 98 M40 114 L24 118" fill="none" stroke="#7a4a2a" stroke-width="5"/>
-      <g>
+      <g data-anim="rotate 0 -28 140 128" transform="">
         <path d="M140 128 L182 104 M170 111 L178 94 M170 111 L188 114" fill="none" stroke="#7a4a2a" stroke-width="5"/>
       </g>
       <!-- body -->
@@ -19,7 +20,7 @@
       <circle cx="105" cy="178" r="4" fill="#3b2a20"/>
       <circle cx="105" cy="200" r="4" fill="#3b2a20"/>
       <!-- scarf -->
-      <g>
+      <g data-anim="rotate -12 12 118 100 @0.3" transform="">
         <path d="M118 100 L126 132 L112 134 L106 104 Z" fill="#d33a2c"/>
         <path d="M110 126 h14" fill="none" stroke="#f2f0ea" stroke-width="3"/>
       </g>
@@ -39,10 +40,10 @@
     </g>
     <!-- falling snow -->
     <g fill="#ffffff" stroke="#9ec3e0" stroke-width="2">
-      <g><circle opacity="1" cx="30" cy="40" r="5"/></g>
-      <g><circle opacity="1" cx="176" cy="30" r="4"/></g>
-      <g><circle opacity="1" cx="160" cy="160" r="4.5"/></g>
-      <g><circle opacity="1" cx="24" cy="160" r="4"/></g>
+      <g data-anim="move 0 -6 4 40" transform=""><circle data-anim="fade 1 0" opacity="1" cx="30" cy="40" r="5"/></g>
+      <g data-anim="move 0 -6 -4 40 @0.4" transform=""><circle data-anim="fade 1 0 @0.4" opacity="1" cx="176" cy="30" r="4"/></g>
+      <g data-anim="move 0 -6 3 40 @0.7" transform=""><circle data-anim="fade 1 0 @0.7" opacity="1" cx="160" cy="160" r="4.5"/></g>
+      <g data-anim="move 0 -6 -3 40 @0.2" transform=""><circle data-anim="fade 1 0 @0.2" opacity="1" cx="24" cy="160" r="4"/></g>
     </g>
   </g>
 </svg>

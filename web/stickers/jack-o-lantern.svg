@@ -1,9 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 210" width="230" height="210">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 210" width="230" height="210" data-anim-seconds="1.2">
   <!-- Copyright (C) 2026 Bruno Macherel
        SPDX-License-Identifier: GPL-3.0-or-later -->
-  <!-- Original sticker artwork for vcam: a jack-o'-lantern, a carved pumpkin lit by a candle. -->
+  <!-- Original sticker artwork for vcam: a jack-o'-lantern, a carved pumpkin lit by a candle.
+       Animated (data-anim, see src/stickers.rs): the candlelight flickers, the pumpkin rocks. -->
   <g stroke="#3b2a20" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
-    <g>
+    <g data-anim="rotate -2 2 115 204" transform="">
       <!-- stem and vine -->
       <path d="M108 44 Q104 22 118 10 L128 16 Q118 28 122 44 Z" fill="#6b8f3a"/>
       <path d="M124 30 q20 -14 32 0 q-8 10 -18 4" fill="none" stroke="#4f7a2c" stroke-width="3"/>
@@ -20,10 +21,15 @@
         <path d="M108 124 L115 112 L122 124 Z"/>
         <path d="M58 140 Q115 196 172 140 L156 148 L148 136 L136 152 L126 140 L115 156 L104 140 L94 152 L82 136 L74 148 Z"/>
       </g>
-      <g opacity="1" fill="#ffc83a" stroke="none">
+      <g data-anim="fade 0.55 1 x2" opacity="1" fill="#ffc83a" stroke="none">
         <path d="M74 100 L86 84 L94 102 Z"/>
         <path d="M136 102 L144 84 L156 100 Z"/>
         <path d="M66 146 Q115 186 164 146 L156 150 L148 142 L136 156 L126 146 L115 160 L104 146 L94 156 L82 142 L74 150 Z"/>
+      </g>
+      <g data-anim="fade 0 0.7 x3 @0.3" opacity="0" fill="#fff3a0" stroke="none">
+        <path d="M80 97 L86 90 L90 98 Z"/>
+        <path d="M140 98 L144 90 L150 97 Z"/>
+        <path d="M90 156 Q115 170 140 156 L126 152 L115 162 L104 152 Z"/>
       </g>
     </g>
   </g>

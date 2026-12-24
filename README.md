@@ -302,10 +302,12 @@ so they're drawn on top. Their positions and sizes are relative to the frame, so
 when the resolution changes.
 
 A sticker's settings choose what it shows, "One image" (picked in the list of images) or "Random
-image" (see below), and set its size and "Beckoning paw" (the cat's paw waves). "Tilt" turns it
-(−180° to 180°) around its centre, "Straighten" sets it back upright, and "Mirror" swaps its left
-and right (upside down is mirrored and tilted 180°). Corners of a tilted sticker that go past the
-frame's edges are cut off.
+image" (see below), and set its size and "Animation": every built-in image moves (the cats'
+paw beckons, the objects have their own animation), as do animated images and SVGs with moving
+parts (see below); untick it to keep the sticker still. "Tilt" turns it (−180° to 180°) around its
+centre, "Straighten" sets it back upright, and "Mirror" swaps its left and right (upside down is
+mirrored and tilted 180°). Corners of a tilted sticker that go past the frame's edges are cut
+off.
 
 The built-in images are original vector art in [web/nekos/](web/nekos/) (the cats) and
 [web/stickers/](web/stickers/) (the objects), rendered with resvg at the current size. The cats:
@@ -325,28 +327,28 @@ The built-in images are original vector art in [web/nekos/](web/nekos/) (the cat
 | `watercolor` | Soft watercolour washes under an ink sketch |
 | `steampunk` | Bronze cat with goggles, a copper bracer and brass gears |
 
-The objects, each with its own tag (they don't beckon):
+The objects, each with its own tag and animation:
 
-| Image | Look | Tag |
-|---|---|---|
-| `monstera` | Monstera with split leaves in a terracotta pot | `plant` |
-| `cactus` | Smiling cactus in flower, in a striped pot | `plant` |
-| `bonsai` | Little tree in a shallow tray | `plant` |
-| `mug` | Steaming mug of coffee with a heart | `desk` |
-| `books` | A stack of books with an apple on top | `desk` |
-| `globe` | Desk globe on a brass stand (invented landmasses) | `desk` |
-| `lava-lamp` | Purple lava lamp with orange wax | `retro` |
-| `radio` | Retro transistor radio | `retro` |
-| `rubber-duck` | Yellow rubber duck | `fun` |
-| `rocket` | Toy rocket taking off | `fun` |
-| `robot` | Tin toy robot | `fun` |
-| `christmas-tree` | Small decorated Christmas tree with a present | `seasonal` |
-| `snowman` | Snowman with a carrot nose, a top hat and a scarf | `seasonal` |
-| `jack-o-lantern` | Carved pumpkin lit by a candle, for Halloween | `seasonal` |
-| `easter-eggs` | Painted Easter eggs in a basket | `seasonal` |
-| `heart-balloon` | Heart-shaped balloon on a string, for Valentine's Day | `seasonal` |
-| `sandcastle` | Sandcastle with a flag and a seashell, for summer | `seasonal` |
-| `fireworks` | Fireworks bursting in three colours, for New Year | `seasonal` |
+| Image | Look | Animation | Tag |
+|---|---|---|---|
+| `monstera` | Monstera with split leaves in a terracotta pot | Sways, each leaf at its own pace | `plant` |
+| `cactus` | Smiling cactus in flower, in a striped pot | Sways, its flower bobs | `plant` |
+| `bonsai` | Little tree in a shallow tray | Sways, its foliage breathes | `plant` |
+| `mug` | Steaming mug of coffee with a heart | Steam wavers, the heart beats | `desk` |
+| `books` | A stack of books with an apple on top | The apple wobbles | `desk` |
+| `globe` | Desk globe on a brass stand (invented landmasses) | Turns one way, then the other | `desk` |
+| `lava-lamp` | Purple lava lamp with orange wax | The wax rises and sinks | `retro` |
+| `radio` | Retro transistor radio | The speaker pulses, notes float up | `retro` |
+| `rubber-duck` | Yellow rubber duck | Bobs and rocks | `fun` |
+| `rocket` | Toy rocket taking off | The flame flickers, it shakes | `fun` |
+| `robot` | Tin toy robot | Waves hello, its lights blink | `fun` |
+| `christmas-tree` | Small decorated Christmas tree with a present | The baubles twinkle, the star shines | `seasonal` |
+| `snowman` | Snowman with a carrot nose, a top hat and a scarf | Waves, his scarf flutters, snow falls | `seasonal` |
+| `jack-o-lantern` | Carved pumpkin lit by a candle, for Halloween | The candlelight flickers | `seasonal` |
+| `easter-eggs` | Painted Easter eggs in a basket | The eggs wobble | `seasonal` |
+| `heart-balloon` | Heart-shaped balloon on a string, for Valentine's Day | Floats and sways | `seasonal` |
+| `sandcastle` | Sandcastle with a flag and a seashell, for summer | The flag flaps | `seasonal` |
+| `fireworks` | Fireworks bursting in three colours, for New Year | Bursts in turn, sparks twinkle | `seasonal` |
 
 Choosing an image also turns the stickers on. Each image's artwork is served at
 `/stickers/<image>.svg`.
@@ -413,9 +415,17 @@ off, `"tags": {"kuro": ["maneki-neko", "black"]}` sets an image's tags and
 `POST /api/stickers?name=my-cat.png` (the file as the body) adds one at the end and `DELETE /api/stickers/my-cat.png` deletes it. Settings saved by older
 versions (a single maneki-neko under `overlay`) become one sticker.
 
-- The paw only beckons on an SVG with the same "paw rig" as the built-in cats: the raised paw in
-  a group `<g id="paw" transform="rotate(0 X Y)">`, which vcam rotates around (X, Y). Other
-  images don't beckon ("Beckoning paw" is then greyed out).
+- An SVG moves when it has moving parts, like the built-in images: an element with a
+  `data-anim` attribute, whose `transform` attribute (or `opacity`, for `fade`) vcam rewrites in
+  each frame. `rotate A1 A2 CX CY` turns it by A1 to A2 degrees (clockwise) around (CX, CY),
+  `move X1 Y1 X2 Y2` moves it, `scale S1 S2 CX CY` scales it around (CX, CY), `fade O1 O2`
+  changes its opacity. Each value goes smoothly from the first to the second and back once per
+  cycle; add `@0.25` to start a part a quarter of a cycle late, `x2` to make it go twice per
+  cycle. `data-anim-seconds="2"` on the `<svg>` element sets the cycle's length (1.4 s by
+  default). For example `<g data-anim="rotate -5 5 100 200" transform="">` sways a group around
+  (100, 200). The cats' rig, the raised paw in a group `<g id="paw" transform="rotate(0 X Y)">`,
+  also works: the paw beckons. Other SVGs and still images don't move ("Animation" is then
+  greyed out).
 - SVG text isn't drawn (vcam is built without font support): convert text to paths first (in
   Inkscape, Path → Object to Path). Images an SVG links to are looked up next to it.
 

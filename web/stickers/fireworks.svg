@@ -1,10 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 230" width="230" height="230">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 230" width="230" height="230" data-anim-seconds="2">
   <!-- Copyright (C) 2026 Bruno Macherel
        SPDX-License-Identifier: GPL-3.0-or-later -->
-  <!-- Original sticker artwork for vcam: fireworks bursting in three colours. -->
+  <!-- Original sticker artwork for vcam: fireworks bursting in three colours.
+       Animated (data-anim, see src/stickers.rs): each burst grows and fades in turn, sparks
+       twinkle. -->
   <g stroke-linecap="round" stroke-width="6" fill="none">
-    <g>
-      <g opacity="1">
+    <g data-anim="scale 0.35 1 80 84" transform="">
+      <g data-anim="fade 0.2 1" opacity="1">
         <path d="M80 84 m0 -26 v-22 M80 84 m0 26 v22 M80 84 m-26 0 h-22 M80 84 m26 0 h22 M80 84 m18 -18 l15 -15 M80 84 m-18 18 l-15 15 M80 84 m-18 -18 l-15 -15 M80 84 m18 18 l15 15"
               stroke="#3b2a20" stroke-width="10"/>
         <path d="M80 84 m0 -26 v-22 M80 84 m0 26 v22 M80 84 m-26 0 h-22 M80 84 m26 0 h22 M80 84 m18 -18 l15 -15 M80 84 m-18 18 l-15 15 M80 84 m-18 -18 l-15 -15 M80 84 m18 18 l15 15"
@@ -12,8 +14,8 @@
         <circle cx="80" cy="84" r="9" fill="#ffd23f" stroke="#3b2a20" stroke-width="4"/>
       </g>
     </g>
-    <g>
-      <g opacity="1">
+    <g data-anim="scale 0.35 1 162 70 @0.33" transform="">
+      <g data-anim="fade 0.2 1 @0.33" opacity="1">
         <path d="M162 70 m0 -20 v-18 M162 70 m0 20 v18 M162 70 m-20 0 h-18 M162 70 m20 0 h18 M162 70 m14 -14 l12 -12 M162 70 m-14 14 l-12 12 M162 70 m-14 -14 l-12 -12 M162 70 m14 14 l12 12"
               stroke="#3b2a20" stroke-width="10"/>
         <path d="M162 70 m0 -20 v-18 M162 70 m0 20 v18 M162 70 m-20 0 h-18 M162 70 m20 0 h18 M162 70 m14 -14 l12 -12 M162 70 m-14 14 l-12 12 M162 70 m-14 -14 l-12 -12 M162 70 m14 14 l12 12"
@@ -21,8 +23,8 @@
         <circle cx="162" cy="70" r="7" fill="#ff6fae" stroke="#3b2a20" stroke-width="4"/>
       </g>
     </g>
-    <g>
-      <g opacity="1">
+    <g data-anim="scale 0.35 1 140 160 @0.66" transform="">
+      <g data-anim="fade 0.2 1 @0.66" opacity="1">
         <path d="M140 160 m0 -24 v-20 M140 160 m0 24 v20 M140 160 m-24 0 h-20 M140 160 m24 0 h20 M140 160 m17 -17 l14 -14 M140 160 m-17 17 l-14 14 M140 160 m-17 -17 l-14 -14 M140 160 m17 17 l14 14"
               stroke="#3b2a20" stroke-width="10"/>
         <path d="M140 160 m0 -24 v-20 M140 160 m0 24 v20 M140 160 m-24 0 h-20 M140 160 m24 0 h20 M140 160 m17 -17 l14 -14 M140 160 m-17 17 l-14 14 M140 160 m-17 -17 l-14 -14 M140 160 m17 17 l14 14"
@@ -32,6 +34,9 @@
     </g>
     <!-- sparks -->
     <g fill="#fff6c2" stroke="#3b2a20" stroke-width="2.5">
+      <path data-anim="fade 0 1 x2" opacity="0" d="M40 170 l4 -10 l4 10 l10 4 l-10 4 l-4 10 l-4 -10 l-10 -4 Z"/>
+      <path data-anim="fade 0 1 x2 @0.25" opacity="0" d="M200 130 l3 -8 l3 8 l8 3 l-8 3 l-3 8 l-3 -8 l-8 -3 Z"/>
+      <path data-anim="fade 0 1 x2 @0.5" opacity="0" d="M120 22 l3 -8 l3 8 l8 3 l-8 3 l-3 8 l-3 -8 l-8 -3 Z"/>
     </g>
   </g>
 </svg>
