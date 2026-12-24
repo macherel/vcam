@@ -66,6 +66,15 @@ pub struct Sticker {
     #[serde(default)]
     #[schema(example = json!(["maneki-neko"]))]
     pub tags: Vec<String>,
+    /// Tilt: turned clockwise by this many degrees (negative: anticlockwise) around its centre.
+    /// The corners that go past the frame's edges are cut off.
+    #[serde(default)]
+    #[schema(minimum = -180.0, maximum = 180.0, example = 0.0)]
+    pub angle: f32,
+    /// Mirrored, left and right swapped (before it's tilted). Upside down is `flip` with an
+    /// `angle` of 180.
+    #[serde(default)]
+    pub flip: bool,
 }
 
 impl Default for Sticker {
@@ -80,6 +89,8 @@ impl Default for Sticker {
             image: stickers::DEFAULT_IMAGE.into(),
             random: false,
             tags: Vec::new(),
+            angle: 0.0,
+            flip: false,
         }
     }
 }
@@ -164,6 +175,7 @@ impl LegacyOverlay {
                 } else {
                     Vec::new()
                 },
+                ..Sticker::default()
             }],
             disabled: self.disabled,
             tags,
@@ -173,6 +185,7 @@ impl LegacyOverlay {
 }
 
 pub const SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.05..=1.0;
+pub const ANGLE_RANGE: std::ops::RangeInclusive<f32> = -180.0..=180.0;
 
 /// New images for the random stickers: `(sticker id, image)` for each one that found another
 /// image with one of its tags. Each avoids the images the other stickers show, while it can.
@@ -208,6 +221,12 @@ struct Sprite {
     /// Width (even) and height in pixels.
     w: usize,
     h: usize,
+    /// The sticker's box (its size untilted) inside the sprite: its top-left corner (`ox` even)
+    /// and size. The sprite is larger when the sticker is tilted.
+    ox: usize,
+    oy: usize,
+    box_w: usize,
+    box_h: usize,
     /// Premultiplied RGBA, for drawing into an RGB background.
     rgba: Vec<u8>,
     /// Per pixel: premultiplied luma (with the +16 offset scaled by alpha) and alpha.
@@ -230,6 +249,9 @@ struct SpriteKey {
     max_w: usize,
     /// When the user image was last changed, to re-render edits.
     modified: Option<SystemTime>,
+    /// Tilt in tenths of a degree, and mirrored.
+    angle: i32,
+    flip: bool,
 }
 
 /// One sticker's sprites.
@@ -272,7 +294,7 @@ impl Overlay {
         }
         for st in &s.items {
             if let Some((sp, x0, y0)) = self.place(w as usize, h as usize, st) {
-                blend(yuyv, w as usize, x0, y0, sp);
+                blend(yuyv, w as usize, h as usize, x0, y0, sp);
             }
         }
     }
@@ -285,7 +307,7 @@ impl Overlay {
         }
         for st in &s.items {
             if let Some((sp, x0, y0)) = self.place(w as usize, h as usize, st) {
-                blend_rgb(rgb, w as usize, x0, y0, sp);
+                blend_rgb(rgb, w as usize, h as usize, x0, y0, sp);
             }
         }
     }
@@ -307,8 +329,9 @@ impl Overlay {
         s.enabled && !s.items.is_empty()
     }
 
-    /// A sticker's current sprite and its top-left corner, if it's rendered.
-    fn place(&mut self, w: usize, h: usize, s: &Sticker) -> Option<(&Sprite, usize, usize)> {
+    /// A sticker's current sprite and its top-left corner (outside the frame when a tilted
+    /// sticker's corners go past its edges), if it's rendered.
+    fn place(&mut self, w: usize, h: usize, s: &Sticker) -> Option<(&Sprite, isize, isize)> {
         if s.image.is_empty() || w < 2 || h < 1 {
             return None;
         }
@@ -320,6 +343,8 @@ impl Overlay {
             h: sprite_h,
             max_w: w & !1,
             modified: layer.modified(&self.library, &s.image),
+            angle: (s.angle.clamp(*ANGLE_RANGE.start(), *ANGLE_RANGE.end()) * 10.0).round() as i32,
+            flip: s.flip,
         };
         layer.update_sprites(&self.library, wanted);
         if layer.sprites.is_empty() {
@@ -343,13 +368,18 @@ impl Overlay {
             0
         };
         let sp = &layer.sprites[frame];
-        if sp.w > w || sp.h > h {
+        if sp.box_w > w || sp.box_h > h {
             return None; // rendered for a larger frame than the current one
         }
-        // Top-left corner, kept inside the frame; x even so pixel pairs line up with YUYV.
-        let x0 = ((s.x.clamp(0.0, 1.0) * w as f32) as usize).min(w - sp.w) & !1;
-        let y0 = ((s.y.clamp(0.0, 1.0) * h as f32) as usize).min(h - sp.h);
-        Some((sp, x0, y0))
+        // The box's top-left corner, kept inside the frame; x even so pixel pairs line up with
+        // YUYV (the sprite's margin `ox` is even too).
+        let x0 = ((s.x.clamp(0.0, 1.0) * w as f32) as usize).min(w - sp.box_w) & !1;
+        let y0 = ((s.y.clamp(0.0, 1.0) * h as f32) as usize).min(h - sp.box_h);
+        Some((
+            sp,
+            x0 as isize - sp.ox as isize,
+            y0 as isize - sp.oy as isize,
+        ))
     }
 
     /// Test helper: draws until every sticker's sprites are ready (renders are asynchronous).
@@ -456,14 +486,14 @@ fn render(library: &Library, key: &SpriteKey) -> Result<Vec<Sprite>, String> {
                     let tree = usvg::Tree::from_str(&svg, &opts).map_err(|e| e.to_string())?;
                     let size = tree.size();
                     let (w, h) = sprite_size(size.width() / size.height(), key.h, key.max_w);
-                    Ok(rasterize(&tree, w, h))
+                    Ok(finish(&rasterize(&tree, w, h), w, h, key))
                 })
                 .collect()
         }
         Art::Raster(img) => {
             let aspect = img.width() as f32 / img.height() as f32;
             let (w, h) = sprite_size(aspect, key.h, key.max_w);
-            Ok(vec![raster_sprite(img, w, h)])
+            Ok(vec![finish(&raster_pixels(img, w, h), w, h, key)])
         }
         Art::Animated(frames) => {
             let first = &frames[0].0;
@@ -473,14 +503,110 @@ fn render(library: &Library, key: &SpriteKey) -> Result<Vec<Sprite>, String> {
                 .iter()
                 .map(|(img, delay)| Sprite {
                     delay: *delay,
-                    ..raster_sprite(img, w, h)
+                    ..finish(&raster_pixels(img, w, h), w, h, key)
                 })
                 .collect())
         }
     }
 }
 
-fn rasterize(tree: &usvg::Tree, w: usize, h: usize) -> Sprite {
+/// Mirrors and tilts premultiplied RGBA pixels of `w x h` as `key` says, and makes a sprite.
+fn finish(px: &[u8], w: usize, h: usize, key: &SpriteKey) -> Sprite {
+    let t = turn(px, w, h, key.angle as f32 / 10.0, key.flip);
+    Sprite {
+        ox: t.ox,
+        oy: t.oy,
+        box_w: w,
+        box_h: h,
+        ..sprite(&t.px, t.w, t.h)
+    }
+}
+
+/// Pixels turned by [`turn`], and where the original box sits in them.
+struct Turned {
+    px: Vec<u8>,
+    w: usize,
+    h: usize,
+    ox: usize,
+    oy: usize,
+}
+
+/// Mirrors (`flip`), then turns clockwise by `degrees` around their centre, premultiplied RGBA
+/// pixels of `w x h` (`w` even), into a canvas that holds all of them, centred on the same point
+/// and with an even left margin (so the canvas' width stays even and YUYV pairs line up).
+fn turn(px: &[u8], w: usize, h: usize, degrees: f32, flip: bool) -> Turned {
+    let degrees = degrees.rem_euclid(360.0);
+    if degrees == 0.0 && !flip {
+        return Turned {
+            px: px.to_vec(),
+            w,
+            h,
+            ox: 0,
+            oy: 0,
+        };
+    }
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    // The turned box's bounding box (a hair less, so 90° doesn't add a margin from rounding).
+    let need_w = (w as f32 * cos.abs() + h as f32 * sin.abs() - 0.01).ceil() as usize;
+    let need_h = (w as f32 * sin.abs() + h as f32 * cos.abs() - 0.01).ceil() as usize;
+    let ox = need_w.saturating_sub(w).div_ceil(4) * 2;
+    let oy = need_h.saturating_sub(h).div_ceil(2);
+    let (nw, nh) = (w + 2 * ox, h + 2 * oy);
+    let (half_w, half_h) = (w as f32 / 2.0, h as f32 / 2.0);
+    let mut out = vec![0u8; nw * nh * 4];
+    for dy in 0..nh {
+        for dx in 0..nw {
+            // Back from the canvas to the picture: turn the other way (y points down, so this is
+            // anticlockwise on screen), then undo the mirror.
+            let (x, y) = (
+                dx as f32 + 0.5 - nw as f32 / 2.0,
+                dy as f32 + 0.5 - nh as f32 / 2.0,
+            );
+            let mut sx = x * cos + y * sin + half_w;
+            let sy = -x * sin + y * cos + half_h;
+            if flip {
+                sx = w as f32 - sx;
+            }
+            let o = (dy * nw + dx) * 4;
+            sample(px, w, h, sx - 0.5, sy - 0.5, &mut out[o..o + 4]);
+        }
+    }
+    Turned {
+        px: out,
+        w: nw,
+        h: nh,
+        ox,
+        oy,
+    }
+}
+
+/// Bilinear sample of premultiplied RGBA at pixel coordinates (`x`, `y`): transparent outside.
+fn sample(px: &[u8], w: usize, h: usize, x: f32, y: f32, out: &mut [u8]) {
+    let (x0, y0) = (x.floor(), y.floor());
+    let (tx, ty) = (x - x0, y - y0);
+    let (x0, y0) = (x0 as isize, y0 as isize);
+    let mut acc = [0f32; 4];
+    for (xi, yi, wt) in [
+        (x0, y0, (1.0 - tx) * (1.0 - ty)),
+        (x0 + 1, y0, tx * (1.0 - ty)),
+        (x0, y0 + 1, (1.0 - tx) * ty),
+        (x0 + 1, y0 + 1, tx * ty),
+    ] {
+        if wt <= 0.0 || xi < 0 || yi < 0 || xi as usize >= w || yi as usize >= h {
+            continue;
+        }
+        let i = (yi as usize * w + xi as usize) * 4;
+        for c in 0..4 {
+            acc[c] += px[i + c] as f32 * wt;
+        }
+    }
+    for c in 0..4 {
+        out[c] = (acc[c] + 0.5).min(255.0) as u8;
+    }
+}
+
+/// Renders an SVG tree to premultiplied RGBA pixels of `w x h`.
+fn rasterize(tree: &usvg::Tree, w: usize, h: usize) -> Vec<u8> {
     let mut pixmap = tiny_skia::Pixmap::new(w as u32, h as u32).expect("non-zero size");
     let size = tree.size();
     let scale = (w as f32 / size.width()).min(h as f32 / size.height());
@@ -489,11 +615,12 @@ fn rasterize(tree: &usvg::Tree, w: usize, h: usize) -> Sprite {
         tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
-    sprite(pixmap.data(), w, h)
+    pixmap.take()
 }
 
-/// Scales a bitmap to exactly `w x h` (its proportions are already kept by the caller).
-fn raster_sprite(img: &image::RgbaImage, w: usize, h: usize) -> Sprite {
+/// Scales a bitmap to exactly `w x h` (its proportions are already kept by the caller), as
+/// premultiplied RGBA.
+fn raster_pixels(img: &image::RgbaImage, w: usize, h: usize) -> Vec<u8> {
     let src = ImageRef::new(img.width(), img.height(), img.as_raw(), PixelType::U8x4)
         .expect("RgbaImage buffer matches its size");
     let mut dst = Image::new(w as u32, h as u32, PixelType::U8x4);
@@ -508,7 +635,7 @@ fn raster_sprite(img: &image::RgbaImage, w: usize, h: usize) -> Sprite {
             *c = ((*c as u32 * a + 127) / 255) as u8;
         }
     }
-    sprite(&px, w, h)
+    px
 }
 
 /// Builds a sprite from premultiplied RGBA pixels.
@@ -540,6 +667,10 @@ fn sprite(px: &[u8], w: usize, h: usize) -> Sprite {
     Sprite {
         w,
         h,
+        ox: 0,
+        oy: 0,
+        box_w: w,
+        box_h: h,
         rgba: px.to_vec(),
         y,
         a,
@@ -550,14 +681,34 @@ fn sprite(px: &[u8], w: usize, h: usize) -> Sprite {
     }
 }
 
-/// `dst = sprite + dst * (1 - alpha)` over the sprite's rectangle, in RGB24.
-fn blend_rgb(rgb: &mut [u8], frame_w: usize, x0: usize, y0: usize, sp: &Sprite) {
-    for row in 0..sp.h {
-        let line = ((y0 + row) * frame_w + x0) * 3;
-        let Some(dst) = rgb.get_mut(line..line + sp.w * 3) else {
+/// The part of a sprite at (`x0`, `y0`) inside a `frame_w x frame_h` frame: its rows, and its
+/// columns `c0..c1` (both even when `x0`, `frame_w` and the sprite's width are).
+fn visible(
+    frame_w: usize,
+    frame_h: usize,
+    x0: isize,
+    y0: isize,
+    sp: &Sprite,
+) -> (std::ops::Range<usize>, usize, usize) {
+    let clip = |start: isize, len: usize, frame: usize| {
+        let from = (-start).clamp(0, len as isize) as usize;
+        let to = (frame as isize - start).clamp(from as isize, len as isize) as usize;
+        from..to
+    };
+    let cols = clip(x0, sp.w, frame_w);
+    (clip(y0, sp.h, frame_h), cols.start, cols.end)
+}
+
+/// `dst = sprite + dst * (1 - alpha)` over the sprite's rectangle (what's inside the frame), in
+/// RGB24.
+fn blend_rgb(rgb: &mut [u8], frame_w: usize, frame_h: usize, x0: isize, y0: isize, sp: &Sprite) {
+    let (rows, c0, c1) = visible(frame_w, frame_h, x0, y0, sp);
+    for row in rows {
+        let line = (((y0 + row as isize) as usize) * frame_w + (x0 + c0 as isize) as usize) * 3;
+        let Some(dst) = rgb.get_mut(line..line + (c1 - c0) * 3) else {
             return;
         };
-        let src = &sp.rgba[row * sp.w * 4..(row + 1) * sp.w * 4];
+        let src = &sp.rgba[(row * sp.w + c0) * 4..(row * sp.w + c1) * 4];
         for (d, s) in dst
             .as_chunks_mut::<3>()
             .0
@@ -575,19 +726,21 @@ fn blend_rgb(rgb: &mut [u8], frame_w: usize, x0: usize, y0: usize, sp: &Sprite) 
     }
 }
 
-/// `dst = sprite + dst * (1 - alpha)` over the sprite's rectangle, in YUYV.
-fn blend(yuyv: &mut [u8], frame_w: usize, x0: usize, y0: usize, sp: &Sprite) {
+/// `dst = sprite + dst * (1 - alpha)` over the sprite's rectangle (what's inside the frame), in
+/// YUYV. `x0` is even.
+fn blend(yuyv: &mut [u8], frame_w: usize, frame_h: usize, x0: isize, y0: isize, sp: &Sprite) {
     let over = |src: u8, dst: u8, alpha: u8| -> u8 {
         (src as u32 + (dst as u32 * (255 - alpha as u32) + 127) / 255).min(255) as u8
     };
-    for row in 0..sp.h {
-        let line = (y0 + row) * frame_w * 2 + x0 * 2;
-        let Some(dst) = yuyv.get_mut(line..line + sp.w * 2) else {
+    let (rows, c0, c1) = visible(frame_w, frame_h, x0, y0, sp);
+    for row in rows {
+        let line = ((y0 + row as isize) as usize * frame_w + (x0 + c0 as isize) as usize) * 2;
+        let Some(dst) = yuyv.get_mut(line..line + (c1 - c0) * 2) else {
             return;
         };
         for (pair, d) in dst.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let i = row * sp.w + pair * 2;
-            let j = row * (sp.w / 2) + pair;
+            let i = row * sp.w + c0 + pair * 2;
+            let j = row * (sp.w / 2) + c0 / 2 + pair;
             if sp.a2[j] == 0 && sp.a[i] == 0 && sp.a[i + 1] == 0 {
                 continue; // fully transparent pair
             }
@@ -698,7 +851,107 @@ mod tests {
             h,
             max_w: 1000,
             modified: None,
+            angle: 0,
+            flip: false,
         }
+    }
+
+    /// Premultiplied RGBA pixels of `w x h`: opaque red on the left half, transparent on the
+    /// right.
+    fn half_red(w: usize, h: usize) -> Vec<u8> {
+        (0..w * h)
+            .flat_map(|i| {
+                if i % w < w / 2 {
+                    [255, 0, 0, 255]
+                } else {
+                    [0; 4]
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn mirrored_and_tilted_pixels() {
+        let (w, h) = (8, 4);
+        let px = half_red(w, h);
+        let alpha = |t: &Turned, x: usize, y: usize| t.px[(y * t.w + x) * 4 + 3];
+        // Nothing to do.
+        let same = turn(&px, w, h, 0.0, false);
+        assert_eq!((same.w, same.h, same.ox, same.oy), (w, h, 0, 0));
+        assert_eq!(same.px, px);
+        // Mirrored: the red half is now on the right, exactly.
+        let m = turn(&px, w, h, 0.0, true);
+        assert_eq!((m.w, m.h, m.ox, m.oy), (w, h, 0, 0));
+        assert!((0..h).all(|y| alpha(&m, 0, y) == 0 && alpha(&m, w - 1, y) == 255));
+        // A full turn is no turn.
+        assert_eq!(turn(&px, w, h, 360.0, false).px, px);
+        // Upside down (180°): left and right swap too, the size stays.
+        let u = turn(&px, w, h, 180.0, false);
+        assert_eq!((u.w, u.h), (w, h));
+        assert_eq!(u.px, m.px);
+        // A quarter turn clockwise: the 8x4 box stands up, in a canvas that holds it, with an
+        // even left margin; the red (left) half ends up at the top.
+        let q = turn(&px, w, h, 90.0, false);
+        assert!(
+            q.w >= h && q.h >= w && q.w.is_multiple_of(2) && q.ox.is_multiple_of(2),
+            "{}x{}",
+            q.w,
+            q.h
+        );
+        assert_eq!((q.w - w, q.h - h), (2 * q.ox, 2 * q.oy));
+        let (cx, top, bottom) = (q.w / 2, q.h / 2 - w / 2, q.h / 2 + w / 2 - 1);
+        assert_eq!(alpha(&q, cx, top), 255);
+        assert_eq!(alpha(&q, cx, bottom), 0);
+        // Anticlockwise: the other way round.
+        let a = turn(&px, w, h, -90.0, false);
+        assert_eq!(alpha(&a, cx, top), 0);
+        assert_eq!(alpha(&a, cx, bottom), 255);
+        // Tilted a little: a bit larger, with transparent corners.
+        let t = turn(&px, w, h, 20.0, false);
+        assert!(t.w > w && t.h > h);
+        assert_eq!(alpha(&t, 0, 0), 0);
+    }
+
+    #[test]
+    fn tilted_stickers_are_cut_at_the_frame_edges() {
+        let (w, h) = (320, 180);
+        let lib = Library::new(None);
+        let mut overlay = Overlay::new(lib);
+        // In the top-left corner, tilted: its corners go past the frame and are cut off, the
+        // rest is drawn, in YUYV and in RGB.
+        let tilted = on(vec![Sticker {
+            x: 0.0,
+            y: 0.0,
+            size: 0.6,
+            angle: 30.0,
+            wave: false,
+            ..Sticker::default()
+        }]);
+        let mut frame = grey_frame(w, h);
+        overlay.draw_ready(&mut frame, w as u32, h as u32, &tilted);
+        assert_ne!(frame, grey_frame(w, h));
+        let (sp, x0, y0) = overlay.place(w, h, &tilted.items[0]).unwrap();
+        assert!(x0 < 0 && y0 < 0 && x0 % 2 == 0, "({x0}, {y0})");
+        assert_eq!(
+            (sp.box_w, sp.box_h),
+            (((108.0 * 230.0 / 250.0) as usize) & !1, 108)
+        );
+        let mut rgb = vec![128u8; w * h * 3];
+        overlay.draw_rgb(&mut rgb, w as u32, h as u32, &tilted);
+        assert!(rgb.iter().any(|&c| c != 128));
+        // In the bottom-right corner too.
+        let corner = on(vec![Sticker {
+            x: 1.0,
+            y: 1.0,
+            angle: -45.0,
+            flip: true,
+            ..tilted.items[0].clone()
+        }]);
+        let mut frame = grey_frame(w, h);
+        overlay.draw_ready(&mut frame, w as u32, h as u32, &corner);
+        assert_ne!(frame, grey_frame(w, h));
+        let (sp, x0, y0) = overlay.place(w, h, &corner.items[0]).unwrap();
+        assert!(x0 + sp.w as isize > w as isize && y0 + sp.h as isize > h as isize);
     }
 
     #[test]
@@ -943,6 +1196,8 @@ mod tests {
                 image: "kuro".into(),
                 random: true,
                 tags: vec![stickers::DEFAULT_TAG.into()],
+                angle: 0.0,
+                flip: false,
             }]
         );
         assert_eq!(s.disabled, ["spooky"]);

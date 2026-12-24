@@ -17,6 +17,15 @@
   position: absolute; right: -8px; bottom: -8px; width: 16px; height: 16px; border-radius: 50%;
   background: #fff; border: 2px solid var(--accent); cursor: nwse-resize; touch-action: none;
 }
+/* The round handle on the top edge: drag it to tilt the sticker */
+.sticker-box .turner { display: none; }
+.sticker-box.selected .turner, .sticker-box:hover .turner { display: block; }
+.sticker-box .turner {
+  position: absolute; left: 50%; top: -8px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%;
+  background: var(--accent); border: 2px solid #fff; cursor: grab; touch-action: none;
+}
+.sticker-box.active .turner { cursor: grabbing; }
+.sticker-turn-row { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
 /* Each sticker's box in the preview: a gear to set it up, a cross to remove it */
 .sticker-box .box-tools {
   position: absolute; top: 4px; right: 4px; display: none; gap: 4px; z-index: 1;

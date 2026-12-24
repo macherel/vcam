@@ -66,11 +66,16 @@ export default {
   "Only the built-in cats and SVGs with a paw rig can beckon": "Seuls les chats inclus et les SVG avec une patte articulée peuvent saluer",
   "Size": "Taille",
   "{n}% of the height": "{n} % de la hauteur",
+  "Tilt": "Inclinaison",
+  "{n}°": "{n}°",
+  "Mirror": "Miroir",
+  "Straighten": "Redresser",
+  "Drag to tilt (Shift: by 15°)": "Faire glisser pour incliner (Maj : par pas de 15°)",
   "Remove this sticker": "Supprimer ce sticker",
   "Set up this sticker": "Configurer ce sticker",
   "random": "aléatoire",
-  "{what}: drag to move, drag the corner to resize, or use the arrow keys (Shift+arrows to resize); Enter sets it up, Delete removes it":
-    "{what} : faire glisser pour déplacer, glisser le coin pour redimensionner, ou utiliser les flèches (Maj+flèches pour redimensionner) ; Entrée le configure, Suppr le supprime",
+  "{what}: drag to move, drag the corner to resize, drag the round handle to tilt, or use the arrow keys (Shift+arrows to resize), R to tilt (Shift+R the other way) and M to mirror; Enter sets it up, Delete removes it":
+    "{what} : faire glisser pour déplacer, glisser le coin pour redimensionner, glisser la poignée ronde pour incliner, ou utiliser les flèches (Maj+flèches pour redimensionner), R pour incliner (Maj+R dans l'autre sens) et M pour mettre en miroir ; Entrée le configure, Suppr le supprime",
   "Set up {what}": "Configurer {what}",
   "Remove {what}": "Supprimer {what}",
   "Close": "Fermer",

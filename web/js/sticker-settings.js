@@ -150,6 +150,16 @@ export function renderStickerConfig() {
     : tr("Only the built-in cats and SVGs with a paw rig can beckon");
   if (!dragging) $("sticker-size").value = st.size;
   $("sticker-size-value").textContent = tr("{n}% of the height", { n: Math.round($("sticker-size").value * 100) });
+  showStickerAngle(st);
+  $("sticker-flip").checked = !!st.flip;
+}
+
+/// The tilt slider and its value (left alone while it's being dragged).
+export function showStickerAngle(st) {
+  const a = st.angle || 0;
+  if (!dragging) $("sticker-angle").value = a;
+  $("sticker-angle-value").textContent = tr("{n}°", { n: Math.round(a) });
+  $("sticker-straighten").disabled = !a;
 }
 
 /// Makes the sticker show one chosen image, or random images among some tags.
@@ -234,6 +244,27 @@ $("sticker-wave").addEventListener("change", (e) => updateStickers({ [configurin
     if (st) sendSticker(st, true);
   });
 })();
+(() => {
+  let timer;
+  const el = $("sticker-angle");
+  el.addEventListener("input", () => {
+    const st = stickerOf(configuring);
+    if (!st) return;
+    setDragging(true);
+    st.angle = parseFloat(el.value);
+    placeStickerBoxes();
+    showStickerAngle(st);
+    clearTimeout(timer);
+    timer = setTimeout(() => sendSticker(st, false), 60);
+  });
+  el.addEventListener("change", () => {
+    setDragging(false);
+    const st = stickerOf(configuring);
+    if (st) sendSticker(st, true);
+  });
+})();
+$("sticker-straighten").addEventListener("click", () => updateStickers({ [configuring]: { angle: 0 } }));
+$("sticker-flip").addEventListener("change", (e) => updateStickers({ [configuring]: { flip: e.target.checked } }));
 $("sticker-config-remove").addEventListener("click", () => removeSticker(configuring));
 $("sticker-config-close").addEventListener("click", () => stickerDialog.close());
 stickerDialog.addEventListener("click", (e) => { if (e.target === stickerDialog) stickerDialog.close(); });

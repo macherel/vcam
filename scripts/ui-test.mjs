@@ -169,6 +169,29 @@ try {
   await shot("preview-after-drag", ".preview", 0);
   check(Math.abs(box2.w / box2.h - 0.92) < 0.03, "drag box keeps the cat's proportions");
 
+  // 6b. Tilt it with the round handle (from the top to the right: a quarter turn), then with R,
+  // and mirror it with M; the box turns with it.
+  const turner = await rect(boxSel + " .turner");
+  const centre = { x: box2.x + box2.w / 2, y: box2.y + box2.h / 2 };
+  await drag({ x: turner.x + turner.w / 2, y: turner.y + turner.h / 2 }, { x: centre.x + 120, y: centre.y + 1 });
+  await sleep(800);
+  const turned = (await stickers()).items[0];
+  check(turned.angle === 90, `dragging the round handle tilts the sticker, held straight near 90° (angle ${turned.angle})`);
+  check(Math.abs(turned.x - resized.x) < 1e-3 && Math.abs(turned.size - resized.size) < 1e-3, "tilting doesn't move or resize it");
+  check((await evaluate(`document.querySelector('${boxSel}').style.transform`)) === "rotate(90deg)", "the box turns with it");
+  await key("r", "KeyR");
+  await sleep(500);
+  check((await stickers()).items[0].angle === 95, "R tilts it 5° more");
+  await key("m", "KeyM");
+  await sleep(500);
+  check((await stickers()).items[0].flip === true, "M mirrors it");
+  check(await evaluate(`document.querySelector('${boxSel}').classList.contains("flipped")`), "the box knows it's mirrored");
+  await shot("preview-tilted", ".preview", 0);
+  await api("/api/config", { method: "PATCH", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ stickers: { update: [{ id: 1, angle: 0, flip: false }] } }) });
+  await send("Page.reload");
+  await sleep(2500);
+
   // 7. Live preview switch: off stops preview requests (so the page doesn't keep the camera on),
   // the cat can still be placed, the choice survives a reload, on resumes the preview.
   await evaluate(`(() => { window.__previews = 0; const f = window.fetch;
@@ -181,7 +204,7 @@ try {
   check(!(await evaluate(`document.getElementById("preview").hasAttribute("src")`)), "preview off: no frame shown");
   check((await evaluate(`document.getElementById("preview-overlay").textContent`)).includes("Preview off"), "preview off: says so");
   const offBox = await rect(boxSel);
-  check(offBox.w > 10 && (await evaluate(`getComputedStyle(document.querySelector('${boxSel}')).backgroundImage`)).includes("/stickers/"), "preview off: the sticker's box shows its image");
+  check(offBox.w > 10 && (await evaluate(`getComputedStyle(document.querySelector('${boxSel}'), "::before").backgroundImage`)).includes("/stickers/"), "preview off: the sticker's box shows its image");
   const beforeOff = (await stickers()).items[0];
   await drag({ x: offBox.x + offBox.w / 2, y: offBox.y + offBox.h / 2 }, { x: offBox.x + offBox.w / 2 + 120, y: offBox.y + offBox.h / 2 + 40 });
   await sleep(800);

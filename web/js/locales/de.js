@@ -66,11 +66,16 @@ export default {
   "Only the built-in cats and SVGs with a paw rig can beckon": "Nur die mitgelieferten Katzen und SVGs mit beweglicher Pfote können winken",
   "Size": "Größe",
   "{n}% of the height": "{n} % der Höhe",
+  "Tilt": "Neigung",
+  "{n}°": "{n}°",
+  "Mirror": "Spiegeln",
+  "Straighten": "Gerade stellen",
+  "Drag to tilt (Shift: by 15°)": "Ziehen zum Neigen (Umschalt: in 15°-Schritten)",
   "Remove this sticker": "Diesen Sticker entfernen",
   "Set up this sticker": "Diesen Sticker einrichten",
   "random": "zufällig",
-  "{what}: drag to move, drag the corner to resize, or use the arrow keys (Shift+arrows to resize); Enter sets it up, Delete removes it":
-    "{what}: ziehen zum Verschieben, Ecke ziehen zum Ändern der Größe, oder Pfeiltasten (Umschalt+Pfeile für die Größe); Eingabe richtet ihn ein, Entf entfernt ihn",
+  "{what}: drag to move, drag the corner to resize, drag the round handle to tilt, or use the arrow keys (Shift+arrows to resize), R to tilt (Shift+R the other way) and M to mirror; Enter sets it up, Delete removes it":
+    "{what}: ziehen zum Verschieben, Ecke ziehen zum Ändern der Größe, runden Griff ziehen zum Neigen, oder Pfeiltasten (Umschalt+Pfeile für die Größe), R zum Neigen (Umschalt+R in die andere Richtung) und M zum Spiegeln; Eingabe richtet ihn ein, Entf entfernt ihn",
   "Set up {what}": "{what} einrichten",
   "Remove {what}": "{what} entfernen",
   "Close": "Schließen",

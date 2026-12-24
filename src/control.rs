@@ -22,7 +22,7 @@ use crate::decorations::{self, DecorationSettings};
 use crate::favorites::{Arrangement, Favorites};
 use crate::i18n::Language;
 use crate::live::{LiveBackground, LiveStatus};
-use crate::overlay::{MAX_STICKERS, SIZE_RANGE, Sticker, StickerSettings};
+use crate::overlay::{ANGLE_RANGE, MAX_STICKERS, SIZE_RANGE, Sticker, StickerSettings};
 use crate::persist::Store;
 use crate::stickers::{self, Library};
 
@@ -424,6 +424,11 @@ pub struct StickerPatch {
     pub random: Option<bool>,
     /// For a random sticker: the tags its images are picked among.
     pub tags: Option<Vec<String>>,
+    /// Tilt, in degrees clockwise.
+    #[schema(minimum = -180.0, maximum = 180.0)]
+    pub angle: Option<f32>,
+    /// Mirrored.
+    pub flip: Option<bool>,
 }
 
 /// Checks a sticker's values and normalizes its tags.
@@ -440,6 +445,13 @@ pub fn check_sticker(st: &mut Sticker) -> Result<(), PatchError> {
             "stickers: size must be between {} and {}",
             SIZE_RANGE.start(),
             SIZE_RANGE.end()
+        )));
+    }
+    if !ANGLE_RANGE.contains(&st.angle) {
+        return Err(PatchError::Invalid(format!(
+            "stickers: angle must be between {} and {}",
+            ANGLE_RANGE.start(),
+            ANGLE_RANGE.end()
         )));
     }
     if st.image.len() > 255 {
@@ -613,6 +625,8 @@ impl Settings {
                 new.size = u.size.unwrap_or(new.size);
                 new.wave = u.wave.unwrap_or(new.wave);
                 new.random = u.random.unwrap_or(new.random);
+                new.angle = u.angle.unwrap_or(new.angle);
+                new.flip = u.flip.unwrap_or(new.flip);
                 if let Some(image) = &u.image {
                     new.image = image.clone();
                 }
@@ -1443,6 +1457,39 @@ pub(crate) mod tests {
             ),
             Err(PatchError::Conflict(_))
         ));
+        // Tilted and mirrored; the angle stays between -180 and 180.
+        let s = s
+            .patched(
+                &update(StickerPatch {
+                    id: 2,
+                    angle: Some(-12.5),
+                    flip: Some(true),
+                    ..Default::default()
+                }),
+                ALL,
+            )
+            .unwrap();
+        let st = &s.stickers.items[1];
+        assert_eq!((st.angle, st.flip, st.x), (-12.5, true, 0.1));
+        for angle in [181.0, -180.5, f32::NAN] {
+            assert!(matches!(
+                s.patched(
+                    &update(StickerPatch {
+                        id: 2,
+                        angle: Some(angle),
+                        ..Default::default()
+                    }),
+                    ALL
+                ),
+                Err(PatchError::Invalid(_))
+            ));
+        }
+        // Stickers saved before they could be tilted are straight.
+        let old: Sticker = serde_json::from_str(
+            r#"{"id": 3, "x": 0.1, "y": 0.2, "size": 0.3, "wave": true, "image": "kuro"}"#,
+        )
+        .unwrap();
+        assert_eq!((old.angle, old.flip), (0.0, false));
         // Disabled images and tags.
         let s = s
             .patched(

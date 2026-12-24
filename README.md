@@ -292,15 +292,20 @@ lucky cats, and eighteen objects: plants, things for the desk, toys, seasonal on
 own images, as many as you like at once. Turn them on under "Stickers" in the web
 UI and add some with "+" (after On/Off), which opens the new sticker's settings. Each one is then
 handled in the preview: drag
-it to move it, or drag its corner handle to resize it (arrow keys, Shift+arrows to resize, also
-work). Hovering it shows a gear, which opens its settings, and a "×", which removes it (Enter and
+it to move it, drag its corner handle to resize it, or drag the round handle on its top edge to
+tilt it (Shift: by 15°; it holds straight within 3° of upright, sideways or upside down). The
+keyboard works too: arrow keys move it, Shift+arrows resize it, R tilts it 5° clockwise
+(Shift+R the other way) and M mirrors it. Hovering it shows a gear, which opens its settings, and a "×", which removes it (Enter and
 Delete on a focused sticker do the same). They're part of the background: you're composited in front of them, so
 they disappear behind you when you lean over them. In passthrough mode there's no segmentation,
 so they're drawn on top. Their positions and sizes are relative to the frame, so they stay right
 when the resolution changes.
 
 A sticker's settings choose what it shows, "One image" (picked in the list of images) or "Random
-image" (see below), and set its size and "Beckoning paw" (the cat's paw waves).
+image" (see below), and set its size and "Beckoning paw" (the cat's paw waves). "Tilt" turns it
+(−180° to 180°) around its centre, "Straighten" sets it back upright, and "Mirror" swaps its left
+and right (upside down is mirrored and tilted 180°). Corners of a tilted sticker that go past the
+frame's edges are cut off.
 
 The built-in images are original vector art in [web/nekos/](web/nekos/) (the cats) and
 [web/stickers/](web/stickers/) (the objects), rendered with resvg at the current size. The cats:
@@ -394,11 +399,13 @@ seconds.
 {"stickers": {"enabled": true, "items": [
   {"id": 1, "x": 0.76, "y": 0.62, "size": 0.34, "wave": true, "image": "kuro"},
   {"id": 2, "x": 0.05, "y": 0.1, "size": 0.3, "wave": true, "image": "kin", "random": true,
-   "tags": ["maneki-neko"]}]}}
+   "tags": ["maneki-neko"], "angle": -15, "flip": true}]}}
 ```
 
 `items` replaces the whole list; x and y are the top-left corner and size is the height, all as
-fractions of the frame; `image` is a built-in name or the file name of your image. To change some
+fractions of the frame (of the sticker untilted); `angle` tilts it clockwise in degrees (−180 to
+180, 0 by default) and `flip` mirrors it; `image` is a built-in name or the file name of your
+image. To change some
 stickers only, send `"update": [{"id": 2, "x": 0.4}]`. `"disabled": ["spooky"]` switches images
 off, `"tags": {"kuro": ["maneki-neko", "black"]}` sets an image's tags and
 `"order": ["kuro", "my-cat.png"]` puts these images first, in that order (the others follow).
