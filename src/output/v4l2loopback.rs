@@ -184,9 +184,19 @@ impl VirtualCamera for VirtualCam {
                     Some(i) => i,
                     None => {
                         let mut buf = sys::Buffer::new(0);
-                        sys::ioctl(&self.fd, sys::VIDIOC_DQBUF, &mut buf)
-                            .context("VIDIOC_DQBUF")?;
-                        buf.index
+                        match sys::ioctl(&self.fd, sys::VIDIOC_DQBUF, &mut buf) {
+                            Ok(_) => buf.index,
+                            // v4l2loopback's answer when its output queue is empty: some builds
+                            // (seen with 0.15.3 in Ubuntu's 7.0 kernel) forget the queued buffers
+                            // when an app requests its own (REQBUFS). The driver holds none
+                            // then, so all of them are free again.
+                            Err(e) if e.raw_os_error() == Some(libc::EFAULT) => {
+                                log::debug!("the driver forgot the queued buffers: reusing them");
+                                self.free = (0..self.buffers.len() as u32).collect();
+                                self.free.pop().context("no output buffers")?
+                            }
+                            Err(e) => return Err(e).context("VIDIOC_DQBUF"),
+                        }
                     }
                 };
                 self.current = Some(i);
@@ -440,5 +450,50 @@ mod sys {
     pub fn cstr(b: &[u8]) -> String {
         let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
         String::from_utf8_lossy(&b[..end]).into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An app that starts reading must not stop the virtual camera: some v4l2loopback builds
+    /// forget the queued buffers when it requests its own, and the next VIDIOC_DQBUF fails with
+    /// EFAULT. Needs a v4l2loopback device that nothing else uses:
+    /// `VCAM_TEST_OUTPUT=/dev/video10 cargo test survives_new_readers -- --ignored`
+    #[test]
+    #[ignore]
+    fn survives_new_readers() -> Result<()> {
+        const BUF_TYPE_VIDEO_CAPTURE: u32 = 1;
+
+        let device = std::env::var("VCAM_TEST_OUTPUT").expect("set VCAM_TEST_OUTPUT");
+        let mut cam = VirtualCam::open(Path::new(&device), 640, 480, 30)?;
+        // More frames than there are buffers, so that some must come back from the driver.
+        let mut send_frames = |when: &str| -> Result<()> {
+            for _ in 0..2 * NUM_BUFFERS {
+                cam.next_frame().with_context(|| when.to_string())?.fill(0);
+                cam.submit().with_context(|| when.to_string())?;
+            }
+            Ok(())
+        };
+        send_frames("without a reader")?;
+        for reader in 1..=2 {
+            let app: OwnedFd = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .open(&device)?
+                .into();
+            let mut req = sys::RequestBuffers {
+                count: 4,
+                type_: BUF_TYPE_VIDEO_CAPTURE,
+                memory: sys::MEMORY_MMAP,
+                ..unsafe { mem::zeroed() }
+            };
+            sys::ioctl(&app, sys::VIDIOC_REQBUFS, &mut req).context("the reader's REQBUFS")?;
+            send_frames(&format!("after reader {reader} requested its buffers"))?;
+            drop(app);
+            send_frames(&format!("after reader {reader} left"))?;
+        }
+        Ok(())
     }
 }
