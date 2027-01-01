@@ -778,7 +778,8 @@ it never lags behind the image. The cost is about one frame of extra latency.
   `VCAM_TEST_THREADS`, `VCAM_TEST_RATIO`.
 - `VCAM_TEST_OUTPUT=/dev/video10 cargo test survives_new_readers -- --ignored` checks, on a real
   v4l2loopback device, that the virtual camera keeps going when apps start and stop reading it.
-  Stop vcam first.
+  `keeps_buffers_when_reader_joins_mid_frame` checks, the same way, that it keeps using all its
+  buffers when an app joins while a frame is being rendered. Stop vcam first.
 
 - `node scripts/ui-test.mjs http://127.0.0.1:8137 /tmp/shots` drives the web UI in headless Chrome
   with real mouse and keyboard input: the style picker, dragging and resizing the cat, and checks
