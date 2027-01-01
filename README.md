@@ -815,6 +815,12 @@ it never lags behind the image. The cost is about one frame of extra latency.
 Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md), and the
 [code of conduct](CODE_OF_CONDUCT.md).
 
+## Support the project
+
+vcam is free software. If it is useful to you, you can support its development on
+[Buy Me a Coffee](https://buymeacoffee.com/macherel). Donations are optional and do not
+unlock features or priority support.
+
 ## License
 
 Copyright (C) 2026 Bruno Macherel
