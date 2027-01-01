@@ -58,7 +58,9 @@ const NUM_BUFFERS: u32 = 3;
 impl VirtualCam {
     fn open(path: &Path, width: u32, height: u32, fps: u32) -> Result<Self> {
         let cpath = CString::new(path.as_os_str().as_bytes())?;
-        let raw = unsafe { libc::open(cpath.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
+        // Non-blocking, so that VIDIOC_DQBUF can't wait forever: see `reclaim`.
+        let flags = libc::O_RDWR | libc::O_CLOEXEC | libc::O_NONBLOCK;
+        let raw = unsafe { libc::open(cpath.as_ptr(), flags) };
         if raw < 0 {
             return Err(io::Error::last_os_error()).with_context(|| {
                 format!(
@@ -176,12 +178,14 @@ impl VirtualCam {
         Ok(cam)
     }
 
-    /// Takes buffers back from the driver, waiting for one if it still needs them all.
+    /// Takes buffers back from the driver. Never waits: v4l2loopback gives them back at any time.
     ///
     /// Ubuntu's v4l2loopback 0.15.3 (its fix-buffer-queue-management.patch) forgets the queued
     /// buffers whenever an app requests its own (REQBUFS). If that leaves its queue empty,
-    /// VIDIOC_DQBUF fails with EFAULT. If a frame was being rendered meanwhile, the queue then
-    /// holds just that one, and the driver gives it back ahead of the older ones it forgot.
+    /// VIDIOC_DQBUF fails with EFAULT. With the patch's newer version, proposed upstream
+    /// (v4l2loopback/v4l2loopback#656), it fails with EAGAIN, or waits forever without O_NONBLOCK.
+    /// If a frame was being rendered meanwhile, the queue then holds just that one, and the driver
+    /// gives it back ahead of the older ones it forgot.
     fn reclaim(&mut self) -> Result<()> {
         let mut buf = sys::Buffer::new(0);
         let count = match sys::ioctl(&self.fd, sys::VIDIOC_DQBUF, &mut buf) {
@@ -192,7 +196,7 @@ impl VirtualCam {
                 .iter()
                 .position(|&i| i == buf.index)
                 .map_or(self.queued.len(), |pos| pos + 1),
-            Err(e) if e.raw_os_error() == Some(libc::EFAULT) => {
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EFAULT | libc::EAGAIN)) => {
                 log::debug!("the driver forgot the queued buffers: reusing them");
                 self.queued.len()
             }
@@ -204,8 +208,7 @@ impl VirtualCam {
 }
 
 impl VirtualCamera for VirtualCam {
-    /// Returns the next frame buffer to render into (`frame_size` bytes of YUYV). Blocks only if
-    /// every buffer is still held by the driver.
+    /// Returns the next frame buffer to render into (`frame_size` bytes of YUYV). Never blocks.
     fn next_frame(&mut self) -> Result<&mut [u8]> {
         let index = match self.current {
             Some(i) => i,
