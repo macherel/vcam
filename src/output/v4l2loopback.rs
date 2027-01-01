@@ -205,6 +205,37 @@ impl VirtualCam {
         self.free.extend(self.queued.drain(..count));
         Ok(())
     }
+
+    /// Marks the buffers as mapped again if the driver forgot that they are.
+    ///
+    /// When an app requests its buffers, v4l2loopback 0.12.7 clears this flag on all of them until
+    /// that app maps them. Meanwhile, VIDIOC_DQBUF fails with EINVAL for the other apps reading,
+    /// and they stop (issue #7). Any new mapping sets the flag again, and it stays set afterwards.
+    fn restore_mapped_flags(&self) {
+        for index in 0..self.buffers.len() as u32 {
+            let mut buf = sys::Buffer::new(index);
+            if sys::ioctl(&self.fd, sys::VIDIOC_QUERYBUF, &mut buf).is_err()
+                || buf.flags & sys::BUF_FLAG_MAPPED != 0
+            {
+                continue;
+            }
+            // Best effort: vcam itself doesn't need the flag.
+            let len = buf.length as usize;
+            unsafe {
+                let p = libc::mmap(
+                    ptr::null_mut(),
+                    len,
+                    libc::PROT_READ,
+                    libc::MAP_SHARED,
+                    self.fd.as_raw_fd(),
+                    buf.m as libc::off_t,
+                );
+                if p != libc::MAP_FAILED {
+                    libc::munmap(p, len);
+                }
+            }
+        }
+    }
 }
 
 impl VirtualCamera for VirtualCam {
@@ -239,6 +270,8 @@ impl VirtualCamera for VirtualCam {
             tv_sec: ts.tv_sec,
             tv_usec: ts.tv_nsec / 1000,
         };
+        // Right before the apps waiting for this frame wake up.
+        self.restore_mapped_flags();
         if let Err(e) = sys::ioctl(&self.fd, sys::VIDIOC_QBUF, &mut buf) {
             self.free.push_front(index);
             return Err(e).context("VIDIOC_QBUF");
@@ -305,6 +338,7 @@ mod sys {
 
     pub const BUF_TYPE_VIDEO_OUTPUT: u32 = 2;
     pub const MEMORY_MMAP: u32 = 1;
+    pub const BUF_FLAG_MAPPED: u32 = 1;
     pub const FIELD_NONE: u32 = 1;
     pub const COLORSPACE_SRGB: u32 = 8;
 
@@ -487,10 +521,10 @@ mod tests {
         (device, guard)
     }
 
+    const BUF_TYPE_VIDEO_CAPTURE: u32 = 1;
+
     /// Opens the device like an app that is about to read it, and requests buffers.
     fn join_as_reader(device: &str) -> Result<OwnedFd> {
-        const BUF_TYPE_VIDEO_CAPTURE: u32 = 1;
-
         let app: OwnedFd = std::fs::File::options()
             .read(true)
             .write(true)
@@ -565,6 +599,50 @@ mod tests {
         cam.submit()?;
         let after = buffers_used(&mut cam)?;
         assert_eq!(after, before, "buffers in use after a reader joined");
+        Ok(())
+    }
+
+    /// An app that starts reading must not stop the ones that already are (issue #7).
+    /// Needs a v4l2loopback device that nothing else uses:
+    /// `VCAM_TEST_OUTPUT=/dev/video10 cargo test readers_survive_others_joining -- --ignored`
+    #[test]
+    #[ignore]
+    fn readers_survive_others_joining() -> Result<()> {
+        let capture_buffer = |index| {
+            let mut buf = sys::Buffer::new(index);
+            buf.type_ = BUF_TYPE_VIDEO_CAPTURE;
+            buf
+        };
+        let (device, _guard) = test_device();
+        let mut cam = VirtualCam::open(Path::new(&device), 640, 480, 30)?;
+        cam.next_frame()?.fill(0);
+        cam.submit()?;
+
+        let app = join_as_reader(&device)?;
+        let mut ty = BUF_TYPE_VIDEO_CAPTURE as libc::c_int;
+        sys::ioctl(&app, sys::VIDIOC_STREAMON, &mut ty).context("the reader's STREAMON")?;
+        for frame in 0..4 * NUM_BUFFERS {
+            // An app that has requested its buffers, but not mapped them yet.
+            let _other = match join_as_reader(&device) {
+                Ok(other) => other,
+                // Since 0.14.0, only one app can read at a time.
+                Err(e)
+                    if e.root_cause()
+                        .downcast_ref::<io::Error>()
+                        .is_some_and(|e| e.raw_os_error() == Some(libc::EBUSY)) =>
+                {
+                    println!("this driver allows only one reader: nothing to check");
+                    return Ok(());
+                }
+                Err(e) => return Err(e),
+            };
+            cam.next_frame()?.fill(0);
+            cam.submit()?;
+            let mut buf = capture_buffer(0);
+            sys::ioctl(&app, sys::VIDIOC_DQBUF, &mut buf)
+                .with_context(|| format!("the reader's DQBUF, frame {frame}"))?;
+            sys::ioctl(&app, sys::VIDIOC_QBUF, &mut buf).context("the reader's QBUF")?;
+        }
         Ok(())
     }
 }

@@ -779,7 +779,8 @@ it never lags behind the image. The cost is about one frame of extra latency.
 - `VCAM_TEST_OUTPUT=/dev/video10 cargo test survives_new_readers -- --ignored` checks, on a real
   v4l2loopback device, that the virtual camera keeps going when apps start and stop reading it.
   `keeps_buffers_when_reader_joins_mid_frame` checks, the same way, that it keeps using all its
-  buffers when an app joins while a frame is being rendered. Stop vcam first.
+  buffers when an app joins while a frame is being rendered, and `readers_survive_others_joining`
+  that an app joining doesn't stop the ones already reading. Stop vcam first.
 
 - `node scripts/ui-test.mjs http://127.0.0.1:8137 /tmp/shots` drives the web UI in headless Chrome
   with real mouse and keyboard input: the style picker, dragging and resizing the cat, and checks
@@ -800,6 +801,9 @@ it never lags behind the image. The cost is about one frame of extra latency.
   0.15.3). Close VCam in the other app first; `fuser -v /dev/video10` lists the programs that have it
   open, vcam included. Writing to several virtual cameras, one per app, is proposed in
   [#5](https://github.com/macherel/vcam/issues/5).
+- **"VIDIOC_DQBUF: Invalid argument"**, or VCam stops in one app when another one opens it: this is a
+  bug in v4l2loopback 0.12.7 (the one in Ubuntu's 6.8 kernels). vcam makes it rarer, but can't
+  prevent it. Open VCam again in the app that stopped.
 - **App doesn't list VCam**: make sure `exclusive_caps=1` is set and vcam is running before the app
   opens its camera list.
 - **Undefined symbol `__isoc23_strtol` at build time**: this means the `ort` crate's own prebuilt
