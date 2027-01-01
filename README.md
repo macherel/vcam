@@ -795,6 +795,11 @@ it never lags behind the image. The cost is about one frame of extra latency.
   `sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback devices=1 video_nr=10 card_label="VCam" exclusive_caps=1`
 - **"does not offer any supported format"**: the camera offers none of MJPEG, YUYV, NV12 or GREY. The
   error lists what it does offer; a converter for that format can be added in `src/capture/`.
+- **"Device or resource busy"** when an app opens VCam: another app is probably using it already. Since
+  version 0.14.0, v4l2loopback lets only one app at a time read a virtual camera (Ubuntu 26.04 has
+  0.15.3). Close VCam in the other app first; `fuser -v /dev/video10` lists the programs that have it
+  open, vcam included. Writing to several virtual cameras, one per app, is proposed in
+  [#5](https://github.com/macherel/vcam/issues/5).
 - **App doesn't list VCam**: make sure `exclusive_caps=1` is set and vcam is running before the app
   opens its camera list.
 - **Undefined symbol `__isoc23_strtol` at build time**: this means the `ort` crate's own prebuilt
