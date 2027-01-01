@@ -35,7 +35,7 @@ body:
     attributes:
       label: vcam version
       description: The output of `vcam --version`.
-      placeholder: vcam 1.0.0
+      placeholder: vcam 1.1.0
     validations:
       required: true
 

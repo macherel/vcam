@@ -49,8 +49,8 @@ newer).
    [build it](#building-a-release)), then:
 
    ```bash
-   tar -xzf vcam-1.0.0-linux-x86_64.tar.gz
-   cd vcam-1.0.0-linux-x86_64
+   tar -xzf vcam-1.1.0-linux-x86_64.tar.gz
+   cd vcam-1.1.0-linux-x86_64
    ./install.sh --service
    ```
 
